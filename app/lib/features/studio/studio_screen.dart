@@ -64,19 +64,23 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
     try {
       final library = await ref.read(libraryProvider.future);
       final source = library.source(widget.sourceId);
-      if (source == null) throw StateError('That video is no longer in your library.');
+      if (source == null) throw StateError('That video or photo is no longer in your library.');
       final paths = ref.read(appPathsProvider);
-      final player = VideoPlayerController.file(
-        File(paths.abs(source.file)),
-        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
-      );
-      await player.initialize();
-      await player.setLooping(false);
+      // A photo needs no player: it is shown for the whole take.
+      VideoPlayerController? player;
+      if (!source.isImage) {
+        player = VideoPlayerController.file(
+          File(paths.abs(source.file)),
+          videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+        );
+        await player.initialize();
+        await player.setLooping(false);
+      }
       _cameras = await availableCameras();
       if (_cameras.isEmpty) throw StateError('No camera found on this device.');
       final camera = await _openCamera(_lens);
       if (!mounted) {
-        await player.dispose();
+        await player?.dispose();
         await camera.dispose();
         return;
       }
@@ -234,6 +238,7 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
         aspect: _aspect,
         layouts: {_aspect: _spec},
         thumbFile: thumb,
+        sourceIsImage: source.isImage,
       );
       await ref.read(libraryProvider.notifier).upsertProject(project);
       rec.reset();
@@ -319,9 +324,10 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
 
   Widget _studio() {
     final rec = _rec!;
-    final player = _player!;
+    final player = _player;
     final camera = _camera!;
     final source = _source!;
+    final paths = ref.read(appPathsProvider);
     final recording = rec.isActive || rec.state == RecState.saving;
 
     return Column(
@@ -340,11 +346,18 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
                     sourceAspect: source.aspect,
                     onSpecChanged: (s) => setState(() => _spec = s),
                     onSourceTap: rec.toggleSource,
-                    sourceBuilder: (context, fill) => FitFillView(
-                      contentSize: player.value.size,
-                      fill: fill,
-                      builder: (_) => VideoPlayer(player),
-                    ),
+                    sourceBuilder: (context, fill) => player == null
+                        ? FitFillView(
+                            contentSize: Size(source.width.toDouble(), source.height.toDouble()),
+                            fill: fill,
+                            builder: (_) =>
+                                Image.file(File(paths.abs(source.file)), fit: BoxFit.fill),
+                          )
+                        : FitFillView(
+                            contentSize: player.value.size,
+                            fill: fill,
+                            builder: (_) => VideoPlayer(player),
+                          ),
                     cameraBuilder: (context, fill, mirror) => _cameraView(camera, fill, mirror),
                     sourceOverlay: _sourceButtons(player),
                   ),
@@ -365,7 +378,8 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
             ),
           ),
         ),
-        _SourceScrubber(player: player, onSeek: rec.seekSource, onToggle: rec.toggleSource),
+        if (player != null)
+          _SourceScrubber(player: player, onSeek: rec.seekSource, onToggle: rec.toggleSource),
         if (!_headphones && !recording)
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 2, 16, 4),
@@ -405,7 +419,8 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
     );
   }
 
-  Widget _sourceButtons(VideoPlayerController player) {
+  Widget _sourceButtons(VideoPlayerController? player) {
+    final what = player == null ? 'photo' : 'video';
     Widget button(IconData icon, String tip, VoidCallback onTap) => Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Material(
@@ -428,17 +443,18 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            button(
-              _monitorMuted ? Icons.volume_off : Icons.volume_up,
-              _monitorMuted ? 'Unmute video' : 'Mute video while recording',
-              () {
-                setState(() => _monitorMuted = !_monitorMuted);
-                player.setVolume(_monitorMuted ? 0 : 1);
-              },
-            ),
+            if (player != null)
+              button(
+                _monitorMuted ? Icons.volume_off : Icons.volume_up,
+                _monitorMuted ? 'Unmute video' : 'Mute video while recording',
+                () {
+                  setState(() => _monitorMuted = !_monitorMuted);
+                  player.setVolume(_monitorMuted ? 0 : 1);
+                },
+              ),
             button(
               _spec.sourceFill ? Icons.fit_screen : Icons.crop,
-              _spec.sourceFill ? 'Fit video' : 'Fill window',
+              _spec.sourceFill ? 'Fit $what' : 'Fill window',
               () => setState(() => _spec = _spec.copyWith(sourceFill: !_spec.sourceFill)),
             ),
             if (_spec.type != LayoutType.cameraOnly)
@@ -497,12 +513,16 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
             ),
             const SizedBox(width: 36),
             _StopButton(onTap: _stopAndSave),
-            const SizedBox(width: 36),
-            _RoundButton(
-              icon: rec.player.value.isPlaying ? Icons.pause_circle_outline : Icons.play_circle_outline,
-              label: rec.player.value.isPlaying ? 'Pause video' : 'Play video',
-              onTap: paused ? null : rec.toggleSource,
-            ),
+            if (rec.player != null) ...[
+              const SizedBox(width: 36),
+              _RoundButton(
+                icon: rec.player!.value.isPlaying
+                    ? Icons.pause_circle_outline
+                    : Icons.play_circle_outline,
+                label: rec.player!.value.isPlaying ? 'Pause video' : 'Play video',
+                onTap: paused ? null : rec.toggleSource,
+              ),
+            ],
           ],
         );
     }

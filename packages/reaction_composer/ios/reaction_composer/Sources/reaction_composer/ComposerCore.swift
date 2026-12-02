@@ -57,10 +57,13 @@ public struct ComposerExportRequest {
   public var segments: [ComposerSegment]
   public var sourceVolume: Float
   public var micVolume: Float
+  /// The source is a still image shown for the whole take, with no sound.
+  public var sourceIsImage: Bool
 
   public init(
     sourceURL: URL, cameraURL: URL, outputURL: URL, width: Int, height: Int, fps: Int,
-    panes: [ComposerPane], segments: [ComposerSegment], sourceVolume: Float, micVolume: Float
+    panes: [ComposerPane], segments: [ComposerSegment], sourceVolume: Float, micVolume: Float,
+    sourceIsImage: Bool = false
   ) {
     self.sourceURL = sourceURL
     self.cameraURL = cameraURL
@@ -72,6 +75,7 @@ public struct ComposerExportRequest {
     self.segments = segments
     self.sourceVolume = sourceVolume
     self.micVolume = micVolume
+    self.sourceIsImage = sourceIsImage
   }
 }
 
@@ -166,34 +170,44 @@ public final class ReactionComposer {
     guard request.width > 0, request.height > 0 else {
       throw ComposerError.invalidRequest("render size must be positive")
     }
-    let sourceAsset = AVURLAsset(url: request.sourceURL)
     let cameraAsset = AVURLAsset(url: request.cameraURL)
-
     guard let camVideo = try await cameraAsset.loadTracks(withMediaType: .video).first else {
       throw ComposerError.missingVideoTrack("camera")
     }
-    guard let srcVideo = try await sourceAsset.loadTracks(withMediaType: .video).first else {
-      throw ComposerError.missingVideoTrack("source")
-    }
     let camAudio = try await cameraAsset.loadTracks(withMediaType: .audio).first
-    let srcAudio = try await sourceAsset.loadTracks(withMediaType: .audio).first
-
     let camTrackRange = try await camVideo.load(.timeRange)
     let camDuration = camTrackRange.duration
-    let srcDuration = try await sourceAsset.load(.duration)
     let camTransform = try await camVideo.load(.preferredTransform)
-    let srcTransform = try await srcVideo.load(.preferredTransform)
-    let srcMinFrame = try await srcVideo.load(.minFrameDuration)
-    let srcFrameDuration =
-      (srcMinFrame.isValid && srcMinFrame.seconds > 0) ? srcMinFrame : CMTime(value: 1, timescale: 30)
 
     let composition = AVMutableComposition()
     guard
       let compCamVideo = composition.addMutableTrack(
-        withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
-      let compSrcVideo = composition.addMutableTrack(
         withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
     else { throw ComposerError.exportFailed("could not create composition tracks") }
+
+    // A photo as the source: no source tracks; the compositor draws the still on every frame.
+    var still: CIImage?
+    if request.sourceIsImage {
+      guard let image = CIImage(contentsOf: request.sourceURL, options: [.applyOrientationProperty: true])
+      else { throw ComposerError.invalidRequest("could not read the source image") }
+      still = ReactionCompositor.upright(image, .up)
+    }
+
+    let sourceAsset = AVURLAsset(url: request.sourceURL)
+    let srcVideo = still == nil ? try await sourceAsset.loadTracks(withMediaType: .video).first : nil
+    if still == nil && srcVideo == nil {
+      throw ComposerError.missingVideoTrack("source")
+    }
+    let srcAudio = srcVideo == nil ? nil : try await sourceAsset.loadTracks(withMediaType: .audio).first
+    let srcDuration = srcVideo == nil ? CMTime.zero : try await sourceAsset.load(.duration)
+    let srcTransform = try await srcVideo?.load(.preferredTransform) ?? .identity
+    let srcMinFrame = try await srcVideo?.load(.minFrameDuration) ?? .invalid
+    let srcFrameDuration =
+      (srcMinFrame.isValid && srcMinFrame.seconds > 0) ? srcMinFrame : CMTime(value: 1, timescale: 30)
+    let compSrcVideo =
+      srcVideo == nil
+      ? nil
+      : composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
 
     // Camera + mic: one continuous track each, the master timeline.
     try compCamVideo.insertTimeRange(camTrackRange, of: camVideo, at: .zero)
@@ -217,10 +231,12 @@ public final class ReactionComposer {
     }
 
     // Source: play ranges and freeze frames laid out along the camera timeline.
-    let segments = request.segments
+    let segments =
+      (srcVideo == nil ? [] : request.segments)
       .filter { $0.camEnd > $0.camStart }
       .sorted { $0.camStart < $1.camStart }
     for seg in segments {
+      guard let srcVideo, let compSrcVideo else { break }
       let segStart = time(seg.camStart)
       let segEnd = CMTimeMinimum(time(seg.camEnd), camDuration)
       guard segEnd > segStart else { continue }
@@ -261,7 +277,7 @@ public final class ReactionComposer {
     }
 
     if ProcessInfo.processInfo.environment["COMPOSER_DEBUG"] != nil {
-      for (name, track) in [("srcV", compSrcVideo), ("srcA", compSrcAudio), ("camV", compCamVideo)] {
+      for (name, track) in [("srcV", compSrcVideo), ("srcA", compSrcAudio), ("camV", Optional(compCamVideo))] {
         guard let track else { continue }
         print("[debug] \(name) id=\(track.trackID)")
         for s in track.segments {
@@ -278,11 +294,12 @@ public final class ReactionComposer {
     let instruction = ReactionInstruction(
       timeRange: CMTimeRange(start: .zero, duration: camDuration),
       cameraTrackID: compCamVideo.trackID,
-      sourceTrackID: compSrcVideo.trackID,
+      sourceTrackID: compSrcVideo?.trackID ?? kCMPersistentTrackID_Invalid,
       cameraOrientation: orientation(for: camTransform),
       sourceOrientation: orientation(for: srcTransform),
       panes: request.panes,
-      renderSize: renderSize
+      renderSize: renderSize,
+      sourceStill: still
     )
     let videoComposition = AVMutableVideoComposition()
     videoComposition.customVideoCompositorClass = ReactionCompositor.self
@@ -449,6 +466,35 @@ public final class ReactionComposer {
   }
 }
 
+extension ReactionComposer {
+  /// Writes `url` (JPEG, HEIC, PNG, WebP...) to `outputURL` as an upright JPEG whose longer side
+  /// is at most `maxSide`, and returns its size.
+  public static func importImage(url: URL, outputURL: URL, maxSide: Int) throws -> ComposerMediaInfo {
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+      throw ComposerError.invalidRequest("That file is not an image this iPhone can read.")
+    }
+    let options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: max(1, maxSide),
+    ]
+    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+      throw ComposerError.invalidRequest("That file is not an image this iPhone can read.")
+    }
+    try FileManager.default.createDirectory(
+      at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    guard
+      let dest = CGImageDestinationCreateWithURL(outputURL as CFURL, "public.jpeg" as CFString, 1, nil)
+    else { throw ComposerError.exportFailed("could not write the image") }
+    CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+    guard CGImageDestinationFinalize(dest) else {
+      throw ComposerError.exportFailed("could not write the image")
+    }
+    return ComposerMediaInfo(
+      durationSec: 0, width: image.width, height: image.height, fps: 0, hasAudio: false)
+  }
+}
+
 // MARK: - Compositor
 
 final class ReactionInstruction: NSObject, AVVideoCompositionInstructionProtocol {
@@ -464,11 +510,13 @@ final class ReactionInstruction: NSObject, AVVideoCompositionInstructionProtocol
   let sourceOrientation: CGImagePropertyOrientation
   let panes: [ComposerPane]
   let renderSize: CGSize
+  /// A still image used as the source instead of a source track.
+  let sourceStill: CIImage?
 
   init(
     timeRange: CMTimeRange, cameraTrackID: CMPersistentTrackID, sourceTrackID: CMPersistentTrackID,
     cameraOrientation: CGImagePropertyOrientation, sourceOrientation: CGImagePropertyOrientation,
-    panes: [ComposerPane], renderSize: CGSize
+    panes: [ComposerPane], renderSize: CGSize, sourceStill: CIImage? = nil
   ) {
     self.timeRange = timeRange
     self.cameraTrackID = cameraTrackID
@@ -477,7 +525,11 @@ final class ReactionInstruction: NSObject, AVVideoCompositionInstructionProtocol
     self.sourceOrientation = sourceOrientation
     self.panes = panes
     self.renderSize = renderSize
-    self.requiredSourceTrackIDs = [NSNumber(value: cameraTrackID), NSNumber(value: sourceTrackID)]
+    self.sourceStill = sourceStill
+    self.requiredSourceTrackIDs =
+      sourceTrackID == kCMPersistentTrackID_Invalid
+      ? [NSNumber(value: cameraTrackID)]
+      : [NSNumber(value: cameraTrackID), NSNumber(value: sourceTrackID)]
   }
 }
 
@@ -532,7 +584,9 @@ final class ReactionCompositor: NSObject, AVVideoCompositing {
     let canvasRect = CGRect(origin: .zero, size: size)
 
     var sourceImage: CIImage?
-    if let pb = request.sourceFrame(byTrackID: instruction.sourceTrackID) {
+    if let still = instruction.sourceStill {
+      sourceImage = still
+    } else if let pb = request.sourceFrame(byTrackID: instruction.sourceTrackID) {
       let img = Self.upright(CIImage(cvPixelBuffer: pb), instruction.sourceOrientation)
       lastSourceFrame = img
       sourceImage = img

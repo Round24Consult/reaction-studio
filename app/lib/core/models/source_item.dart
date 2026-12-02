@@ -13,6 +13,7 @@ class SourceItem {
     this.thumbFile,
     this.url,
     this.platform,
+    this.kind = 'video',
   });
 
   final String id;
@@ -32,6 +33,11 @@ class SourceItem {
   final String? platform;
   final DateTime createdAt;
 
+  /// 'video' or 'image'. A photo is shown for the whole take and has no sound.
+  final String kind;
+
+  bool get isImage => kind == 'image';
+
   double get aspect => (width > 0 && height > 0) ? width / height : 16 / 9;
 
   Map<String, dynamic> toJson() => {
@@ -47,6 +53,7 @@ class SourceItem {
     'url': url,
     'platform': platform,
     'createdAt': createdAt.toIso8601String(),
+    'kind': kind,
   };
 
   factory SourceItem.fromJson(Map<String, dynamic> j) => SourceItem(
@@ -62,5 +69,6 @@ class SourceItem {
     url: j['url'] as String?,
     platform: j['platform'] as String?,
     createdAt: DateTime.parse(j['createdAt'] as String),
+    kind: j['kind'] as String? ?? 'video',
   );
 }

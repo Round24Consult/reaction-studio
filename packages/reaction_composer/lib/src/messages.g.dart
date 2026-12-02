@@ -267,6 +267,7 @@ class ExportRequest {
     required this.segments,
     required this.sourceVolume,
     required this.micVolume,
+    this.sourceIsImage,
   });
 
   String sourcePath;
@@ -289,6 +290,9 @@ class ExportRequest {
 
   double micVolume;
 
+  /// The source is a still image (a photo) shown for the whole take, with no sound.
+  bool? sourceIsImage;
+
   List<Object?> _toList() {
     return <Object?>[
       sourcePath,
@@ -301,6 +305,7 @@ class ExportRequest {
       segments,
       sourceVolume,
       micVolume,
+      sourceIsImage,
     ];
   }
 
@@ -320,6 +325,7 @@ class ExportRequest {
       segments: (result[7]! as List<Object?>).cast<SegmentSpec>(),
       sourceVolume: result[8]! as double,
       micVolume: result[9]! as double,
+      sourceIsImage: result[10] as bool?,
     );
   }
 
@@ -332,7 +338,7 @@ class ExportRequest {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(sourcePath, other.sourcePath) && _deepEquals(cameraPath, other.cameraPath) && _deepEquals(outputPath, other.outputPath) && _deepEquals(width, other.width) && _deepEquals(height, other.height) && _deepEquals(fps, other.fps) && _deepEquals(panes, other.panes) && _deepEquals(segments, other.segments) && _deepEquals(sourceVolume, other.sourceVolume) && _deepEquals(micVolume, other.micVolume);
+    return _deepEquals(sourcePath, other.sourcePath) && _deepEquals(cameraPath, other.cameraPath) && _deepEquals(outputPath, other.outputPath) && _deepEquals(width, other.width) && _deepEquals(height, other.height) && _deepEquals(fps, other.fps) && _deepEquals(panes, other.panes) && _deepEquals(segments, other.segments) && _deepEquals(sourceVolume, other.sourceVolume) && _deepEquals(micVolume, other.micVolume) && _deepEquals(sourceIsImage, other.sourceIsImage);
   }
 
   @override
@@ -341,7 +347,7 @@ class ExportRequest {
 
   @override
   String toString() {
-    return 'ExportRequest(sourcePath: $sourcePath, cameraPath: $cameraPath, outputPath: $outputPath, width: $width, height: $height, fps: $fps, panes: $panes, segments: $segments, sourceVolume: $sourceVolume, micVolume: $micVolume)';
+    return 'ExportRequest(sourcePath: $sourcePath, cameraPath: $cameraPath, outputPath: $outputPath, width: $width, height: $height, fps: $fps, panes: $panes, segments: $segments, sourceVolume: $sourceVolume, micVolume: $micVolume, sourceIsImage: $sourceIsImage)';
   }
 }
 
@@ -546,6 +552,26 @@ class ComposerHostApi {
     )
     ;
     return pigeonVar_replyValue! as String;
+  }
+
+  /// Writes the image at [path] (JPEG, HEIC, PNG...) to [outputPath] as an upright JPEG whose
+  /// longer side is at most [maxSide], and returns its size.
+  Future<MediaInfo> importImage(String path, String outputPath, int maxSide) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.importImage$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[path, outputPath, maxSide]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as MediaInfo;
   }
 
   /// playAndRecord + defaultToSpeaker + allowBluetoothA2DP + mixWithOthers.

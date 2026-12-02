@@ -19,13 +19,14 @@ class RecordingResult {
 
 /// Runs a take: records the camera and logs what the source player does on the camera's
 /// clock, so the export can rebuild the source timeline (including pauses) afterwards.
+/// With a photo as the source there is no [player] and nothing to log.
 class RecordingController extends ChangeNotifier {
   RecordingController({required this.camera, required this.player, required this.composer}) {
-    player.addListener(_onPlayer);
+    player?.addListener(_onPlayer);
   }
 
   CameraController camera;
-  final VideoPlayerController player;
+  final VideoPlayerController? player;
   final ReactionComposer composer;
 
   RecState _state = RecState.idle;
@@ -60,6 +61,8 @@ class RecordingController extends ChangeNotifier {
   }
 
   Future<double> _sourcePos() async {
+    final player = this.player;
+    if (player == null) return 0;
     final pos = await player.position ?? player.value.position;
     return pos.inMicroseconds / 1e6;
   }
@@ -71,6 +74,8 @@ class RecordingController extends ChangeNotifier {
   }
 
   void _onPlayer() {
+    final player = this.player;
+    if (player == null) return;
     final v = player.value;
     if (_state == RecState.recording && v.isCompleted && !_endLogged) {
       _endLogged = true;
@@ -100,11 +105,14 @@ class RecordingController extends ChangeNotifier {
     } catch (e) {
       debugPrint('audio session: $e');
     }
-    final v = player.value;
-    if (v.isCompleted || (v.duration > Duration.zero && v.position >= v.duration)) {
-      await player.seekTo(Duration.zero);
+    final player = this.player;
+    if (player != null) {
+      final v = player.value;
+      if (v.isCompleted || (v.duration > Duration.zero && v.position >= v.duration)) {
+        await player.seekTo(Duration.zero);
+      }
+      if (player.value.isPlaying) await player.pause();
     }
-    if (player.value.isPlaying) await player.pause();
     try {
       await camera.startVideoRecording();
     } catch (e) {
@@ -116,8 +124,10 @@ class RecordingController extends ChangeNotifier {
     _clock
       ..reset()
       ..start();
-    await _log(TimelineEventType.play);
-    await player.play();
+    if (player != null) {
+      await _log(TimelineEventType.play);
+      await player.play();
+    }
     _ticker = Timer.periodic(const Duration(milliseconds: 250), (_) => _notify());
     _set(RecState.recording);
   }
@@ -126,6 +136,8 @@ class RecordingController extends ChangeNotifier {
 
   /// Tap on the video: pause or resume the source. While recording the camera keeps going.
   Future<void> toggleSource() async {
+    final player = this.player;
+    if (player == null) return;
     if (_state == RecState.recording) {
       if (player.value.isPlaying) {
         await player.pause();
@@ -151,6 +163,8 @@ class RecordingController extends ChangeNotifier {
   }
 
   Future<void> seekSource(Duration to) async {
+    final player = this.player;
+    if (player == null) return;
     await player.seekTo(to);
     if (isActive) {
       _endLogged = false;
@@ -164,9 +178,9 @@ class RecordingController extends ChangeNotifier {
     if (_state != RecState.recording) return;
     await camera.pauseVideoRecording();
     _clock.stop();
-    _resumeSourceAfterPause = player.value.isPlaying;
+    _resumeSourceAfterPause = player?.value.isPlaying ?? false;
     if (_resumeSourceAfterPause) {
-      await player.pause();
+      await player!.pause();
       await _log(TimelineEventType.pause);
     }
     _set(RecState.paused);
@@ -177,7 +191,7 @@ class RecordingController extends ChangeNotifier {
     await camera.resumeVideoRecording();
     if (_resumeSourceAfterPause) await _log(TimelineEventType.play);
     _clock.start();
-    if (_resumeSourceAfterPause) await player.play();
+    if (_resumeSourceAfterPause) await player?.play();
     _set(RecState.recording);
   }
 
@@ -188,7 +202,7 @@ class RecordingController extends ChangeNotifier {
     final file = await camera.stopVideoRecording();
     _clock.stop();
     _ticker?.cancel();
-    if (player.value.isPlaying) await player.pause();
+    if (player?.value.isPlaying ?? false) await player!.pause();
     return RecordingResult(path: file.path, stopwatchSec: _t, events: List.of(_events));
   }
 
@@ -202,7 +216,7 @@ class RecordingController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _ticker?.cancel();
-    player.removeListener(_onPlayer);
+    player?.removeListener(_onPlayer);
     super.dispose();
   }
 }

@@ -38,7 +38,8 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
           camStart: $0.camStart, camEnd: $0.camEnd, sourceStart: $0.sourceStart, freeze: $0.freeze)
       },
       sourceVolume: Float(request.sourceVolume),
-      micVolume: Float(request.micVolume))
+      micVolume: Float(request.micVolume),
+      sourceIsImage: request.sourceIsImage ?? false)
 
     let api = flutterApi
     var lastSent = -1.0
@@ -91,6 +92,19 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
       return url.path
     } catch {
       throw PigeonError(code: "thumbnail_failed", message: error.localizedDescription, details: nil)
+    }
+  }
+
+  func importImage(path: String, outputPath: String, maxSide: Int64) async throws -> MediaInfo {
+    do {
+      let info = try ReactionComposer.importImage(
+        url: URL(fileURLWithPath: path), outputURL: URL(fileURLWithPath: outputPath),
+        maxSide: Int(maxSide))
+      return MediaInfo(
+        durationSec: 0, width: Int64(info.width), height: Int64(info.height), fps: 0,
+        hasAudio: false)
+    } catch {
+      throw PigeonError(code: "import_image_failed", message: error.localizedDescription, details: nil)
     }
   }
 

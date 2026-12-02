@@ -60,6 +60,7 @@ class ExportRequest {
     required this.segments,
     required this.sourceVolume,
     required this.micVolume,
+    this.sourceIsImage,
   });
   String sourcePath;
   String cameraPath;
@@ -71,6 +72,9 @@ class ExportRequest {
   List<SegmentSpec> segments;
   double sourceVolume;
   double micVolume;
+
+  /// The source is a still image (a photo) shown for the whole take, with no sound.
+  bool? sourceIsImage;
 }
 
 class MediaInfo {
@@ -102,6 +106,11 @@ abstract class ComposerHostApi {
   /// Writes a JPEG frame at [atSec] to [outputPath] and returns it.
   @async
   String thumbnail(String path, double atSec, String outputPath);
+
+  /// Writes the image at [path] (JPEG, HEIC, PNG...) to [outputPath] as an upright JPEG whose
+  /// longer side is at most [maxSide], and returns its size.
+  @async
+  MediaInfo importImage(String path, String outputPath, int maxSide);
 
   /// playAndRecord + defaultToSpeaker + allowBluetoothA2DP + mixWithOthers.
   void configureRecordingAudioSession();
