@@ -1,24 +1,23 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gal/gal.dart';
 import 'package:go_router/go_router.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import '../../core/models/source_item.dart';
 import '../../core/providers.dart';
+import '../../core/services/device_engine.dart';
 import '../../core/services/download_api.dart';
+import '../../core/services/hybrid_downloader.dart';
 import '../common/format.dart';
 
-enum _Phase { input, resolving, ready, downloading, transferring, importing, done }
+enum _Phase { input, resolving, ready, downloading, importing, done }
 
-/// Paste a link from YouTube, TikTok, Instagram, Facebook or X; the Mac server downloads it
-/// and the app copies it into the library.
+/// Paste a link from YouTube, TikTok, Instagram, Facebook or X. The iPhone downloads it
+/// itself when it can and falls back to your download server.
 class DownloaderScreen extends ConsumerStatefulWidget {
   const DownloaderScreen({super.key, this.initialUrl});
 
@@ -31,17 +30,16 @@ class DownloaderScreen extends ConsumerStatefulWidget {
 class _DownloaderScreenState extends ConsumerState<DownloaderScreen> {
   final _url = TextEditingController();
   _Phase _phase = _Phase.input;
-  ResolvedVideo? _video;
+  HybridResolve? _resolved;
   String? _quality;
-  JobStatus? _job;
-  String? _jobId;
-  double _transfer = 0;
+  double _progress = 0;
+  String _stage = '';
   String? _error;
+  String? _note;
   SourceItem? _saved;
+  DownloadRoute? _savedRoute;
   bool _savedToPhotos = false;
-  Timer? _poll;
-  CancelToken? _cancel;
-  bool _cancelled = false;
+  DownloadCancel? _cancel;
 
   @override
   void initState() {
@@ -54,13 +52,12 @@ class _DownloaderScreenState extends ConsumerState<DownloaderScreen> {
 
   @override
   void dispose() {
-    _poll?.cancel();
     _cancel?.cancel();
     _url.dispose();
     super.dispose();
   }
 
-  DownloadApi get _api => ref.read(downloadApiProvider);
+  HybridDownloader get _downloader => ref.read(hybridDownloaderProvider);
 
   Future<void> _paste() async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
@@ -78,76 +75,59 @@ class _DownloaderScreenState extends ConsumerState<DownloaderScreen> {
     setState(() {
       _phase = _Phase.resolving;
       _error = null;
-      _video = null;
+      _note = null;
+      _resolved = null;
     });
     try {
-      final video = await _api.resolve(url);
+      final resolved = await _downloader.resolve(url);
       if (!mounted) return;
+      final video = resolved.video;
       setState(() {
-        _video = video;
+        _resolved = resolved;
         _quality = video.qualities.isEmpty ? 'best' : video.qualities.first.id;
+        _note = resolved.deviceError == null
+            ? null
+            : "This iPhone couldn't read the link (${resolved.deviceError}), so your server will download it.";
         _phase = _Phase.ready;
       });
     } on DownloadApiException catch (e) {
+      _fail(e.message, back: _Phase.input);
+    } on DeviceEngineException catch (e) {
       _fail(e.message, back: _Phase.input);
     }
   }
 
   Future<void> _download() async {
-    final video = _video;
-    if (video == null) return;
-    _cancelled = false;
+    final resolved = _resolved;
+    if (resolved == null) return;
+    final cancel = DownloadCancel();
+    _cancel = cancel;
     setState(() {
       _phase = _Phase.downloading;
       _error = null;
-      _job = null;
+      _progress = 0;
+      _stage = 'Starting';
     });
     try {
-      final jobId = await _api.startDownload(video.url, _quality ?? 'best');
-      _jobId = jobId;
-      if (_cancelled) {
-        unawaited(_api.delete(jobId).catchError((_) {}));
-        return;
-      }
-      final done = Completer<JobStatus>();
-      _poll = Timer.periodic(const Duration(milliseconds: 800), (_) async {
-        if (done.isCompleted) return;
-        try {
-          final s = await _api.status(jobId);
-          if (!mounted) return;
-          setState(() => _job = s);
-          if (s.state == JobState.done || s.state == JobState.error) done.complete(s);
-        } on DownloadApiException catch (e) {
-          if (!done.isCompleted) done.completeError(e);
-        }
-      });
-      final status = await done.future;
-      _poll?.cancel();
-      if (_cancelled) return;
-      if (status.state == JobState.error) {
-        _fail(status.error ?? 'The download failed.', back: _Phase.ready);
-        return;
-      }
-
-      setState(() {
-        _phase = _Phase.transferring;
-        _transfer = 0;
-      });
-      final tmp = p.join((await getTemporaryDirectory()).path, '$jobId.mp4');
-      _cancel = CancelToken();
-      await _api.fetchFile(
-        jobId,
-        tmp,
-        cancelToken: _cancel,
-        onProgress: (got, total) {
-          if (total > 0 && mounted) setState(() => _transfer = got / total);
+      final result = await _downloader.download(
+        resolved.video,
+        _quality ?? 'best',
+        resolved.route,
+        cancel: cancel,
+        onProgress: (value, stage) {
+          if (mounted) {
+            setState(() {
+              _progress = value;
+              _stage = stage;
+            });
+          }
         },
       );
-      unawaited(_api.delete(jobId).catchError((_) {}));
-
+      if (cancel.isCancelled) return;
       setState(() => _phase = _Phase.importing);
+      final video = resolved.video;
       final item = await ref.read(importerProvider).addFile(
-        tmp,
+        result.path,
         title: video.title,
         origin: 'download',
         move: true,
@@ -158,10 +138,16 @@ class _DownloaderScreenState extends ConsumerState<DownloaderScreen> {
       if (!mounted) return;
       setState(() {
         _saved = item;
+        _savedRoute = result.route;
+        if (result.deviceError != null) {
+          _note = "This iPhone couldn't download it (${result.deviceError}), so your server did.";
+        }
         _phase = _Phase.done;
       });
+    } on DeviceEngineException catch (e) {
+      if (!cancel.isCancelled) _fail(e.message, back: _Phase.ready);
     } on DownloadApiException catch (e) {
-      if (!_cancelled) _fail(e.message, back: _Phase.ready);
+      if (!cancel.isCancelled) _fail(e.message, back: _Phase.ready);
     } on FormatException catch (e) {
       _fail(e.message, back: _Phase.ready);
     } on FileSystemException catch (e) {
@@ -169,13 +155,9 @@ class _DownloaderScreenState extends ConsumerState<DownloaderScreen> {
     }
   }
 
-  void _cancelDownload() {
-    _cancelled = true;
-    _poll?.cancel();
-    _cancel?.cancel();
-    final id = _jobId ?? _job?.id;
-    if (id != null) unawaited(_api.delete(id).catchError((_) {}));
-    setState(() => _phase = _Phase.ready);
+  Future<void> _cancelDownload() async {
+    await _cancel?.cancel();
+    if (mounted) setState(() => _phase = _Phase.ready);
   }
 
   Future<void> _saveToPhotos() async {
@@ -191,7 +173,6 @@ class _DownloaderScreenState extends ConsumerState<DownloaderScreen> {
   }
 
   void _fail(String message, {required _Phase back}) {
-    _poll?.cancel();
     if (!mounted) return;
     setState(() {
       _error = message;
@@ -202,11 +183,12 @@ class _DownloaderScreenState extends ConsumerState<DownloaderScreen> {
   void _reset() {
     setState(() {
       _phase = _Phase.input;
-      _video = null;
-      _job = null;
+      _resolved = null;
       _saved = null;
+      _savedRoute = null;
       _savedToPhotos = false;
       _error = null;
+      _note = null;
       _url.clear();
     });
   }
@@ -214,17 +196,18 @@ class _DownloaderScreenState extends ConsumerState<DownloaderScreen> {
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
+    final noRoute = !settings.hasServer && !(settings.downloadOnDevice && DeviceEngine.isAvailable);
     return Scaffold(
       appBar: AppBar(title: const Text('Download a video')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          if (!settings.hasServer)
+          if (noRoute)
             Card(
               child: ListTile(
-                leading: const Icon(Icons.dns_outlined),
-                title: const Text('Connect the download server'),
-                subtitle: const Text('Downloads run on your Mac. Add its address in Settings.'),
+                leading: const Icon(Icons.settings_outlined),
+                title: const Text('Choose how to download'),
+                subtitle: const Text('Turn on downloading on this iPhone or add your server in Settings.'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => context.push('/settings'),
               ),
@@ -263,13 +246,33 @@ class _DownloaderScreenState extends ConsumerState<DownloaderScreen> {
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
             ),
-          if (_video != null && _phase != _Phase.resolving) _videoCard(_video!),
+          if (_resolved != null && _phase != _Phase.resolving) _videoCard(_resolved!),
         ],
       ),
     );
   }
 
-  Widget _videoCard(ResolvedVideo v) {
+  Widget _routeBadge(DownloadRoute route) {
+    final onDevice = route == DownloadRoute.device;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: onDevice ? Colors.green.withValues(alpha: 0.18) : Colors.blue.withValues(alpha: 0.18),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(onDevice ? Icons.phone_iphone : Icons.dns_outlined, size: 14),
+          const SizedBox(width: 4),
+          Text(onDevice ? 'On this iPhone' : 'Via your server', style: const TextStyle(fontSize: 12)),
+        ],
+      ),
+    );
+  }
+
+  Widget _videoCard(HybridResolve resolved) {
+    final v = resolved.video;
     final meta = [
       v.platform,
       if (v.isShort) 'Short',
@@ -301,6 +304,13 @@ class _DownloaderScreenState extends ConsumerState<DownloaderScreen> {
                 Text(v.title, style: Theme.of(context).textTheme.titleMedium, maxLines: 3),
                 const SizedBox(height: 4),
                 Text(meta, style: const TextStyle(color: Colors.white60, fontSize: 13)),
+                const SizedBox(height: 8),
+                _routeBadge(_savedRoute ?? resolved.route),
+                if (_note != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(_note!, style: const TextStyle(color: Colors.white60, fontSize: 12)),
+                  ),
                 const SizedBox(height: 16),
                 ..._actions(v),
               ],
@@ -335,26 +345,18 @@ class _DownloaderScreenState extends ConsumerState<DownloaderScreen> {
           ),
         ];
       case _Phase.downloading:
-        final job = _job;
         return [
-          LinearProgressIndicator(value: (job == null || job.progress == 0) ? null : job.progress),
+          LinearProgressIndicator(value: _progress > 0 ? _progress : null),
           const SizedBox(height: 8),
-          Text(
-            job == null
-                ? 'Starting...'
-                : '${job.stage.isEmpty ? 'Downloading' : job.stage}  ${(job.progress * 100).round()}%',
-          ),
-          TextButton(onPressed: _cancelDownload, child: const Text('Cancel')),
-        ];
-      case _Phase.transferring:
-        return [
-          LinearProgressIndicator(value: _transfer > 0 ? _transfer : null),
-          const SizedBox(height: 8),
-          Text('Copying to your iPhone  ${(_transfer * 100).round()}%'),
+          Text('${_stage.isEmpty ? 'Downloading' : _stage}  ${(_progress * 100).round()}%'),
           TextButton(onPressed: _cancelDownload, child: const Text('Cancel')),
         ];
       case _Phase.importing:
-        return [const LinearProgressIndicator(), const SizedBox(height: 8), const Text('Adding to your library...')];
+        return const [
+          LinearProgressIndicator(),
+          SizedBox(height: 8),
+          Text('Adding to your library...'),
+        ];
       case _Phase.done:
         final item = _saved!;
         return [

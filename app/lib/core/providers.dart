@@ -7,7 +7,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'models/reaction_project.dart';
 import 'models/source_item.dart';
 import 'services/app_paths.dart';
+import 'services/device_engine.dart';
 import 'services/download_api.dart';
+import 'services/hybrid_downloader.dart';
 import 'services/library_store.dart';
 import 'services/media_import.dart';
 import 'services/settings_store.dart';
@@ -37,6 +39,18 @@ class SettingsNotifier extends Notifier<AppSettings> {
 final downloadApiProvider = Provider<DownloadApi>((ref) {
   final s = ref.watch(settingsProvider);
   return DownloadApi(baseUrl: s.serverUrl, token: s.token);
+});
+
+final deviceEngineProvider = Provider<DeviceEngine>((ref) => DeviceEngine());
+
+final hybridDownloaderProvider = Provider<HybridDownloader>((ref) {
+  final s = ref.watch(settingsProvider);
+  return HybridDownloader(
+    device: ref.watch(deviceEngineProvider),
+    server: ref.watch(downloadApiProvider),
+    useDevice: s.downloadOnDevice,
+    hasServer: s.hasServer,
+  );
 });
 
 final importerProvider = Provider<MediaImporter>(

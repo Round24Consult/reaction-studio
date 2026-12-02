@@ -149,8 +149,11 @@ def pane(content, x, y, w, h, fill=True, radius=0.0, mirror=False):
 
 
 def main():
-    subprocess.run(["swiftc", "-O", CORE, os.path.join(HERE, "main.swift"), "-o", BIN],
-                   check=True, capture_output=True)
+    os.makedirs(os.path.dirname(BIN), exist_ok=True)  # build/ is git-ignored, so absent in CI
+    build = subprocess.run(["swiftc", "-O", CORE, os.path.join(HERE, "main.swift"), "-o", BIN],
+                           capture_output=True, text=True)
+    if build.returncode != 0:
+        sys.exit(f"swiftc failed:\n{build.stderr}")
     with tempfile.TemporaryDirectory() as d:
         src, short, cam, rot = make_fixtures(d)
 

@@ -78,10 +78,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text('Download server', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          const Text('Downloads', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Download on this iPhone first'),
+            subtitle: const Text(
+              "Uses your phone's own connection, which works for YouTube and Instagram. "
+              'If the phone cannot download a link, the server below is used.',
+              style: TextStyle(fontSize: 12),
+            ),
+            value: s.downloadOnDevice,
+            onChanged: (v) => notifier.update(s.copyWith(downloadOnDevice: v)),
+          ),
+          const SizedBox(height: 8),
+          const Text('Download server (backup)', style: TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 4),
           const Text(
-            'Start it on your Mac with "make run" in the server folder. It prints the address and token to enter here. Keep the phone on the same Wi-Fi.',
+            'Your own server, for example https://react.yourdomain.com, or your Mac running "make run" in the server folder. Enter its address and token.',
             style: TextStyle(color: Colors.white60, fontSize: 13),
           ),
           const SizedBox(height: 12),

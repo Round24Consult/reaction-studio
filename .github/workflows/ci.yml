@@ -54,6 +54,19 @@ jobs:
           uv sync --frozen
           uv run pytest -q
 
+  device-engine:
+    name: Device engine (Python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Format-choice and MP4-fix tests
+        run: |
+          pip install --quiet pytest
+          python -m pytest -q app/ios/python/tests
+
   composer:
     name: Export engine (macOS)
     runs-on: macos-latest
@@ -75,6 +88,8 @@ jobs:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
+      - name: Fetch Python for iOS (on-device download engine)
+        run: bash app/ios/scripts/setup_python.sh
       - name: Build for the simulator (no signing needed)
         working-directory: app
         run: |
