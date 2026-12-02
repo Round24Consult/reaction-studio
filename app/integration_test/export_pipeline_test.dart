@@ -2,8 +2,8 @@
 //
 //   flutter test integration_test -d <simulator-id> --dart-define=FIXTURE_DIR=/abs/path
 //
-// FIXTURE_DIR must hold source.mp4 (landscape) and cam_rotated.mp4 (portrait stored with a
-// rotation), e.g. from packages/reaction_composer/test_harness. Simulator apps can read and
+// FIXTURE_DIR must hold source.mp4 (landscape), cam_rotated.mp4 (portrait stored with a
+// rotation) and photo.png (any picture), e.g. from packages/reaction_composer/test_harness. Simulator apps can read and
 // write the Mac's file system, so the outputs land in FIXTURE_DIR for ffprobe checks.
 import 'dart:io';
 
@@ -78,6 +78,52 @@ void main() {
       expect(info.hasAudio, isTrue);
       expect(progress, isNotEmpty, reason: 'progress events reach Dart');
       expect(progress.last, closeTo(1, 1e-9));
+    }
+  });
+
+  testWidgets('imports a photo and exports a reaction to it', (tester) async {
+    final imported = await composer.importImage(
+      '$fixtureDir/photo.png',
+      '$fixtureDir/it_photo.jpg',
+      maxSide: 400,
+    );
+    expect(imported.width, greaterThan(0));
+    expect(
+      imported.width > imported.height ? imported.width : imported.height,
+      lessThanOrEqualTo(400),
+    );
+    final project = ReactionProject(
+      id: 'it-photo',
+      createdAt: DateTime.now(),
+      sourceId: 's',
+      sourceFile: 'it_photo.jpg',
+      sourceTitle: 'Photo',
+      sourceDuration: 0,
+      sourceWidth: imported.width,
+      sourceHeight: imported.height,
+      sourceFps: 0,
+      cameraFile: 'cam_rotated.mp4',
+      cameraDuration: 6,
+      events: const [],
+      aspect: AspectPreset.portrait916,
+      layouts: const {},
+      sourceIsImage: true,
+    );
+    for (final aspect in [AspectPreset.portrait916, AspectPreset.landscape169]) {
+      final out = '$fixtureDir/it_photo_${aspect.name}.mp4';
+      final req = buildExportRequest(
+        project: project,
+        aspect: aspect,
+        spec: LayoutSpec.defaultFor(aspect),
+        sourcePath: '$fixtureDir/it_photo.jpg',
+        cameraPath: '$fixtureDir/cam_rotated.mp4',
+        outputPath: out,
+      );
+      expect(await composer.exportVideo('job-photo-${aspect.name}', req), out);
+      final info = await composer.probe(out);
+      expect((info.width, info.height), (aspect.width, aspect.height));
+      expect(info.durationSec, closeTo(6, 0.15), reason: 'as long as the camera take');
+      expect(info.hasAudio, isTrue, reason: 'the mic');
     }
   });
 

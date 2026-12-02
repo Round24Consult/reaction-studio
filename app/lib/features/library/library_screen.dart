@@ -67,9 +67,9 @@ class LibraryScreen extends ConsumerWidget {
                 itemCount: data.projects.length,
                 itemBuilder: (context, i) => _ProjectTile(project: data.projects[i], paths: paths),
               ),
-            _header('Videos to react to', data.sources.isEmpty ? null : '${data.sources.length}'),
+            _header('To react to', data.sources.isEmpty ? null : '${data.sources.length}'),
             if (data.sources.isEmpty)
-              const _Empty(text: 'Download a video or import one from Photos.')
+              const _Empty(text: 'Download a video, or import a video or photo.')
             else
               SliverPadding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -227,12 +227,21 @@ class _SourceTile extends ConsumerWidget {
       borderRadius: BorderRadius.circular(12),
       onTap: () => context.push('/studio/${source.id}'),
       onLongPress: () async {
-        final ok = await _confirm(context, 'Delete this video?', source.title);
+        final ok = await _confirm(
+          context,
+          source.isImage ? 'Delete this photo?' : 'Delete this video?',
+          source.title,
+        );
         if (!ok) return;
         final removed = await ref.read(libraryProvider.notifier).removeSource(source.id);
         if (!removed && context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('A reaction still uses this video. Delete the reaction first.')),
+            SnackBar(
+              content: Text(
+                'A reaction still uses this ${source.isImage ? 'photo' : 'video'}. '
+                'Delete the reaction first.',
+              ),
+            ),
           );
         }
       },
@@ -250,7 +259,7 @@ class _SourceTile extends ConsumerWidget {
                 Positioned(
                   right: 6,
                   bottom: 6,
-                  child: _Badge(formatDuration(source.duration)),
+                  child: _Badge(source.isImage ? 'Photo' : formatDuration(source.duration)),
                 ),
                 if (source.platform != null)
                   Positioned(left: 6, top: 6, child: _Badge(source.platform!)),

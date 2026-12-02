@@ -27,6 +27,8 @@ Export the result for TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook
 - **Change your mind after recording.** The take is saved raw, so you can still change the layout,
   window sizes, fit or fill, mirroring, both volumes and the sync, then export.
 - **One take, every platform.** Export the same take as 9:16, 16:9, 1:1 and 4:5 in 1080p H.264.
+- **React to photos too.** Import a picture (JPEG, HEIC, PNG and more) from Photos or Files. It
+  stays on screen for the whole take, and the sound is just your mic.
 - **Download from a link** on YouTube (normal videos and Shorts), TikTok, Instagram (Reels and
   posts), Facebook and X. The iPhone downloads by itself (yt-dlp runs inside the app, over your
   own connection), and a small server you run yourself takes over when the phone cannot.
@@ -137,10 +139,12 @@ To run it on a server with Docker and HTTPS instead, see [docs/self-hosting.md](
 
 ### 3. Make a reaction
 
-1. Tap **New reaction** and choose a video: download one from a link, or import from Photos or Files.
+1. Tap **New reaction** and choose what to react to: download a video from a link, or import a
+   video or photo from Photos or Files.
 2. Pick the shape at the top (9:16, 16:9, 1:1, 4:5) and a layout at the bottom.
 3. Wear headphones (AirPods work) so the video's sound doesn't get into your mic.
-4. Tap the red button. After 3-2-1 the video starts. Tap the video to pause it and talk.
+4. Tap the red button. After 3-2-1 the video starts. Tap the video to pause it and talk. (A photo
+   just stays on screen.)
 5. Tap stop. Adjust the layout, sizes, volumes and sync in the export editor, then **Export**.
 6. **Save to Photos** or **Share** it to the app you post with.
 

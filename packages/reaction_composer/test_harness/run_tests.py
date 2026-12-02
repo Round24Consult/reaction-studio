@@ -82,8 +82,9 @@ def probe(path):
 
 def frame_rgb(path, t, w, h):
     """Displayed frame at time t (ffmpeg applies rotation metadata) as rgb24 bytes."""
+    seek = [] if t is None else ["-ss", str(t)]  # ffmpeg returns nothing when seeking a still image
     data = subprocess.run(
-        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", str(t), "-i", path,
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", *seek, "-i", path,
          "-frames:v", "1", "-vf", f"scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
         check=True, capture_output=True).stdout
     assert len(data) == w * h * 3, f"short frame read: {len(data)}"
@@ -231,6 +232,40 @@ def main():
                     "stream=avg_frame_rate", "-of", "csv=p=0", out]).stdout.strip()
         num, den = (int(x) for x in rate.split("/"))
         check("60 fps output", abs(num / den - 60) < 1, rate)
+
+        print("photo as the source (split 9:16 and pip 16:9)")
+        png = os.path.join(d, "photo.png")
+        ffmpeg("-f", "lavfi", "-i", "color=c=red:s=320x360:d=1", "-f", "lavfi", "-i",
+               "color=c=blue:s=320x360:d=1", "-filter_complex", "[0][1]hstack", "-frames:v", "1", png)
+        out = export(d, "photo_split", sourcePath=png, cameraPath=cam, width=360, height=640, sourceIsImage=True,
+                     panes=[pane("source", 0, 0, 1, 0.5), pane("camera", 0, 0.5, 1, 0.5)], segments=[])
+        expect_colors("photo split", out, 3.0, 360, 640, [
+            ((0.2, 0.25), "red"), ((0.8, 0.25), "blue"), ((0.25, 0.6), "green"), ((0.5, 0.9), "yellow")])
+        info = probe(out)
+        dur = float(info["format"]["duration"])
+        check("photo export lasts as long as the camera take", abs(dur - 6.0) < 0.15, f"{dur}")
+        audio = [s for s in info["streams"] if s["codec_type"] == "audio"]
+        check("photo export has one audio track (the mic)", len(audio) == 1, f"{audio}")
+        out = export(d, "photo_pip", sourcePath=png, cameraPath=cam, width=640, height=360, sourceIsImage=True,
+                     panes=[pane("camera", 0, 0, 1, 1), pane("source", 0.05, 0.05, 0.3, 0.3)], segments=[])
+        expect_colors("photo bubble", out, 2.0, 640, 360, [((0.10, 0.20), "red"), ((0.30, 0.20), "blue")])
+
+        print("importImage: rotated iPhone JPEG comes out upright and capped")
+        jpg = os.path.join(d, "landscape.jpg")
+        ffmpeg("-i", png, "-q:v", "2", jpg)
+        raw = open(jpg, "rb").read()
+        # EXIF APP1 with Orientation = 6 (rotate 90 degrees clockwise to display), like iPhone photos.
+        tiff = b"MM\x00\x2a\x00\x00\x00\x08" + b"\x00\x01" + b"\x01\x12\x00\x03\x00\x00\x00\x01\x00\x06\x00\x00" + b"\x00\x00\x00\x00"
+        app1 = b"Exif\x00\x00" + tiff
+        rotated = os.path.join(d, "rotated.jpg")
+        open(rotated, "wb").write(raw[:2] + b"\xff\xe1" + (len(app1) + 2).to_bytes(2, "big") + app1 + raw[2:])
+        imported = os.path.join(d, "imported.jpg")
+        res = subprocess.run([BIN, "import", rotated, imported, "320"], capture_output=True, text=True)
+        check("importImage succeeds", res.returncode == 0, res.stdout + res.stderr)
+        check("importImage applies the rotation and caps the longer side", "IMPORTED 180x320" in res.stdout, res.stdout)
+        data = frame_rgb(imported, None, 180, 320)
+        check("imported photo is upright: left half is now on top", nearest(pixel(data, 180, 320, 0.5, 0.2)) == "red")
+        check("imported photo bottom is blue", nearest(pixel(data, 180, 320, 0.5, 0.8)) == "blue")
 
     print()
     if FAILS:

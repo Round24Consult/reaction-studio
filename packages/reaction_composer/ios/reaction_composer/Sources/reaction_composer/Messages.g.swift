@@ -330,6 +330,8 @@ struct ExportRequest: Hashable, CustomStringConvertible {
   var segments: [SegmentSpec]
   var sourceVolume: Double
   var micVolume: Double
+  /// The source is a still image (a photo) shown for the whole take, with no sound.
+  var sourceIsImage: Bool? = nil
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -344,6 +346,7 @@ struct ExportRequest: Hashable, CustomStringConvertible {
     let segments = pigeonVar_list[7] as! [SegmentSpec]
     let sourceVolume = pigeonVar_list[8] as! Double
     let micVolume = pigeonVar_list[9] as! Double
+    let sourceIsImage: Bool? = nilOrValue(pigeonVar_list[10])
 
     return ExportRequest(
       sourcePath: sourcePath,
@@ -355,7 +358,8 @@ struct ExportRequest: Hashable, CustomStringConvertible {
       panes: panes,
       segments: segments,
       sourceVolume: sourceVolume,
-      micVolume: micVolume
+      micVolume: micVolume,
+      sourceIsImage: sourceIsImage
     )
   }
   func toList() -> [Any?] {
@@ -370,13 +374,14 @@ struct ExportRequest: Hashable, CustomStringConvertible {
       segments,
       sourceVolume,
       micVolume,
+      sourceIsImage,
     ]
   }
   static func == (lhs: ExportRequest, rhs: ExportRequest) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return MessagesPigeonInternal.deepEquals(lhs.sourcePath, rhs.sourcePath) && MessagesPigeonInternal.deepEquals(lhs.cameraPath, rhs.cameraPath) && MessagesPigeonInternal.deepEquals(lhs.outputPath, rhs.outputPath) && MessagesPigeonInternal.deepEquals(lhs.width, rhs.width) && MessagesPigeonInternal.deepEquals(lhs.height, rhs.height) && MessagesPigeonInternal.deepEquals(lhs.fps, rhs.fps) && MessagesPigeonInternal.deepEquals(lhs.panes, rhs.panes) && MessagesPigeonInternal.deepEquals(lhs.segments, rhs.segments) && MessagesPigeonInternal.deepEquals(lhs.sourceVolume, rhs.sourceVolume) && MessagesPigeonInternal.deepEquals(lhs.micVolume, rhs.micVolume)
+    return MessagesPigeonInternal.deepEquals(lhs.sourcePath, rhs.sourcePath) && MessagesPigeonInternal.deepEquals(lhs.cameraPath, rhs.cameraPath) && MessagesPigeonInternal.deepEquals(lhs.outputPath, rhs.outputPath) && MessagesPigeonInternal.deepEquals(lhs.width, rhs.width) && MessagesPigeonInternal.deepEquals(lhs.height, rhs.height) && MessagesPigeonInternal.deepEquals(lhs.fps, rhs.fps) && MessagesPigeonInternal.deepEquals(lhs.panes, rhs.panes) && MessagesPigeonInternal.deepEquals(lhs.segments, rhs.segments) && MessagesPigeonInternal.deepEquals(lhs.sourceVolume, rhs.sourceVolume) && MessagesPigeonInternal.deepEquals(lhs.micVolume, rhs.micVolume) && MessagesPigeonInternal.deepEquals(lhs.sourceIsImage, rhs.sourceIsImage)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -391,10 +396,11 @@ struct ExportRequest: Hashable, CustomStringConvertible {
     MessagesPigeonInternal.deepHash(value: segments, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: sourceVolume, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: micVolume, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: sourceIsImage, hasher: &hasher)
   }
 
   public var description: String {
-    return "ExportRequest(sourcePath: \(String(describing: sourcePath)), cameraPath: \(String(describing: cameraPath)), outputPath: \(String(describing: outputPath)), width: \(String(describing: width)), height: \(String(describing: height)), fps: \(String(describing: fps)), panes: \(String(describing: panes)), segments: \(String(describing: segments)), sourceVolume: \(String(describing: sourceVolume)), micVolume: \(String(describing: micVolume)))"
+    return "ExportRequest(sourcePath: \(String(describing: sourcePath)), cameraPath: \(String(describing: cameraPath)), outputPath: \(String(describing: outputPath)), width: \(String(describing: width)), height: \(String(describing: height)), fps: \(String(describing: fps)), panes: \(String(describing: panes)), segments: \(String(describing: segments)), sourceVolume: \(String(describing: sourceVolume)), micVolume: \(String(describing: micVolume)), sourceIsImage: \(String(describing: sourceIsImage)))"
   }
 }
 
@@ -522,6 +528,9 @@ protocol ComposerHostApi {
   func probe(path: String) async throws -> MediaInfo
   /// Writes a JPEG frame at [atSec] to [outputPath] and returns it.
   func thumbnail(path: String, atSec: Double, outputPath: String) async throws -> String
+  /// Writes the image at [path] (JPEG, HEIC, PNG...) to [outputPath] as an upright JPEG whose
+  /// longer side is at most [maxSide], and returns its size.
+  func importImage(path: String, outputPath: String, maxSide: Int64) async throws -> MediaInfo
   /// playAndRecord + defaultToSpeaker + allowBluetoothA2DP + mixWithOthers.
   func configureRecordingAudioSession() throws
   /// True when audio goes to headphones (wired, USB or Bluetooth) rather than the speaker.
@@ -604,6 +613,27 @@ class ComposerHostApiSetup {
       }
     } else {
       thumbnailChannel.setMessageHandler(nil)
+    }
+    /// Writes the image at [path] (JPEG, HEIC, PNG...) to [outputPath] as an upright JPEG whose
+    /// longer side is at most [maxSide], and returns its size.
+    let importImageChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.importImage\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      importImageChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let pathArg = args[0] as! String
+        let outputPathArg = args[1] as! String
+        let maxSideArg = args[2] as! Int64
+        Task { @MainActor in
+          do {
+            let result = try await api.importImage(path: pathArg, outputPath: outputPathArg, maxSide: maxSideArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      importImageChannel.setMessageHandler(nil)
     }
     /// playAndRecord + defaultToSpeaker + allowBluetoothA2DP + mixWithOthers.
     let configureRecordingAudioSessionChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.configureRecordingAudioSession\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)

@@ -50,6 +50,7 @@ class ReactionProject {
     this.syncOffset = 0,
     this.exports = const [],
     this.thumbFile,
+    this.sourceIsImage = false,
   });
 
   final String id;
@@ -77,6 +78,9 @@ class ReactionProject {
   final double syncOffset;
   final List<ExportRecord> exports;
   final String? thumbFile;
+
+  /// The source is a photo: shown for the whole take, no timeline and no sound.
+  final bool sourceIsImage;
 
   double get sourceAspect =>
       (sourceWidth > 0 && sourceHeight > 0) ? sourceWidth / sourceHeight : 16 / 9;
@@ -111,6 +115,7 @@ class ReactionProject {
     syncOffset: syncOffset ?? this.syncOffset,
     exports: exports ?? this.exports,
     thumbFile: thumbFile ?? this.thumbFile,
+    sourceIsImage: sourceIsImage,
   );
 
   ReactionProject withLayout(AspectPreset a, LayoutSpec spec) =>
@@ -136,6 +141,7 @@ class ReactionProject {
     'syncOffset': syncOffset,
     'exports': exports.map((e) => e.toJson()).toList(),
     'thumbFile': thumbFile,
+    'sourceIsImage': sourceIsImage,
   };
 
   factory ReactionProject.fromJson(Map<String, dynamic> j) => ReactionProject(
@@ -166,5 +172,6 @@ class ReactionProject {
         ExportRecord.fromJson(e as Map<String, dynamic>),
     ],
     thumbFile: j['thumbFile'] as String?,
+    sourceIsImage: j['sourceIsImage'] as bool? ?? false,
   );
 }

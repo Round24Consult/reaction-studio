@@ -21,12 +21,15 @@ ExportRequest buildExportRequest({
   required String cameraPath,
   required String outputPath,
 }) {
-  final segments = buildSegments(
-    project.events,
-    cameraDuration: project.cameraDuration,
-    sourceDuration: project.sourceDuration,
-    offset: project.syncOffset,
-  );
+  // A photo has no timeline: it is shown for the whole take.
+  final segments = project.sourceIsImage
+      ? const <Segment>[]
+      : buildSegments(
+          project.events,
+          cameraDuration: project.cameraDuration,
+          sourceDuration: project.sourceDuration,
+          offset: project.syncOffset,
+        );
   final panes = computePanes(spec, canvasAspect: aspect.ratio, sourceAspect: project.sourceAspect);
   return ExportRequest(
     sourcePath: sourcePath,
@@ -34,7 +37,7 @@ ExportRequest buildExportRequest({
     outputPath: outputPath,
     width: aspect.width,
     height: aspect.height,
-    fps: exportFps(project.sourceFps),
+    fps: project.sourceIsImage ? 30 : exportFps(project.sourceFps),
     panes: [
       for (final p in panes)
         PaneSpec(
@@ -54,5 +57,6 @@ ExportRequest buildExportRequest({
     ],
     sourceVolume: project.sourceVolume,
     micVolume: project.micVolume,
+    sourceIsImage: project.sourceIsImage,
   );
 }

@@ -7,6 +7,7 @@ import 'package:reaction_studio/core/models/reaction_project.dart';
 import 'package:reaction_studio/core/models/source_item.dart';
 import 'package:reaction_studio/core/models/timeline_event.dart';
 import 'package:reaction_studio/core/services/library_store.dart';
+import 'package:reaction_studio/core/services/media_import.dart';
 
 ReactionProject sampleProject() => ReactionProject(
   id: 'p1',
@@ -87,6 +88,64 @@ void main() {
     expect(segs.first.camStart, 0);
     expect(segs.last.camEnd, 12);
     expect(segs.where((s) => s.freeze).map((s) => s.sourceStart), containsAll([0.0, 4.0]));
+  });
+
+  test('photos keep their kind; libraries saved before photos load as videos', () {
+    final photo = SourceItem(
+      id: 's2',
+      title: 'Poster',
+      file: 'sources/s2.jpg',
+      thumbFile: 'sources/s2.jpg',
+      duration: 0,
+      width: 1200,
+      height: 1600,
+      fps: 0,
+      origin: 'photos',
+      createdAt: DateTime.utc(2026, 12, 3),
+      kind: 'image',
+    );
+    final back = SourceItem.fromJson(photo.toJson());
+    expect(back.isImage, isTrue);
+    expect(back.toJson(), photo.toJson());
+
+    final old = photo.toJson()..remove('kind');
+    expect(SourceItem.fromJson(old).isImage, isFalse);
+
+    final project = ReactionProject.fromJson(sampleProject().toJson()..remove('sourceIsImage'));
+    expect(project.sourceIsImage, isFalse);
+  });
+
+  test('a photo take exports the still for the whole take with no timeline', () {
+    final json = sampleProject().toJson()
+      ..['sourceIsImage'] = true
+      ..['sourceFile'] = 'sources/s1.jpg'
+      ..['sourceFps'] = 0.0
+      ..['sourceDuration'] = 0.0;
+    final project = ReactionProject.fromJson(json);
+    expect(project.sourceIsImage, isTrue);
+    expect(project.copyWith(micVolume: 0.5).sourceIsImage, isTrue);
+    final req = buildExportRequest(
+      project: project,
+      aspect: AspectPreset.landscape169,
+      spec: project.layoutFor(AspectPreset.landscape169),
+      sourcePath: '/s.jpg',
+      cameraPath: '/c.mov',
+      outputPath: '/o.mp4',
+    );
+    expect(req.sourceIsImage, isTrue);
+    expect(req.segments, isEmpty);
+    expect(req.fps, 30);
+    expect((req.width, req.height), (1920, 1080));
+    expect(req.panes.map((p) => p.content), containsAll([PaneContent.source, PaneContent.camera]));
+  });
+
+  test('image files are recognised by extension, case-insensitively', () {
+    for (final name in ['a.jpg', 'B.JPEG', 'c.png', 'd.HEIC', 'e.heif', 'f.webp']) {
+      expect(MediaImporter.isImagePath('/tmp/$name'), isTrue, reason: name);
+    }
+    for (final name in ['a.mp4', 'b.MOV', 'c.m4v', 'noext']) {
+      expect(MediaImporter.isImagePath('/tmp/$name'), isFalse, reason: name);
+    }
   });
 
   test('export fps is the source rate rounded, between 30 and 60', () {

@@ -9,7 +9,7 @@ import 'package:uuid/uuid.dart';
 import '../models/source_item.dart';
 import 'app_paths.dart';
 
-/// Brings videos into the library from Photos, Files or a finished download.
+/// Brings videos and photos into the library from Photos, Files or a finished download.
 class MediaImporter {
   MediaImporter(this.paths, this.composer);
 
@@ -17,8 +17,9 @@ class MediaImporter {
   final ReactionComposer composer;
   static const _uuid = Uuid();
 
+  /// A video or a photo from the photo library.
   Future<SourceItem?> fromPhotos() async {
-    final file = await ImagePicker().pickVideo(source: ImageSource.gallery);
+    final file = await ImagePicker().pickMedia();
     if (file == null) return null;
     return addFile(file.path, title: _titleFrom(file.name), origin: 'photos', move: true);
   }
@@ -27,9 +28,9 @@ class MediaImporter {
     final file = await openFile(
       acceptedTypeGroups: const [
         XTypeGroup(
-          label: 'Videos',
-          extensions: ['mp4', 'mov', 'm4v'],
-          uniformTypeIdentifiers: ['public.movie'],
+          label: 'Videos and photos',
+          extensions: ['mp4', 'mov', 'm4v', ...imageExtensions],
+          uniformTypeIdentifiers: ['public.movie', 'public.image'],
         ),
       ],
     );
@@ -37,8 +38,24 @@ class MediaImporter {
     return addFile(file.path, title: _titleFrom(file.name), origin: 'files', move: false);
   }
 
+  static const imageExtensions = [
+    'jpg',
+    'jpeg',
+    'png',
+    'heic',
+    'heif',
+    'webp',
+    'gif',
+    'bmp',
+    'tif',
+    'tiff',
+  ];
+
+  static bool isImagePath(String path) =>
+      imageExtensions.contains(p.extension(path).toLowerCase().replaceFirst('.', ''));
+
   /// Copies or moves [path] into the library folder, reads its size and duration and makes
-  /// a thumbnail.
+  /// a thumbnail. Photos are stored as upright JPEGs.
   Future<SourceItem> addFile(
     String path, {
     required String title,
@@ -48,6 +65,17 @@ class MediaImporter {
     String? platform,
   }) async {
     final id = _uuid.v4();
+    if (isImagePath(path)) {
+      return _addImage(
+        id,
+        path,
+        title: title,
+        origin: origin,
+        move: move,
+        url: url,
+        platform: platform,
+      );
+    }
     final ext = p.extension(path).isEmpty ? '.mp4' : p.extension(path).toLowerCase();
     final dest = p.join(paths.sourcesDir, '$id$ext');
     if (move) {
@@ -60,10 +88,30 @@ class MediaImporter {
     } else {
       await File(path).copy(dest);
     }
-    final info = await composer.probe(dest);
-    if (info.width == 0 || info.height == 0) {
-      await File(dest).delete();
-      throw const FormatException('That file has no video track the iPhone can read.');
+    MediaInfo? info;
+    try {
+      info = await composer.probe(dest);
+    } catch (_) {
+      info = null;
+    }
+    if (info == null || info.width == 0 || info.height == 0) {
+      // Not a video: it may still be a photo with an unusual name.
+      try {
+        return await _addImage(
+          id,
+          dest,
+          title: title,
+          origin: origin,
+          move: true,
+          url: url,
+          platform: platform,
+        );
+      } catch (_) {
+        await File(dest).delete().catchError((_) => File(dest));
+        throw const FormatException(
+          'That file is not a video or photo the iPhone can read.',
+        );
+      }
     }
     String? thumb;
     try {
@@ -86,6 +134,41 @@ class MediaImporter {
       url: url,
       platform: platform,
       createdAt: DateTime.now(),
+    );
+  }
+
+  Future<SourceItem> _addImage(
+    String id,
+    String path, {
+    required String title,
+    required String origin,
+    required bool move,
+    String? url,
+    String? platform,
+  }) async {
+    final dest = p.join(paths.sourcesDir, '$id.jpg');
+    final info = await composer.importImage(path, dest);
+    if (move) {
+      try {
+        await File(path).delete();
+      } on FileSystemException {
+        // The picker's temporary copy is already gone.
+      }
+    }
+    return SourceItem(
+      id: id,
+      title: title,
+      file: paths.rel(dest),
+      thumbFile: paths.rel(dest),
+      duration: 0,
+      width: info.width,
+      height: info.height,
+      fps: 0,
+      origin: origin,
+      url: url,
+      platform: platform,
+      createdAt: DateTime.now(),
+      kind: 'image',
     );
   }
 

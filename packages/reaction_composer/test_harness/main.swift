@@ -19,9 +19,17 @@ struct Job: Decodable {
   let panes: [JobPane]
   let segments: [JobSegment]
   let sourceVolume: Float, micVolume: Float
+  let sourceIsImage: Bool?
 }
 
 let args = CommandLine.arguments
+if args.count == 5 && args[1] == "import" {
+  // composer-harness import <in> <out> <maxSide>
+  let info = try ReactionComposer.importImage(
+    url: URL(fileURLWithPath: args[2]), outputURL: URL(fileURLWithPath: args[3]), maxSide: Int(args[4])!)
+  print("IMPORTED \(info.width)x\(info.height)")
+  exit(0)
+}
 guard args.count == 2 else {
   FileHandle.standardError.write("usage: composer-harness <job.json>\n".data(using: .utf8)!)
   exit(2)
@@ -42,7 +50,7 @@ let request = ComposerExportRequest(
   segments: job.segments.map {
     ComposerSegment(camStart: $0.camStart, camEnd: $0.camEnd, sourceStart: $0.sourceStart, freeze: $0.freeze)
   },
-  sourceVolume: job.sourceVolume, micVolume: job.micVolume)
+  sourceVolume: job.sourceVolume, micVolume: job.micVolume, sourceIsImage: job.sourceIsImage ?? false)
 
 let composer = ReactionComposer()
 let done = DispatchSemaphore(value: 0)

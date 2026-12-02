@@ -39,6 +39,11 @@ class ReactionComposer implements ComposerFlutterApi {
   Future<String> thumbnail(String path, double atSec, String outputPath) =>
       _host.thumbnail(path, atSec, outputPath);
 
+  /// Writes the image at [path] to [outputPath] as an upright JPEG (longer side at most
+  /// [maxSide]) and returns its size.
+  Future<MediaInfo> importImage(String path, String outputPath, {int maxSide = 2560}) =>
+      _host.importImage(path, outputPath, maxSide);
+
   Future<void> configureRecordingAudioSession() =>
       _host.configureRecordingAudioSession();
 

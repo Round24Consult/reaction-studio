@@ -8,7 +8,7 @@ import '../../core/models/source_item.dart';
 import '../../core/providers.dart';
 import 'format.dart';
 
-/// Asks where the video to react to comes from, then opens the studio.
+/// Asks where the video or photo to react to comes from, then opens the studio.
 Future<void> showSourcePicker(BuildContext context, WidgetRef ref) async {
   final choice = await showModalBottomSheet<Object>(
     context: context,
@@ -35,7 +35,7 @@ Future<void> showSourcePicker(BuildContext context, WidgetRef ref) async {
   } on FormatException catch (e) {
     messenger.showSnackBar(SnackBar(content: Text(e.message)));
   } catch (e) {
-    messenger.showSnackBar(SnackBar(content: Text('Could not import that video: $e')));
+    messenger.showSnackBar(SnackBar(content: Text('Could not import that file: $e')));
   }
 }
 
@@ -66,11 +66,13 @@ class _SourcePickerSheet extends ConsumerWidget {
             ListTile(
               leading: const Icon(Icons.photo_library_outlined),
               title: const Text('Import from Photos'),
+              subtitle: const Text('A video or a photo'),
               onTap: () => Navigator.pop(context, 'photos'),
             ),
             ListTile(
               leading: const Icon(Icons.folder_outlined),
               title: const Text('Import from Files'),
+              subtitle: const Text('A video or a photo'),
               onTap: () => Navigator.pop(context, 'files'),
             ),
             if (sources.isNotEmpty) ...[
@@ -92,7 +94,12 @@ class _SourcePickerSheet extends ConsumerWidget {
                     ),
                   ),
                   title: Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text([if (s.platform != null) s.platform!, formatDuration(s.duration)].join('  ·  ')),
+                  subtitle: Text(
+                    [
+                      if (s.platform != null) s.platform!,
+                      s.isImage ? 'Photo' : formatDuration(s.duration),
+                    ].join('  ·  '),
+                  ),
                   onTap: () => Navigator.pop(context, s),
                 ),
             ],

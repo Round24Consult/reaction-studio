@@ -60,23 +60,28 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
       final project = library.project(widget.projectId);
       if (project == null) throw StateError('This reaction was deleted.');
       final paths = ref.read(appPathsProvider);
-      final src = VideoPlayerController.file(
-        File(paths.abs(project.sourceFile)),
-        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
-      );
+      // A photo source needs no player and no syncing: it is on screen the whole time.
+      final src = project.sourceIsImage
+          ? null
+          : VideoPlayerController.file(
+              File(paths.abs(project.sourceFile)),
+              videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+            );
       final cam = VideoPlayerController.file(
         File(paths.abs(project.cameraFile)),
         videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
       );
-      await Future.wait([src.initialize(), cam.initialize()]);
-      await src.setVolume(project.sourceVolume);
+      await Future.wait([if (src != null) src.initialize(), cam.initialize()]);
+      await src?.setVolume(project.sourceVolume);
       await cam.setVolume(project.micVolume);
       if (!mounted) {
-        await src.dispose();
+        await src?.dispose();
         await cam.dispose();
         return;
       }
-      final sync = PreviewSync(camera: cam, source: src, segments: _segmentsFor(project))..start();
+      final sync = src == null
+          ? null
+          : (PreviewSync(camera: cam, source: src, segments: _segmentsFor(project))..start());
       setState(() {
         _project = project;
         _aspect = project.aspect;
@@ -233,8 +238,9 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
   }
 
   Widget _body(ReactionProject project) {
-    final src = _src!;
+    final src = _src;
     final cam = _cam!;
+    final paths = ref.read(appPathsProvider);
     return Column(
       children: [
         const SizedBox(height: 4),
@@ -249,11 +255,21 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
                 aspect: _aspect,
                 sourceAspect: project.sourceAspect,
                 onSpecChanged: _setSpec,
-                sourceBuilder: (context, fill) => FitFillView(
-                  contentSize: src.value.size,
-                  fill: fill,
-                  builder: (_) => VideoPlayer(src),
-                ),
+                sourceBuilder: (context, fill) => src == null
+                    ? FitFillView(
+                        contentSize: Size(
+                          project.sourceWidth.toDouble(),
+                          project.sourceHeight.toDouble(),
+                        ),
+                        fill: fill,
+                        builder: (_) =>
+                            Image.file(File(paths.abs(project.sourceFile)), fit: BoxFit.fill),
+                      )
+                    : FitFillView(
+                        contentSize: src.value.size,
+                        fill: fill,
+                        builder: (_) => VideoPlayer(src),
+                      ),
                 cameraBuilder: (context, fill, mirror) => FitFillView(
                   contentSize: cam.value.size,
                   fill: fill,
@@ -303,16 +319,17 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
                 ],
               ),
               const SizedBox(height: 8),
-              _SliderRow(
-                icon: Icons.movie_outlined,
-                label: 'Video',
-                value: project.sourceVolume,
-                display: '${(project.sourceVolume * 100).round()}%',
-                onChanged: (v) {
-                  src.setVolume(v);
-                  _update(project.copyWith(sourceVolume: v));
-                },
-              ),
+              if (src != null)
+                _SliderRow(
+                  icon: Icons.movie_outlined,
+                  label: 'Video',
+                  value: project.sourceVolume,
+                  display: '${(project.sourceVolume * 100).round()}%',
+                  onChanged: (v) {
+                    src.setVolume(v);
+                    _update(project.copyWith(sourceVolume: v));
+                  },
+                ),
               _SliderRow(
                 icon: Icons.mic_none,
                 label: 'Your mic',
@@ -323,23 +340,25 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
                   _update(project.copyWith(micVolume: v));
                 },
               ),
-              _SliderRow(
-                icon: Icons.sync,
-                label: 'Sync',
-                value: project.syncOffset,
-                min: -1,
-                max: 1,
-                divisions: 40,
-                display: '${project.syncOffset >= 0 ? '+' : ''}${project.syncOffset.toStringAsFixed(2)}s',
-                onChanged: (v) => _update(project.copyWith(syncOffset: v), resync: true),
-              ),
-              const Padding(
-                padding: EdgeInsets.only(left: 40, bottom: 8),
-                child: Text(
-                  'If your reactions look early or late, slide right to play the video later.',
-                  style: TextStyle(fontSize: 12, color: Colors.white54),
+              if (src != null) ...[
+                _SliderRow(
+                  icon: Icons.sync,
+                  label: 'Sync',
+                  value: project.syncOffset,
+                  min: -1,
+                  max: 1,
+                  divisions: 40,
+                  display: '${project.syncOffset >= 0 ? '+' : ''}${project.syncOffset.toStringAsFixed(2)}s',
+                  onChanged: (v) => _update(project.copyWith(syncOffset: v), resync: true),
                 ),
-              ),
+                const Padding(
+                  padding: EdgeInsets.only(left: 40, bottom: 8),
+                  child: Text(
+                    'If your reactions look early or late, slide right to play the video later.',
+                    style: TextStyle(fontSize: 12, color: Colors.white54),
+                  ),
+                ),
+              ],
               FilledButton.icon(
                 onPressed: _exporting ? null : _export,
                 icon: const Icon(Icons.ios_share),
