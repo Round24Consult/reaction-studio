@@ -18,7 +18,9 @@ make run     # prints the address and token for the app's Settings
 The phone must be on the same Wi-Fi. `make install-launchd` starts the server at login.
 
 A home connection is the most reliable place to run it: YouTube often asks data-centre servers to
-"sign in to confirm you're not a bot".
+"sign in to confirm you're not a bot", and Instagram answers them with "too many requests". The app
+downloads on the iPhone itself first (Settings > Download on this iPhone first), so a server in a
+data centre mostly catches links the phone cannot handle; TikTok and X work fine from one.
 
 ## Option 2: Docker (any Linux server or NAS)
 

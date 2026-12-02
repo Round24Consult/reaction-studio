@@ -35,3 +35,8 @@ Runner/GeneratedPluginRegistrant.*
 
 # Personal signing team
 Flutter/Signing.xcconfig
+
+# On-device download engine (fetched by scripts/setup_python.sh)
+/Python.xcframework/
+/python/app_packages/
+/.python-support-version

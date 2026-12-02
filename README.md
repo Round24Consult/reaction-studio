@@ -28,7 +28,8 @@ Export the result for TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook
   window sizes, fit or fill, mirroring, both volumes and the sync, then export.
 - **One take, every platform.** Export the same take as 9:16, 16:9, 1:1 and 4:5 in 1080p H.264.
 - **Download from a link** on YouTube (normal videos and Shorts), TikTok, Instagram (Reels and
-  posts), Facebook and X, through a small server you run yourself.
+  posts), Facebook and X. The iPhone downloads by itself (yt-dlp runs inside the app, over your
+  own connection), and a small server you run yourself takes over when the phone cannot.
 - **Save and share.** Save to Photos or share straight to TikTok, Instagram and the rest.
 
 ## What you get
@@ -58,8 +59,10 @@ flowchart LR
         D --> E[Photos / Share sheet]
         F[Downloader] --> B
     end
-    F <-->|link in, MP4 out<br/>token protected| G[Download server<br/>FastAPI + yt-dlp + ffmpeg]
-    G <--> H[(YouTube, TikTok,<br/>Instagram, Facebook, X)]
+    F --> I[On-device engine<br/>embedded Python + yt-dlp]
+    I <--> H[(YouTube, TikTok,<br/>Instagram, Facebook, X)]
+    F <-.->|fallback: link in, MP4 out<br/>token protected| G[Download server<br/>FastAPI + yt-dlp + ffmpeg]
+    G <--> H
 ```
 
 - **The app** is Flutter. The studio records the camera with the `camera` plugin and logs every
@@ -68,9 +71,16 @@ flowchart LR
   the camera timeline (play ranges and frozen frames), draws each window with a custom Core Image
   compositor, mixes both audio tracks and encodes with the iPhone's hardware encoder. Preview and
   export share one layout model, so what you see is what you get.
-- **The download server** (`server/`) runs on your Mac or any server. It wraps yt-dlp, converts
-  everything to H.264/AAC so the iPhone can edit it, and keeps nothing: files are deleted after the
-  app fetches them. There is no database anywhere; the app keeps its library in a file on the phone.
+- **The on-device engine** (`app/ios/python`, `app/ios/Runner/DeviceEngine.swift`) runs yt-dlp in
+  an embedded Python 3.14 (BeeWare's iOS support package). iOS apps cannot start other programs,
+  so there is no ffmpeg or JavaScript runtime on the phone: the engine picks formats the iPhone can
+  use as they are (H.264/HEVC and AAC over HTTPS), downloads a single file or separate video and
+  audio, and the app merges them with AVFoundation without re-encoding. Downloading over the
+  phone's own connection works for YouTube and Instagram, which often block data-centre servers.
+- **The download server** (`server/`) is the fallback, for links the phone cannot handle. It runs
+  on your Mac or any server, wraps yt-dlp with ffmpeg, converts everything to H.264/AAC so the
+  iPhone can edit it, and keeps nothing: files are deleted after the app fetches them. There is no
+  database anywhere; the app keeps its library in a file on the phone.
 
 ## Getting started
 
@@ -86,6 +96,7 @@ flowchart LR
 git clone https://github.com/Round24Consult/reaction-studio.git
 cd reaction-studio/app
 flutter pub get
+./ios/scripts/setup_python.sh   # Python for iOS + yt-dlp for the on-device engine (about 60 MB)
 ```
 
 1. Connect the iPhone with a cable, unlock it and tap **Trust**. Turn on
@@ -108,9 +119,10 @@ flutter pub get
 With a free Apple ID the app has to be reinstalled every 7 days. A paid developer account lasts a
 year. If the phone stays on "connecting" in Xcode, turn off any VPN on the Mac and plug it in again.
 
-### 2. Start the download server
+### 2. Optional: start a download server as a backup
 
-On your Mac:
+The iPhone downloads most links by itself (Settings > Download on this iPhone first). A server
+catches the rest. On your Mac:
 
 ```sh
 cd server
@@ -136,7 +148,9 @@ To run it on a server with Docker and HTTPS instead, see [docs/self-hosting.md](
 
 ```
 app/                          Flutter app
-  lib/core/                   models, timeline and layout math, storage, download client
+  lib/core/                   models, timeline and layout math, storage, download clients
+  ios/python/                 on-device download engine (rs_engine.py) and its tests
+  ios/scripts/                setup_python.sh (fetches Python for iOS), Xcode project patch
   lib/features/               library, studio, export, downloader, settings screens
   integration_test/           native export and real download tests (simulator)
 packages/reaction_composer/   native export engine (Swift) + macOS test harness
@@ -153,6 +167,9 @@ cd app && flutter analyze && flutter test
 # Export engine: renders fixture clips on macOS and checks pixels and audio of the output
 cd packages/reaction_composer && python3 -I test_harness/run_tests.py
 
+# On-device download engine: format choice and MP4 fixes (no network)
+python3 -m pytest app/ios/python/tests
+
 # Server: API tests with yt-dlp mocked, then a live smoke test against a running server
 cd server && make test && make smoke
 ```
@@ -164,6 +181,8 @@ cd app
 flutter test integration_test/export_pipeline_test.dart -d <simulator> --dart-define=FIXTURE_DIR=<dir>
 flutter test integration_test/download_flow_test.dart -d <simulator> \
   --dart-define=SERVER_URL=http://127.0.0.1:8787 --dart-define=TOKEN=<token>
+# the embedded Python engine, downloading from YouTube and X:
+flutter test integration_test/device_engine_test.dart -d <simulator>
 ```
 
 `FIXTURE_DIR` needs `source.mp4` and `cam_rotated.mp4`; `test_harness/run_tests.py` shows how they
@@ -172,8 +191,8 @@ are made.
 ### CI/CD
 
 - **CI** (`.github/workflows/ci.yml`) runs on every pull request: Flutter analyze and tests, server
-  tests, the export engine on macOS, an iOS build and a Docker build. All five must pass before a
-  pull request can be merged.
+  tests, the on-device engine's tests, the export engine on macOS, an iOS build and a Docker build.
+  They must pass before a pull request can be merged.
 - **CD** (`.github/workflows/server-image.yml`) publishes the server image to
   `ghcr.io/round24consult/reaction-studio-server` on every merge to `main`. Deploying it to a server
   is optional and off by default; see [docs/self-hosting.md](docs/self-hosting.md).
@@ -209,7 +228,9 @@ treated as fair use, but that depends on your country and the video. Get permiss
 
 ## Credits
 
-- [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org) power the downloader.
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org) power the downloader;
+  [BeeWare's Python-Apple-support](https://github.com/beeware/Python-Apple-support) runs Python on
+  the iPhone.
 - Example images use *Big Buck Bunny* (c) Blender Foundation, [peach.blender.org](https://peach.blender.org),
   and *Sintel* (c) Blender Foundation, [durian.blender.org](https://durian.blender.org), both under
   [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
