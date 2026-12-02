@@ -68,6 +68,9 @@ target.build_configurations.each do |config|
                                      ['"$(BUILT_PRODUCTS_DIR)/Python.framework/Headers"']).uniq
   settings["ENABLE_USER_SCRIPT_SANDBOXING"] = "NO"
   settings["CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER"] = "NO"
+  # BeeWare's utils.sh installs the binary modules for one architecture (lib-$ARCHS), so the
+  # simulator build is arm64 only (Apple silicon Macs). Device builds are arm64 anyway.
+  settings["EXCLUDED_ARCHS[sdk=iphonesimulator*]"] = "x86_64"
 end
 
 project.save
