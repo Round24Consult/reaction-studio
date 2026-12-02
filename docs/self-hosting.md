@@ -1,0 +1,105 @@
+# Running the download server
+
+The app downloads videos through a small server you run yourself. It wraps
+[yt-dlp](https://github.com/yt-dlp/yt-dlp) and ffmpeg, converts every video to an iPhone-friendly
+H.264/AAC MP4 and hands it to the app. It keeps no database: jobs live in memory and files are
+deleted 30 minutes after the app fetches them (or after 24 hours).
+
+Every request needs the server's token, so only people you give it to can use your server.
+
+## Option 1: on your Mac (simplest)
+
+```sh
+cd server
+make setup   # first time: creates .venv, installs deno if missing
+make run     # prints the address and token for the app's Settings
+```
+
+The phone must be on the same Wi-Fi. `make install-launchd` starts the server at login.
+
+A home connection is the most reliable place to run it: YouTube often asks data-centre servers to
+"sign in to confirm you're not a bot".
+
+## Option 2: Docker (any Linux server or NAS)
+
+```sh
+cd server
+echo "RS_TOKEN=$(openssl rand -base64 24)" > .env
+docker compose up -d
+```
+
+`compose.yml` uses the published image `ghcr.io/round24consult/reaction-studio-server:latest`
+(amd64 and arm64) and only listens on `127.0.0.1:8787`. To build the image yourself instead, run
+`docker compose build`.
+
+Settings (environment variables):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RS_TOKEN` | required | Shared secret the app sends as `Authorization: Bearer ...` |
+| `RS_MAX_HEIGHT` | `1080` | Highest quality offered (short side of the video) |
+| `RS_COOKIES_FILE` | unset | Netscape cookies file for posts that need a login. Uses your account; check the site's terms |
+| `RS_BIND` / `RS_PORT` | `127.0.0.1` / `8787` | Where compose publishes the port |
+
+### Put it behind HTTPS
+
+Never send the token over plain HTTP on the internet. Point a domain at the server and let a
+reverse proxy add HTTPS.
+
+Caddy (gets the certificate automatically):
+
+```caddyfile
+react.example.com {
+	reverse_proxy 127.0.0.1:8787
+}
+```
+
+nginx (with a certificate from certbot):
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name react.example.com;
+    ssl_certificate     /etc/letsencrypt/live/react.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/react.example.com/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:8787;
+        proxy_set_header Host $host;
+        proxy_read_timeout 300s;   # resolving a link can take a while
+        proxy_buffering off;       # stream finished videos straight to the phone
+    }
+}
+```
+
+Then enter `https://react.example.com` and the token in the app's Settings.
+
+## Automatic deploys from GitHub
+
+Every merge to `main` that touches `server/` publishes a new image
+(`.github/workflows/server-image.yml`). The deploy step after it stays off until you configure it:
+
+1. On the server, create a user that can run Docker (e.g. `deploy`), put `server/compose.yml` and
+   an `.env` with `RS_TOKEN` in `/opt/reaction-studio`, and run `docker compose up -d` once.
+2. In the repository settings add the variables `DEPLOY_HOST` (and optionally `DEPLOY_USER`,
+   `DEPLOY_DIR`) and the secrets `DEPLOY_SSH_KEY` (a private key for that user) and
+   `DEPLOY_KNOWN_HOSTS` (output of `ssh-keyscan your-server`).
+3. The next merge pulls the new image and restarts the container.
+
+## Keeping yt-dlp current
+
+Sites change often and yt-dlp follows quickly. On a Mac run `make update-ytdlp`. For Docker,
+Dependabot opens a weekly pull request that bumps `server/uv.lock`; merging it publishes a new image.
+
+## API
+
+All routes except `/v1/health` need the bearer token.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/v1/health` | Versions of yt-dlp, ffmpeg and the JS runtime |
+| POST | `/v1/resolve` `{"url"}` | Title, platform, duration, thumbnail, Short or not, available qualities |
+| POST | `/v1/downloads` `{"url", "quality"}` | Starts a download job (`best`, `1080`, `720`, `480`, `360`) |
+| GET | `/v1/downloads/{id}` | Status, progress (0-1) and stage |
+| GET | `/v1/downloads/{id}/file` | The finished MP4 |
+| DELETE | `/v1/downloads/{id}` | Removes the job and its file |

@@ -1,0 +1,64 @@
+// macOS harness: runs ComposerCore exports from JSON job files.
+// Usage: composer-harness <job.json>
+import CoreGraphics
+import Foundation
+
+struct JobPane: Decodable {
+  let content: String
+  let x: Double, y: Double, width: Double, height: Double
+  let fill: Bool
+  let cornerRadius: Double
+  let mirror: Bool
+}
+struct JobSegment: Decodable {
+  let camStart: Double, camEnd: Double, sourceStart: Double, freeze: Bool
+}
+struct Job: Decodable {
+  let sourcePath: String, cameraPath: String, outputPath: String
+  let width: Int, height: Int, fps: Int
+  let panes: [JobPane]
+  let segments: [JobSegment]
+  let sourceVolume: Float, micVolume: Float
+}
+
+let args = CommandLine.arguments
+guard args.count == 2 else {
+  FileHandle.standardError.write("usage: composer-harness <job.json>\n".data(using: .utf8)!)
+  exit(2)
+}
+let data = try Data(contentsOf: URL(fileURLWithPath: args[1]))
+let job = try JSONDecoder().decode(Job.self, from: data)
+let request = ComposerExportRequest(
+  sourceURL: URL(fileURLWithPath: job.sourcePath),
+  cameraURL: URL(fileURLWithPath: job.cameraPath),
+  outputURL: URL(fileURLWithPath: job.outputPath),
+  width: job.width, height: job.height, fps: job.fps,
+  panes: job.panes.map {
+    ComposerPane(
+      content: $0.content == "camera" ? .camera : .source,
+      rect: CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height),
+      fill: $0.fill, cornerRadius: $0.cornerRadius, mirror: $0.mirror)
+  },
+  segments: job.segments.map {
+    ComposerSegment(camStart: $0.camStart, camEnd: $0.camEnd, sourceStart: $0.sourceStart, freeze: $0.freeze)
+  },
+  sourceVolume: job.sourceVolume, micVolume: job.micVolume)
+
+let composer = ReactionComposer()
+let done = DispatchSemaphore(value: 0)
+var failure: Error?
+var lastReported = -1
+composer.export(jobId: "harness", request: request, progress: { p in
+  let pct = Int(p * 100)
+  if pct / 25 != lastReported / 25 { lastReported = pct; print("progress \(pct)%") }
+}, completion: { result in
+  if case .failure(let e) = result { failure = e }
+  done.signal()
+})
+done.wait()
+if let failure {
+  print("FAILED: \(failure.localizedDescription)")
+  exit(1)
+}
+let info = try await ReactionComposer.probe(url: request.outputURL)
+print("OK \(info.width)x\(info.height) \(String(format: "%.2f", info.durationSec))s fps=\(info.fps) audio=\(info.hasAudio)")

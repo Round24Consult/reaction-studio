@@ -1,0 +1,105 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/models/source_item.dart';
+import '../../core/providers.dart';
+import 'format.dart';
+
+/// Asks where the video to react to comes from, then opens the studio.
+Future<void> showSourcePicker(BuildContext context, WidgetRef ref) async {
+  final choice = await showModalBottomSheet<Object>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (context) => const _SourcePickerSheet(),
+  );
+  if (!context.mounted || choice == null) return;
+  if (choice is SourceItem) {
+    context.push('/studio/${choice.id}');
+    return;
+  }
+  if (choice == 'download') {
+    context.push('/download');
+    return;
+  }
+  final importer = ref.read(importerProvider);
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    final item = choice == 'photos' ? await importer.fromPhotos() : await importer.fromFiles();
+    if (item == null) return;
+    await ref.read(libraryProvider.notifier).addSource(item);
+    if (context.mounted) context.push('/studio/${item.id}');
+  } on FormatException catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text(e.message)));
+  } catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text('Could not import that video: $e')));
+  }
+}
+
+class _SourcePickerSheet extends ConsumerWidget {
+  const _SourcePickerSheet();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final library = ref.watch(libraryProvider).value;
+    final paths = ref.watch(appPathsProvider);
+    final sources = library?.sources ?? const <SourceItem>[];
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.8),
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text('What are you reacting to?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.link),
+              title: const Text('Download from a link'),
+              subtitle: const Text('YouTube, TikTok, Instagram, Facebook, X'),
+              onTap: () => Navigator.pop(context, 'download'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Import from Photos'),
+              onTap: () => Navigator.pop(context, 'photos'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.folder_outlined),
+              title: const Text('Import from Files'),
+              onTap: () => Navigator.pop(context, 'files'),
+            ),
+            if (sources.isNotEmpty) ...[
+              const Divider(),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 4, 16, 4),
+                child: Text('From your library', style: TextStyle(color: Colors.white60)),
+              ),
+              for (final s in sources)
+                ListTile(
+                  leading: SizedBox(
+                    width: 64,
+                    height: 40,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: s.thumbFile == null
+                          ? const ColoredBox(color: Colors.white10, child: Icon(Icons.movie_outlined))
+                          : Image.file(File(paths.abs(s.thumbFile!)), fit: BoxFit.cover),
+                    ),
+                  ),
+                  title: Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: Text([if (s.platform != null) s.platform!, formatDuration(s.duration)].join('  ·  ')),
+                  onTap: () => Navigator.pop(context, s),
+                ),
+            ],
+            const SizedBox(height: 12),
+          ],
+        ),
+      ),
+    );
+  }
+}

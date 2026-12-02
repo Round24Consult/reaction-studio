@@ -1,0 +1,13 @@
+# label|url  (public test URLs, mostly from yt-dlp's own extractor tests)
+youtube|https://www.youtube.com/watch?v=jNQXAC9IVRw
+youtube-short|https://www.youtube.com/shorts/18NGQq7p3LY
+tiktok|https://www.tiktok.com/@patroxofficial/video/6742501081818877190
+# This reel has no audio track at the source (video-only formats), so it comes back h264/none.
+instagram-reel|https://www.instagram.com/reel/Chunk8-jurw/
+x-video|https://x.com/historyinmemes/status/1790637656616943991
+x-video-2|https://twitter.com/captainamerica/status/719944021058060289
+# Facebook: not verified. On 2026-12-02 www.facebook.com did not answer from this Mac's network at all
+# (plain `curl https://www.facebook.com/` timed out; instagram.com worked), so yt-dlp timed out too.
+# Uncomment and rerun when facebook.com is reachable.
+# facebook-video|https://www.facebook.com/cnn/videos/10155529876156509/
+# facebook-reel|https://www.facebook.com/reel/1195289147628387

@@ -1,0 +1,704 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:camera/camera.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:path/path.dart' as p;
+import 'package:uuid/uuid.dart';
+import 'package:video_player/video_player.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
+
+import '../../core/models/export_preset.dart';
+import '../../core/models/layout_spec.dart';
+import '../../core/models/reaction_project.dart';
+import '../../core/models/source_item.dart';
+import '../../core/providers.dart';
+import '../../core/services/settings_store.dart';
+import '../../core/timeline.dart';
+import '../common/aspect_selector.dart';
+import '../common/fit_fill_view.dart';
+import '../common/format.dart';
+import '../common/layout_picker.dart';
+import 'recording_controller.dart';
+import 'widgets/reaction_canvas.dart';
+
+class StudioScreen extends ConsumerStatefulWidget {
+  const StudioScreen({super.key, required this.sourceId});
+
+  final String sourceId;
+
+  @override
+  ConsumerState<StudioScreen> createState() => _StudioScreenState();
+}
+
+class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBindingObserver {
+  SourceItem? _source;
+  VideoPlayerController? _player;
+  CameraController? _camera;
+  RecordingController? _rec;
+  List<CameraDescription> _cameras = const [];
+  CameraLensDirection _lens = CameraLensDirection.front;
+
+  late AspectPreset _aspect;
+  late LayoutSpec _spec;
+  bool _monitorMuted = false;
+  bool _headphones = true;
+  bool _flipping = false;
+  String? _error;
+  Timer? _routeTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _aspect = ref.read(settingsProvider).defaultAspect;
+    _spec = LayoutSpec.defaultFor(_aspect);
+    WakelockPlus.enable();
+    _init();
+  }
+
+  Future<void> _init() async {
+    try {
+      final library = await ref.read(libraryProvider.future);
+      final source = library.source(widget.sourceId);
+      if (source == null) throw StateError('That video is no longer in your library.');
+      final paths = ref.read(appPathsProvider);
+      final player = VideoPlayerController.file(
+        File(paths.abs(source.file)),
+        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+      );
+      await player.initialize();
+      await player.setLooping(false);
+      _cameras = await availableCameras();
+      if (_cameras.isEmpty) throw StateError('No camera found on this device.');
+      final camera = await _openCamera(_lens);
+      if (!mounted) {
+        await player.dispose();
+        await camera.dispose();
+        return;
+      }
+      setState(() {
+        _source = source;
+        _player = player;
+        _camera = camera;
+        _rec = RecordingController(
+          camera: camera,
+          player: player,
+          composer: ref.read(composerProvider),
+        )..addListener(_onRec);
+      });
+      _checkHeadphones();
+      _routeTimer = Timer.periodic(const Duration(seconds: 3), (_) => _checkHeadphones());
+    } on CameraException catch (e) {
+      setState(() => _error = _cameraMessage(e));
+    } catch (e) {
+      setState(() => _error = e is StateError ? e.message : e.toString());
+    }
+  }
+
+  String _cameraMessage(CameraException e) {
+    switch (e.code) {
+      case 'CameraAccessDenied':
+      case 'CameraAccessDeniedWithoutPrompt':
+      case 'CameraAccessRestricted':
+        return 'Camera access is off. Turn it on in Settings > Reaction Studio > Camera.';
+      case 'AudioAccessDenied':
+      case 'AudioAccessDeniedWithoutPrompt':
+      case 'AudioAccessRestricted':
+        return 'Microphone access is off. Turn it on in Settings > Reaction Studio > Microphone.';
+      default:
+        return 'Camera error: ${e.description ?? e.code}';
+    }
+  }
+
+  Future<CameraController> _openCamera(CameraLensDirection lens) async {
+    final desc = _cameras.firstWhere((c) => c.lensDirection == lens, orElse: () => _cameras.first);
+    final quality = ref.read(settingsProvider).cameraQuality;
+    final controller = CameraController(
+      desc,
+      quality == CameraQuality.uhd4k ? ResolutionPreset.ultraHigh : ResolutionPreset.veryHigh,
+      enableAudio: true,
+    );
+    await controller.initialize();
+    await controller.lockCaptureOrientation(DeviceOrientation.portraitUp);
+    await controller.prepareForVideoRecording();
+    return controller;
+  }
+
+  Future<void> _checkHeadphones() async {
+    try {
+      final on = await ref.read(composerProvider).isHeadphonesConnected();
+      if (mounted && on != _headphones) setState(() => _headphones = on);
+    } catch (_) {}
+  }
+
+  void _onRec() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // iOS stops the camera in the background; save what was recorded.
+    if ((state == AppLifecycleState.inactive || state == AppLifecycleState.paused) &&
+        (_rec?.isActive ?? false)) {
+      _stopAndSave();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _routeTimer?.cancel();
+    _rec?.removeListener(_onRec);
+    _rec?.dispose();
+    _player?.dispose();
+    _camera?.dispose();
+    WakelockPlus.disable();
+    super.dispose();
+  }
+
+  // MARK: actions
+
+  Future<void> _flipCamera() async {
+    final camera = _camera;
+    if (camera == null || _flipping || _rec?.state != RecState.idle) return;
+    final next = _lens == CameraLensDirection.front ? CameraLensDirection.back : CameraLensDirection.front;
+    final desc = _cameras.where((c) => c.lensDirection == next).firstOrNull;
+    if (desc == null) return;
+    setState(() => _flipping = true);
+    try {
+      await camera.setDescription(desc);
+      await camera.lockCaptureOrientation(DeviceOrientation.portraitUp);
+      _lens = next;
+    } on CameraException catch (e) {
+      _snack(_cameraMessage(e));
+    } finally {
+      if (mounted) setState(() => _flipping = false);
+    }
+  }
+
+  Future<void> _record() async {
+    final rec = _rec;
+    if (rec == null) return;
+    try {
+      await rec.start();
+    } on CameraException catch (e) {
+      _snack(_cameraMessage(e));
+    } catch (e) {
+      _snack('Could not start recording: $e');
+    }
+  }
+
+  Future<void> _stopAndSave() async {
+    final rec = _rec;
+    final source = _source;
+    if (rec == null || source == null || !rec.isActive) return;
+    try {
+      final result = await rec.stop();
+      if (result == null) return;
+      final paths = ref.read(appPathsProvider);
+      final composer = ref.read(composerProvider);
+      final id = const Uuid().v4();
+      final dir = Directory(paths.projectDir(id));
+      await dir.create(recursive: true);
+      final ext = p.extension(result.path).isEmpty ? '.mov' : p.extension(result.path);
+      final camPath = p.join(dir.path, 'camera$ext');
+      try {
+        await File(result.path).rename(camPath);
+      } on FileSystemException {
+        await File(result.path).copy(camPath);
+        await File(result.path).delete();
+      }
+      final info = await composer.probe(camPath);
+      String? thumb;
+      try {
+        final t = info.durationSec > 2 ? 1.0 : 0.0;
+        thumb = paths.rel(await composer.thumbnail(camPath, t, p.join(dir.path, 'thumb.jpg')));
+      } catch (_) {}
+      final project = ReactionProject(
+        id: id,
+        createdAt: DateTime.now(),
+        sourceId: source.id,
+        sourceFile: source.file,
+        sourceTitle: source.title,
+        sourceDuration: source.duration,
+        sourceWidth: source.width,
+        sourceHeight: source.height,
+        sourceFps: source.fps,
+        cameraFile: paths.rel(camPath),
+        cameraDuration: info.durationSec,
+        events: calibrate(result.events, stopwatchSec: result.stopwatchSec, fileSec: info.durationSec),
+        aspect: _aspect,
+        layouts: {_aspect: _spec},
+        thumbFile: thumb,
+      );
+      await ref.read(libraryProvider.notifier).upsertProject(project);
+      rec.reset();
+      if (mounted) context.pushReplacement('/export/$id');
+    } catch (e) {
+      rec.reset();
+      _snack('Could not save the take: $e');
+    }
+  }
+
+  Future<void> _close() async {
+    final rec = _rec;
+    if (rec != null && rec.isActive) {
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Stop and save this take?'),
+          content: const Text('You are still recording.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep recording')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Stop and save')),
+          ],
+        ),
+      );
+      if (discard == true) await _stopAndSave();
+      return;
+    }
+    if (mounted) context.pop();
+  }
+
+  void _setAspect(AspectPreset a) {
+    setState(() {
+      _aspect = a;
+      _spec = LayoutSpec.defaultFor(a).copyWith(
+        mirrorCamera: _spec.mirrorCamera,
+      );
+    });
+  }
+
+  void _setLayout(LayoutType type) {
+    setState(() {
+      if (type == LayoutType.pip && _spec.type != LayoutType.pip) {
+        // Bubble defaults: in a tall frame the source sits in the bubble (TikTok style);
+        // in a wide frame your camera does.
+        final wide = _aspect.ratio > 1;
+        _spec = _spec.copyWith(
+          type: type,
+          swap: wide,
+          pipWidth: wide ? 0.27 : 0.42,
+          pipX: wide ? 0.70 : 0.05,
+          pipY: wide ? 0.45 : 0.04,
+        );
+      } else {
+        _spec = _spec.copyWith(type: type);
+      }
+    });
+  }
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  // MARK: UI
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: !(_rec?.isActive ?? false),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _close();
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: SafeArea(
+          child: _error != null
+              ? _ErrorView(message: _error!, onClose: () => context.pop())
+              : (_rec == null ? const Center(child: CircularProgressIndicator()) : _studio()),
+        ),
+      ),
+    );
+  }
+
+  Widget _studio() {
+    final rec = _rec!;
+    final player = _player!;
+    final camera = _camera!;
+    final source = _source!;
+    final recording = rec.isActive || rec.state == RecState.saving;
+
+    return Column(
+      children: [
+        _topBar(rec),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Center(
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  ReactionCanvas(
+                    spec: _spec,
+                    aspect: _aspect,
+                    sourceAspect: source.aspect,
+                    onSpecChanged: (s) => setState(() => _spec = s),
+                    onSourceTap: rec.toggleSource,
+                    sourceBuilder: (context, fill) => FitFillView(
+                      contentSize: player.value.size,
+                      fill: fill,
+                      builder: (_) => VideoPlayer(player),
+                    ),
+                    cameraBuilder: (context, fill, mirror) => _cameraView(camera, fill, mirror),
+                    sourceOverlay: _sourceButtons(player),
+                  ),
+                  if (rec.state == RecState.countdown)
+                    IgnorePointer(
+                      child: Text(
+                        '${rec.countdown}',
+                        style: const TextStyle(
+                          fontSize: 120,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                          shadows: [Shadow(blurRadius: 24, color: Colors.black)],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        _SourceScrubber(player: player, onSeek: rec.seekSource, onToggle: rec.toggleSource),
+        if (!_headphones && !recording)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 2, 16, 4),
+            child: Row(
+              children: [
+                Icon(Icons.headphones, size: 16, color: Colors.amberAccent),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Use headphones so the video\'s sound doesn\'t get into your mic.',
+                    style: TextStyle(color: Colors.amberAccent, fontSize: 12),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 6),
+        LayoutPicker(value: _spec.type, onChanged: _setLayout),
+        const SizedBox(height: 14),
+        _controls(rec),
+        const SizedBox(height: 14),
+      ],
+    );
+  }
+
+  Widget _cameraView(CameraController camera, bool fill, bool mirror) {
+    final preview = camera.value.previewSize;
+    if (!camera.value.isInitialized || preview == null || _flipping) {
+      return const ColoredBox(color: Colors.black);
+    }
+    // previewSize is landscape; the app is portrait.
+    return FitFillView(
+      contentSize: Size(preview.height, preview.width),
+      fill: fill,
+      mirror: mirror,
+      builder: (_) => CameraPreview(camera),
+    );
+  }
+
+  Widget _sourceButtons(VideoPlayerController player) {
+    Widget button(IconData icon, String tip, VoidCallback onTap) => Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Material(
+        color: Colors.black38,
+        shape: const CircleBorder(),
+        child: IconButton(
+          tooltip: tip,
+          iconSize: 20,
+          visualDensity: VisualDensity.compact,
+          color: Colors.white,
+          icon: Icon(icon),
+          onPressed: onTap,
+        ),
+      ),
+    );
+    return Align(
+      alignment: Alignment.topRight,
+      child: Padding(
+        padding: const EdgeInsets.all(6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            button(
+              _monitorMuted ? Icons.volume_off : Icons.volume_up,
+              _monitorMuted ? 'Unmute video' : 'Mute video while recording',
+              () {
+                setState(() => _monitorMuted = !_monitorMuted);
+                player.setVolume(_monitorMuted ? 0 : 1);
+              },
+            ),
+            button(
+              _spec.sourceFill ? Icons.fit_screen : Icons.crop,
+              _spec.sourceFill ? 'Fit video' : 'Fill window',
+              () => setState(() => _spec = _spec.copyWith(sourceFill: !_spec.sourceFill)),
+            ),
+            if (_spec.type != LayoutType.cameraOnly)
+              button(
+                Icons.swap_vert,
+                'Swap windows',
+                () => setState(() => _spec = _spec.copyWith(swap: !_spec.swap)),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _topBar(RecordingController rec) {
+    final active = rec.isActive;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+      child: Row(
+        children: [
+          IconButton(icon: const Icon(Icons.close), tooltip: 'Close', onPressed: _close),
+          const Spacer(),
+          if (active)
+            _RecTimer(elapsed: rec.elapsed, paused: rec.state == RecState.paused)
+          else
+            AspectPill(value: _aspect, onChanged: _setAspect),
+          const Spacer(),
+          IconButton(
+            icon: const Icon(Icons.cameraswitch_outlined),
+            tooltip: 'Flip camera',
+            onPressed: rec.state == RecState.idle ? _flipCamera : null,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _controls(RecordingController rec) {
+    switch (rec.state) {
+      case RecState.idle:
+        return _RecordButton(onTap: _record);
+      case RecState.countdown:
+        return _RoundButton(icon: Icons.close, label: 'Cancel', onTap: rec.cancelCountdown);
+      case RecState.saving:
+        return const SizedBox(height: 84, child: Center(child: CircularProgressIndicator()));
+      case RecState.recording:
+      case RecState.paused:
+        final paused = rec.state == RecState.paused;
+        return Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            _RoundButton(
+              icon: paused ? Icons.fiber_manual_record : Icons.pause,
+              label: paused ? 'Resume' : 'Pause all',
+              onTap: paused ? rec.resumeAll : rec.pauseAll,
+            ),
+            const SizedBox(width: 36),
+            _StopButton(onTap: _stopAndSave),
+            const SizedBox(width: 36),
+            _RoundButton(
+              icon: rec.player.value.isPlaying ? Icons.pause_circle_outline : Icons.play_circle_outline,
+              label: rec.player.value.isPlaying ? 'Pause video' : 'Play video',
+              onTap: paused ? null : rec.toggleSource,
+            ),
+          ],
+        );
+    }
+  }
+}
+
+class _RecordButton extends StatelessWidget {
+  const _RecordButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: 'Start recording',
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 84,
+          height: 84,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white70, width: 5),
+          ),
+          padding: const EdgeInsets.all(6),
+          child: const DecoratedBox(
+            decoration: BoxDecoration(shape: BoxShape.circle, color: Color(0xFFFF3B30)),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StopButton extends StatelessWidget {
+  const _StopButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: 'Stop and save',
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 84,
+          height: 84,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white70, width: 5),
+          ),
+          child: Center(
+            child: Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                color: const Color(0xFFFF3B30),
+                borderRadius: BorderRadius.circular(6),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RoundButton extends StatelessWidget {
+  const _RoundButton({required this.icon, required this.label, required this.onTap});
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton.filledTonal(
+          iconSize: 28,
+          onPressed: onTap,
+          icon: Icon(icon),
+          tooltip: label,
+        ),
+        Text(label, style: const TextStyle(fontSize: 11, color: Colors.white70)),
+      ],
+    );
+  }
+}
+
+class _RecTimer extends StatelessWidget {
+  const _RecTimer({required this.elapsed, required this.paused});
+
+  final Duration elapsed;
+  final bool paused;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: paused ? Colors.white24 : const Color(0xFFFF3B30),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(paused ? Icons.pause : Icons.fiber_manual_record, size: 14),
+          const SizedBox(width: 6),
+          Text(
+            formatDuration(elapsed.inMilliseconds / 1000),
+            style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()], fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SourceScrubber extends StatelessWidget {
+  const _SourceScrubber({required this.player, required this.onSeek, required this.onToggle});
+
+  final VideoPlayerController player;
+  final Future<void> Function(Duration) onSeek;
+  final Future<void> Function() onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<VideoPlayerValue>(
+      valueListenable: player,
+      builder: (context, v, _) {
+        final total = v.duration.inMilliseconds / 1000;
+        final pos = (v.position.inMilliseconds / 1000).clamp(0.0, total > 0 ? total : 0.0);
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Row(
+            children: [
+              IconButton(
+                icon: Icon(v.isPlaying ? Icons.pause : Icons.play_arrow),
+                tooltip: v.isPlaying ? 'Pause video' : 'Play video',
+                onPressed: onToggle,
+              ),
+              Expanded(
+                child: SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 3,
+                    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+                  ),
+                  child: Slider(
+                    value: total > 0 ? pos.toDouble() : 0,
+                    max: total > 0 ? total : 1,
+                    onChanged: total > 0
+                        ? (s) => onSeek(Duration(milliseconds: (s * 1000).round()))
+                        : null,
+                  ),
+                ),
+              ),
+              Text(
+                '${formatDuration(pos.toDouble())} / ${formatDuration(total)}',
+                style: const TextStyle(fontSize: 12, color: Colors.white70),
+              ),
+              const SizedBox(width: 12),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ErrorView extends StatelessWidget {
+  const _ErrorView({required this.message, required this.onClose});
+
+  final String message;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.videocam_off_outlined, size: 48),
+            const SizedBox(height: 16),
+            Text(message, textAlign: TextAlign.center),
+            const SizedBox(height: 24),
+            FilledButton(onPressed: onClose, child: const Text('Back')),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,78 @@
+# Publishes the download server image to GitHub's container registry on every merge to main:
+#   ghcr.io/round24consult/reaction-studio-server:latest  (and :sha-<commit>)
+#
+# Deploy is off until the repository variable DEPLOY_HOST is set. To turn it on:
+#   variables: DEPLOY_HOST (server address), DEPLOY_USER (default deploy), DEPLOY_DIR (default /opt/reaction-studio)
+#   secrets:   DEPLOY_SSH_KEY (private key of DEPLOY_USER), DEPLOY_KNOWN_HOSTS (ssh-keyscan of the server)
+# The server needs DEPLOY_DIR/compose.yml and DEPLOY_DIR/.env (RS_TOKEN) as described in docs/self-hosting.md.
+name: Server image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "server/**"
+      - ".github/workflows/server-image.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: server-image
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/reaction-studio-server
+          tags: |
+            type=raw,value=latest
+            type=sha
+      - uses: docker/build-push-action@v6
+        with:
+          context: server
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy
+    needs: publish
+    if: vars.DEPLOY_HOST != ''
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      HOST: ${{ vars.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER || 'deploy' }}
+      DEPLOY_DIR: ${{ vars.DEPLOY_DIR || '/opt/reaction-studio' }}
+    steps:
+      - name: SSH key
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Pull and restart
+        run: |
+          ssh "$DEPLOY_USER@$HOST" "cd '$DEPLOY_DIR' && docker compose pull && docker compose up -d --remove-orphans && docker image prune -f"

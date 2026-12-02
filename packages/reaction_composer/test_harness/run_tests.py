@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""End-to-end tests for ComposerCore on macOS.
+
+Builds fixture clips with ffmpeg, runs exports through the Swift harness and checks the
+output's pixels (pane placement, orientation, mirroring, freeze frames, held last frame)
+and audio (silent source during a freeze). Run: python3 -I test_harness/run_tests.py
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+CORE = os.path.join(ROOT, "ios/reaction_composer/Sources/reaction_composer/ComposerCore.swift")
+BIN = os.path.join(ROOT, "build/composer-harness")
+
+COLORS = {
+    "red": (255, 0, 0), "blue": (0, 0, 255), "green": (0, 128, 0),  # ffmpeg "green" is #008000
+    "magenta": (255, 0, 255), "cyan": (0, 255, 255), "yellow": (255, 255, 0),
+    "black": (0, 0, 0),
+}
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, check=True, capture_output=True, text=True, **kw)
+
+
+def ffmpeg(*args):
+    run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args])
+
+
+def make_fixtures(d):
+    """source.mp4: 640x360, 6s. 0-2s red|blue, 2-4s green|magenta, 4-6s cyan|yellow, 440 Hz.
+    source_short.mp4: first 3s of source.
+    cam_portrait.mp4: 360x640, 6s, top-left green, top-right cyan, bottom yellow, 880 Hz.
+    cam_rotated.mp4: the same picture stored as 640x360 with a 90-degree display rotation,
+    the way an iPhone stores portrait video."""
+    def halves(left, right, path, dur=2):
+        ffmpeg("-f", "lavfi", "-i", f"color=c={left}:s=320x360:d={dur}:r=30",
+               "-f", "lavfi", "-i", f"color=c={right}:s=320x360:d={dur}:r=30",
+               "-filter_complex", "[0][1]hstack", "-c:v", "libx264", "-pix_fmt", "yuv420p", path)
+    parts = []
+    for i, (l, r) in enumerate([("red", "blue"), ("green", "magenta"), ("cyan", "yellow")]):
+        p = os.path.join(d, f"part{i}.mp4")
+        halves(l, r, p)
+        parts.append(p)
+    lst = os.path.join(d, "parts.txt")
+    with open(lst, "w") as f:
+        f.writelines(f"file '{p}'\n" for p in parts)
+    silent = os.path.join(d, "source_silent.mp4")
+    ffmpeg("-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", silent)
+    src = os.path.join(d, "source.mp4")
+    ffmpeg("-i", silent, "-f", "lavfi", "-i", "sine=frequency=440:duration=6",
+           "-c:v", "copy", "-c:a", "aac", "-shortest", src)
+    short = os.path.join(d, "source_short.mp4")
+    ffmpeg("-i", src, "-t", "3", "-c:v", "libx264", "-c:a", "aac", short)
+
+    cam = os.path.join(d, "cam_portrait.mp4")
+    ffmpeg("-f", "lavfi", "-i", "color=c=green:s=180x320:d=6:r=30",
+           "-f", "lavfi", "-i", "color=c=cyan:s=180x320:d=6:r=30",
+           "-f", "lavfi", "-i", "color=c=yellow:s=360x320:d=6:r=30",
+           "-f", "lavfi", "-i", "sine=frequency=880:duration=6",
+           "-filter_complex", "[0][1]hstack[top];[top][2]vstack[v]",
+           "-map", "[v]", "-map", "3:a", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+           "-c:a", "aac", cam)
+    raw = os.path.join(d, "cam_landscape_raw.mp4")
+    ffmpeg("-noautorotate", "-i", cam, "-vf", "transpose=2", "-c:v", "libx264",
+           "-pix_fmt", "yuv420p", "-c:a", "copy", raw)
+    rot = os.path.join(d, "cam_rotated.mp4")
+    ffmpeg("-display_rotation:v:0", "-90", "-i", raw, "-c", "copy", rot)
+    return src, short, cam, rot
+
+
+def probe(path):
+    out = run(["ffprobe", "-v", "error", "-show_entries",
+               "stream=codec_type,codec_name,width,height:format=duration",
+               "-of", "json", path]).stdout
+    return json.loads(out)
+
+
+def frame_rgb(path, t, w, h):
+    """Displayed frame at time t (ffmpeg applies rotation metadata) as rgb24 bytes."""
+    data = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", str(t), "-i", path,
+         "-frames:v", "1", "-vf", f"scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+        check=True, capture_output=True).stdout
+    assert len(data) == w * h * 3, f"short frame read: {len(data)}"
+    return data
+
+
+def pixel(data, w, h, nx, ny):
+    x = min(w - 1, int(nx * w))
+    y = min(h - 1, int(ny * h))
+    i = (y * w + x) * 3
+    return tuple(data[i:i + 3])
+
+
+def nearest(rgb):
+    return min(COLORS, key=lambda c: sum((a - b) ** 2 for a, b in zip(COLORS[c], rgb)))
+
+
+def mean_volume(path, start, end):
+    res = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-ss", str(start), "-t", str(end - start), "-i", path,
+         "-af", "volumedetect", "-vn", "-f", "null", "-"],
+        capture_output=True, text=True)
+    for line in res.stderr.splitlines():
+        if "mean_volume" in line:
+            return float(line.split("mean_volume:")[1].split("dB")[0])
+    return -200.0
+
+
+FAILS = []
+
+
+def check(name, cond, detail=""):
+    print(f"  {'PASS' if cond else 'FAIL'} {name}{(' - ' + detail) if detail and not cond else ''}")
+    if not cond:
+        FAILS.append(name)
+
+
+def expect_colors(name, path, t, w, h, points):
+    data = frame_rgb(path, t, w, h)
+    for (nx, ny), want in points:
+        got = nearest(pixel(data, w, h, nx, ny))
+        check(f"{name} t={t} ({nx},{ny}) is {want}", got == want, f"got {got} {pixel(data, w, h, nx, ny)}")
+
+
+def export(d, name, **job):
+    out = os.path.join(d, f"{name}.mp4")
+    job.setdefault("fps", 30)
+    job.setdefault("sourceVolume", 1.0)
+    job.setdefault("micVolume", 1.0)
+    job["outputPath"] = out
+    jp = os.path.join(d, f"{name}.json")
+    with open(jp, "w") as f:
+        json.dump(job, f)
+    res = subprocess.run([BIN, jp], capture_output=True, text=True)
+    print(f"[{name}] {res.stdout.strip().splitlines()[-1] if res.stdout.strip() else res.stderr.strip()}")
+    check(f"{name} export succeeded", res.returncode == 0, res.stdout + res.stderr)
+    return out
+
+
+def pane(content, x, y, w, h, fill=True, radius=0.0, mirror=False):
+    return {"content": content, "x": x, "y": y, "width": w, "height": h,
+            "fill": fill, "cornerRadius": radius, "mirror": mirror}
+
+
+def main():
+    subprocess.run(["swiftc", "-O", CORE, os.path.join(HERE, "main.swift"), "-o", BIN],
+                   check=True, capture_output=True)
+    with tempfile.TemporaryDirectory() as d:
+        src, short, cam, rot = make_fixtures(d)
+
+        print("fixture sanity")
+        expect_colors("cam_rotated displays upright", rot, 1.0, 360, 640,
+                      [((0.25, 0.25), "green"), ((0.75, 0.25), "cyan"), ((0.5, 0.75), "yellow")])
+
+        print("split 9:16, rotated camera, straight playback")
+        out = export(d, "split", sourcePath=src, cameraPath=rot, width=360, height=640,
+                     panes=[pane("source", 0, 0, 1, 0.5), pane("camera", 0, 0.5, 1, 0.5)],
+                     segments=[{"camStart": 0, "camEnd": 6, "sourceStart": 0, "freeze": False}])
+        info = probe(out)
+        streams = {s["codec_type"]: s for s in info["streams"]}
+        check("video is h264", streams.get("video", {}).get("codec_name") == "h264")
+        check("audio is aac", streams.get("audio", {}).get("codec_name") == "aac")
+        check("render size 360x640", (streams["video"]["width"], streams["video"]["height"]) == (360, 640))
+        dur = float(info["format"]["duration"])
+        check("duration = camera duration", abs(dur - 6.0) < 0.15, f"{dur}")
+        expect_colors("split", out, 0.5, 360, 640, [
+            ((0.2, 0.25), "red"), ((0.8, 0.25), "blue"),
+            ((0.25, 0.6), "green"), ((0.75, 0.6), "cyan"), ((0.5, 0.9), "yellow")])
+        expect_colors("split", out, 3.0, 360, 640, [((0.2, 0.25), "green"), ((0.8, 0.25), "magenta")])
+
+        print("freeze: play 0-1, freeze 1-3 at 1.0, play 3-6 from 1.0")
+        out = export(d, "freeze", sourcePath=src, cameraPath=cam, width=360, height=640, micVolume=0.0,
+                     panes=[pane("source", 0, 0, 1, 0.5), pane("camera", 0, 0.5, 1, 0.5)],
+                     segments=[{"camStart": 0, "camEnd": 1, "sourceStart": 0, "freeze": False},
+                               {"camStart": 1, "camEnd": 3, "sourceStart": 1.0, "freeze": True},
+                               {"camStart": 3, "camEnd": 6, "sourceStart": 1.0, "freeze": False}])
+        expect_colors("freeze holds frame", out, 2.5, 360, 640, [((0.2, 0.25), "red"), ((0.8, 0.25), "blue")])
+        expect_colors("after freeze resumes", out, 4.5, 360, 640, [((0.2, 0.25), "green")])
+        quiet = mean_volume(out, 1.3, 2.7)
+        loud = mean_volume(out, 3.5, 5.5)
+        check("source audio silent during freeze", quiet < -50, f"{quiet} dB")
+        check("source audio present after freeze", loud > -30, f"{loud} dB")
+        dur = float(probe(out)["format"]["duration"])
+        check("freeze export duration = camera", abs(dur - 6.0) < 0.15, f"{dur}")
+
+        print("source shorter than take: hold last frame")
+        out = export(d, "hold", sourcePath=short, cameraPath=cam, width=360, height=640,
+                     panes=[pane("source", 0, 0, 1, 0.5), pane("camera", 0, 0.5, 1, 0.5)],
+                     segments=[{"camStart": 0, "camEnd": 6, "sourceStart": 0, "freeze": False}])
+        expect_colors("held last frame", out, 5.0, 360, 640, [((0.2, 0.25), "green"), ((0.8, 0.25), "magenta")])
+
+        print("16:9 picture-in-picture, rounded mirrored bubble")
+        bx, by, bw, bh = 0.68, 0.45, 0.28, 0.5
+        out = export(d, "pip", sourcePath=src, cameraPath=cam, width=640, height=360,
+                     panes=[pane("source", 0, 0, 1, 1),
+                            pane("camera", bx, by, bw, bh, radius=0.08, mirror=True)],
+                     segments=[{"camStart": 0, "camEnd": 6, "sourceStart": 0, "freeze": False}])
+        expect_colors("pip", out, 0.5, 640, 360, [
+            ((0.2, 0.5), "red"),
+            ((bx + bw * 0.3, by + bh * 0.2), "cyan"),     # mirrored: cyan now on the left
+            ((bx + bw * 0.7, by + bh * 0.2), "green"),
+            ((bx + bw * 0.5, by + bh * 0.85), "yellow"),
+            ((bx + 0.004, by + 0.008), "blue"),           # rounded corner shows source behind
+        ])
+
+        print("fit mode letterboxes over a blurred copy")
+        out = export(d, "fit", sourcePath=src, cameraPath=cam, width=360, height=640,
+                     panes=[pane("source", 0, 0, 1, 1, fill=False)],
+                     segments=[{"camStart": 0, "camEnd": 6, "sourceStart": 0, "freeze": False}])
+        data = frame_rgb(out, 0.5, 360, 640)
+        check("fit centre-left red", nearest(pixel(data, 360, 640, 0.2, 0.5)) == "red")
+        check("fit centre-right blue", nearest(pixel(data, 360, 640, 0.8, 0.5)) == "blue")
+        top = pixel(data, 360, 640, 0.5, 0.1)
+        check("fit band is blurred fill, not black", sum(top) > 60, f"{top}")
+
+        print("cameraOnly layout and fps 60")
+        out = export(d, "camonly", sourcePath=src, cameraPath=rot, width=1080, height=1920, fps=60,
+                     panes=[pane("camera", 0, 0, 1, 1)],
+                     segments=[{"camStart": 0, "camEnd": 6, "sourceStart": 0, "freeze": False}])
+        expect_colors("camonly", out, 1.0, 270, 480, [((0.25, 0.2), "green"), ((0.5, 0.8), "yellow")])
+        rate = run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                    "stream=avg_frame_rate", "-of", "csv=p=0", out]).stdout.strip()
+        num, den = (int(x) for x in rate.split("/"))
+        check("60 fps output", abs(num / den - 60) < 1, rate)
+
+    print()
+    if FAILS:
+        print(f"{len(FAILS)} check(s) failed: {FAILS}")
+        sys.exit(1)
+    print("all composer checks passed")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,66 @@
+/// A video you can react to, stored in the app's documents folder.
+class SourceItem {
+  const SourceItem({
+    required this.id,
+    required this.title,
+    required this.file,
+    required this.duration,
+    required this.width,
+    required this.height,
+    required this.fps,
+    required this.origin,
+    required this.createdAt,
+    this.thumbFile,
+    this.url,
+    this.platform,
+  });
+
+  final String id;
+  final String title;
+
+  /// Path relative to the documents folder (the absolute path changes between installs).
+  final String file;
+  final String? thumbFile;
+  final double duration;
+  final int width;
+  final int height;
+  final double fps;
+
+  /// 'download', 'photos' or 'files'.
+  final String origin;
+  final String? url;
+  final String? platform;
+  final DateTime createdAt;
+
+  double get aspect => (width > 0 && height > 0) ? width / height : 16 / 9;
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'title': title,
+    'file': file,
+    'thumbFile': thumbFile,
+    'duration': duration,
+    'width': width,
+    'height': height,
+    'fps': fps,
+    'origin': origin,
+    'url': url,
+    'platform': platform,
+    'createdAt': createdAt.toIso8601String(),
+  };
+
+  factory SourceItem.fromJson(Map<String, dynamic> j) => SourceItem(
+    id: j['id'] as String,
+    title: j['title'] as String,
+    file: j['file'] as String,
+    thumbFile: j['thumbFile'] as String?,
+    duration: (j['duration'] as num).toDouble(),
+    width: (j['width'] as num).toInt(),
+    height: (j['height'] as num).toInt(),
+    fps: (j['fps'] as num?)?.toDouble() ?? 30,
+    origin: j['origin'] as String? ?? 'files',
+    url: j['url'] as String?,
+    platform: j['platform'] as String?,
+    createdAt: DateTime.parse(j['createdAt'] as String),
+  );
+}

@@ -1,0 +1,219 @@
+<div align="center">
+
+# Reaction Studio
+
+**Make reaction videos on your iPhone. Free and open source.**
+
+One window plays the video you're reacting to, the other records you on camera.
+Export the result for TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook and X.
+
+[![CI](https://github.com/Round24Consult/reaction-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/Round24Consult/reaction-studio/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![Platform: iOS](https://img.shields.io/badge/platform-iOS-black)
+
+<img src="docs/screenshots/hero.png" alt="Reaction Studio screens: library, export editor and downloader" width="900">
+
+</div>
+
+## What it does
+
+- **Record while you watch.** The video plays in one window while the front (or back) camera
+  records you in the other, with a 3-2-1 countdown.
+- **Four layouts:** camera only, left and right, top and bottom, and a picture-in-picture bubble.
+- **Resize anything.** Drag the divider between the windows; drag and pinch the bubble to move and
+  resize it. It snaps to the edges.
+- **Pause to talk.** Tap the video to pause it while you keep talking. The export freezes that frame
+  and mutes the video for the pause. *Pause all* stops both.
+- **Change your mind after recording.** The take is saved raw, so you can still change the layout,
+  window sizes, fit or fill, mirroring, both volumes and the sync, then export.
+- **One take, every platform.** Export the same take as 9:16, 16:9, 1:1 and 4:5 in 1080p H.264.
+- **Download from a link** on YouTube (normal videos and Shorts), TikTok, Instagram (Reels and
+  posts), Facebook and X, through a small server you run yourself.
+- **Save and share.** Save to Photos or share straight to TikTok, Instagram and the rest.
+
+## What you get
+
+| 9:16 top and bottom | 9:16 bubble | 16:9 bubble |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/export-9x16-split.jpg" width="220"> | <img src="docs/screenshots/export-9x16-bubble.jpg" width="220"> | <img src="docs/screenshots/export-16x9-bubble.jpg" width="390"> |
+| TikTok, Reels, Shorts | TikTok-style react | YouTube, Facebook, X |
+
+These frames came straight out of the app's export engine. The examples use Blender's open movies
+*Big Buck Bunny* as the video and *Sintel* as the "camera" (credits below).
+
+## Screenshots
+
+| Library | Export editor (9:16) | Export editor (16:9) | Downloader |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshots/app-library.png" width="200"> | <img src="docs/screenshots/app-export-9x16.png" width="200"> | <img src="docs/screenshots/app-export-16x9.png" width="200"> | <img src="docs/screenshots/app-downloader.png" width="200"> |
+
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph iPhone
+        A[Studio<br/>camera + video player] -->|camera.mov + play/pause timeline| B[(Library on the phone)]
+        B --> C[Export editor<br/>layout, sizes, volumes, sync]
+        C --> D[Export engine<br/>AVFoundation + Core Image]
+        D --> E[Photos / Share sheet]
+        F[Downloader] --> B
+    end
+    F <-->|link in, MP4 out<br/>token protected| G[Download server<br/>FastAPI + yt-dlp + ffmpeg]
+    G <--> H[(YouTube, TikTok,<br/>Instagram, Facebook, X)]
+```
+
+- **The app** is Flutter. The studio records the camera with the `camera` plugin and logs every
+  play, pause and seek of the video on the camera's clock.
+- **The export engine** (`packages/reaction_composer`) is native Swift. It lays the video out along
+  the camera timeline (play ranges and frozen frames), draws each window with a custom Core Image
+  compositor, mixes both audio tracks and encodes with the iPhone's hardware encoder. Preview and
+  export share one layout model, so what you see is what you get.
+- **The download server** (`server/`) runs on your Mac or any server. It wraps yt-dlp, converts
+  everything to H.264/AAC so the iPhone can edit it, and keeps nothing: files are deleted after the
+  app fetches them. There is no database anywhere; the app keeps its library in a file on the phone.
+
+## Getting started
+
+### Requirements
+
+- An iPhone (iOS 15 or later) and a Mac with Xcode
+- [Flutter](https://docs.flutter.dev/get-started/install) 3.47 or later
+- For downloads: Python 3.11+ with [uv](https://docs.astral.sh/uv/) and ffmpeg on the Mac, or Docker
+
+### 1. Install the app on your iPhone
+
+```sh
+git clone https://github.com/Round24Consult/reaction-studio.git
+cd reaction-studio/app
+flutter pub get
+```
+
+1. Connect the iPhone with a cable, unlock it and tap **Trust**. Turn on
+   **Settings > Privacy & Security > Developer Mode**.
+2. Open `ios/Runner.xcworkspace` in Xcode, select the **Runner** target, open
+   **Signing & Capabilities** and choose your Apple ID as the **Team**. Change the bundle identifier
+   to one of your own (for example `com.yourname.reactionstudio`). Alternatively, copy
+   `ios/Flutter/Signing.xcconfig.example` to `ios/Flutter/Signing.xcconfig` (git-ignored) and put
+   your team ID in it.
+3. Install a release build, which keeps working when the Mac is unplugged:
+
+   ```sh
+   flutter devices                    # find your iPhone's id
+   flutter run --release -d <iphone-id>
+   ```
+
+4. The first time, allow the app on the iPhone: **Settings > General > VPN & Device Management**,
+   tap your developer profile, then **Trust**.
+
+With a free Apple ID the app has to be reinstalled every 7 days. A paid developer account lasts a
+year. If the phone stays on "connecting" in Xcode, turn off any VPN on the Mac and plug it in again.
+
+### 2. Start the download server
+
+On your Mac:
+
+```sh
+cd server
+make setup   # first time only
+make run
+```
+
+It prints an address such as `http://your-mac.local:8787` and a token. In the app open
+**Settings**, enter both and tap **Save and test connection**. Keep the phone on the same Wi-Fi.
+
+To run it on a server with Docker and HTTPS instead, see [docs/self-hosting.md](docs/self-hosting.md).
+
+### 3. Make a reaction
+
+1. Tap **New reaction** and choose a video: download one from a link, or import from Photos or Files.
+2. Pick the shape at the top (9:16, 16:9, 1:1, 4:5) and a layout at the bottom.
+3. Wear headphones (AirPods work) so the video's sound doesn't get into your mic.
+4. Tap the red button. After 3-2-1 the video starts. Tap the video to pause it and talk.
+5. Tap stop. Adjust the layout, sizes, volumes and sync in the export editor, then **Export**.
+6. **Save to Photos** or **Share** it to the app you post with.
+
+## Project layout
+
+```
+app/                          Flutter app
+  lib/core/                   models, timeline and layout math, storage, download client
+  lib/features/               library, studio, export, downloader, settings screens
+  integration_test/           native export and real download tests (simulator)
+packages/reaction_composer/   native export engine (Swift) + macOS test harness
+server/                       download server (FastAPI + yt-dlp), Dockerfile, compose.yml
+docs/                         self-hosting guide and screenshots
+```
+
+## Development
+
+```sh
+# App: static checks and unit tests (timeline, layouts, models, download client)
+cd app && flutter analyze && flutter test
+
+# Export engine: renders fixture clips on macOS and checks pixels and audio of the output
+cd packages/reaction_composer && python3 -I test_harness/run_tests.py
+
+# Server: API tests with yt-dlp mocked, then a live smoke test against a running server
+cd server && make test && make smoke
+```
+
+Integration tests run on an iOS simulator:
+
+```sh
+cd app
+flutter test integration_test/export_pipeline_test.dart -d <simulator> --dart-define=FIXTURE_DIR=<dir>
+flutter test integration_test/download_flow_test.dart -d <simulator> \
+  --dart-define=SERVER_URL=http://127.0.0.1:8787 --dart-define=TOKEN=<token>
+```
+
+`FIXTURE_DIR` needs `source.mp4` and `cam_rotated.mp4`; `test_harness/run_tests.py` shows how they
+are made.
+
+### CI/CD
+
+- **CI** (`.github/workflows/ci.yml`) runs on every pull request: Flutter analyze and tests, server
+  tests, the export engine on macOS, an iOS build and a Docker build. All five must pass before a
+  pull request can be merged.
+- **CD** (`.github/workflows/server-image.yml`) publishes the server image to
+  `ghcr.io/round24consult/reaction-studio-server` on every merge to `main`. Deploying it to a server
+  is optional and off by default; see [docs/self-hosting.md](docs/self-hosting.md).
+
+## Contributing
+
+Issues and pull requests are welcome. `main` is protected: every change goes through a pull request
+that passes CI and is merged by the maintainer.
+
+1. Fork the repository and create a branch.
+2. Make your change and run the checks above that apply.
+3. Open a pull request describing what changed and how you tested it.
+
+## Known issues
+
+- `camera_avfoundation` is pinned to 0.11.0+1 in `app/pubspec.yaml`. Later versions rotate the
+  camera preview and recording by 90 degrees on iPhone 17 models
+  ([flutter/flutter#196204](https://github.com/flutter/flutter/issues/196204)). Remove the override
+  once a fixed version is released.
+- The iOS Simulator has no camera, so the studio screen only works on a real iPhone.
+
+## Roadmap
+
+- Android export (Media3 Transformer)
+- Share-sheet extension: send a link from TikTok or Instagram straight to the downloader
+- Live preview of the exact export, and layout changes in the middle of a take
+
+## Responsible use
+
+Reaction Studio is a tool. You are responsible for what you download and publish: respect
+copyright and each platform's terms of service. Reactions that add commentary are more likely to be
+treated as fair use, but that depends on your country and the video. Get permission when in doubt.
+
+## Credits
+
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org) power the downloader.
+- Example images use *Big Buck Bunny* (c) Blender Foundation, [peach.blender.org](https://peach.blender.org),
+  and *Sintel* (c) Blender Foundation, [durian.blender.org](https://durian.blender.org), both under
+  [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+
+## License
+
+[MIT](LICENSE) (c) 2026 Round24Consult

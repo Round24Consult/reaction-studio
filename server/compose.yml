@@ -1,0 +1,19 @@
+# Self-hosting with Docker:
+#   echo "RS_TOKEN=$(openssl rand -base64 24)" > .env
+#   docker compose up -d
+# Put it behind HTTPS (see docs/self-hosting.md) before using it over the internet.
+services:
+  server:
+    image: ghcr.io/round24consult/reaction-studio-server:latest
+    build: .
+    restart: unless-stopped
+    environment:
+      RS_TOKEN: ${RS_TOKEN:?set RS_TOKEN in .env}
+      RS_MAX_HEIGHT: ${RS_MAX_HEIGHT:-1080}
+    ports:
+      - "${RS_BIND:-127.0.0.1}:${RS_PORT:-8787}:8787"
+    volumes:
+      - data:/data
+
+volumes:
+  data:
