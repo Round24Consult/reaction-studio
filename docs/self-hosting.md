@@ -76,6 +76,24 @@ server {
 
 Then enter `https://react.example.com` and the token in the app's Settings.
 
+## Option 3: Render (free, no server to look after)
+
+Render's free web service runs the server from this repository and gives it an
+`https://<name>.onrender.com` address with HTTPS. It sleeps after 15 minutes without requests and
+takes about a minute to wake, and its files are wiped whenever it sleeps, which suits this server:
+downloads are deleted once the phone has them anyway.
+
+1. In the Render dashboard choose **New > Web Service** and connect your fork of this repository.
+2. Set **Language** to Docker, **Branch** to `main` and **Root Directory** to `server` (leave
+   Dockerfile Path `./Dockerfile` and the build context `.`). Choose the **Free** compute plan.
+3. Add the environment variables `RS_TOKEN` (use **Generate**) and `PORT` = `8787`. The token must
+   be set here: one the server generated itself would be lost each time the service sleeps.
+4. Under **Health Checks** set the path to `/v1/health`, then deploy.
+5. Enter the `onrender.com` address and the `RS_TOKEN` value in the app's Settings.
+
+With Root Directory set to `server`, Render redeploys on every push to `main` that changes the
+server, so the GitHub deploy step below is not needed.
+
 ## Automatic deploys from GitHub
 
 Every merge to `main` that touches `server/` publishes a new image

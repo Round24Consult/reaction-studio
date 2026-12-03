@@ -8,7 +8,7 @@ import subprocess
 
 import uvicorn
 
-from .config import ENV_FILE, ensure_tool_path, load_settings
+from .config import ENV_FILE, Settings, ensure_tool_path, load_settings
 from .main import create_app
 
 
@@ -30,6 +30,21 @@ def local_hostname() -> str | None:
         return None
 
 
+def banner(settings: Settings, urls: list[str]) -> str:
+    """The startup message. It shows the token only when it was just generated: a token that
+    came from RS_TOKEN or server/.env stays out of the output, which hosts keep as logs."""
+    bar = "=" * 64
+    lines = [bar, "Reaction Studio download server",
+             "Server URL for the app's Settings (phone on the same Wi-Fi):"]
+    lines += [f"   {url}" for url in urls or [f"http://<this-machine's-address>:{settings.port}"]]
+    if settings.token_generated:
+        lines.append(f"Token (new, saved to {ENV_FILE}):\n   {settings.token}")
+    else:
+        lines.append(f"Token: set by RS_TOKEN (not shown; it is in {ENV_FILE} or your host's settings)")
+    lines.append(bar)
+    return "\n".join(lines)
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     ensure_tool_path()
@@ -38,15 +53,7 @@ def main() -> None:
     if (host := local_hostname()):
         urls.append(f"http://{host}.local:{settings.port}")
     urls += [f"http://{ip}:{settings.port}" for ip in lan_addresses()]
-    bar = "=" * 64
-    print(bar)
-    print("Reaction Studio download server")
-    print("Server URL for the app's Settings (phone on the same Wi-Fi):")
-    for url in urls or [f"http://<this-machine's-address>:{settings.port}"]:
-        print(f"   {url}")
-    note = f" (new, saved to {ENV_FILE})" if settings.token_generated else " (RS_TOKEN)"
-    print(f"Token{note}:\n   {settings.token}")
-    print(bar, flush=True)
+    print(banner(settings, urls), flush=True)
     uvicorn.run(create_app(settings), host=settings.host, port=settings.port, log_level="info")
 
 
