@@ -72,3 +72,15 @@ def test_cleanup_sweep(settings, media_dir):
     assert mgr.get(fresh.id) is not None and mgr.get(old.id) is None
     assert not old.dir.exists() and fresh.dir.exists()
     mgr.shutdown()
+
+
+def test_banner_shows_only_a_newly_generated_token(tmp_path):
+    from app.__main__ import banner
+    env_file = tmp_path / ".env"
+    first = load_settings(env_file=env_file, environ={})
+    assert first.token in banner(first, ["http://mac.local:8787"])
+    again = load_settings(env_file=env_file, environ={})
+    assert again.token not in banner(again, [])
+    from_env = load_settings(env_file=tmp_path / "none.env", environ={"RS_TOKEN": "s3cret-value-xyz"})
+    text = banner(from_env, [])
+    assert "s3cret-value-xyz" not in text and "RS_TOKEN" in text
