@@ -1,5 +1,5 @@
 # Reaction Studio download server: FastAPI + yt-dlp + ffmpeg + Deno (yt-dlp's YouTube JS runtime).
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
