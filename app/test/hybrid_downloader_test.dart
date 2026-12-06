@@ -38,6 +38,12 @@ class FakeServer implements HttpClientAdapter {
   final List<String> seen = [];
   bool failResolve = false;
 
+  /// How many status requests answer 502 before the job reports done.
+  int statusFailures = 0;
+
+  /// The job is unknown, as after a restart.
+  bool jobLost = false;
+
   @override
   Future<ResponseBody> fetch(RequestOptions o, Stream<Uint8List>? s, Future<void>? c) async {
     final key = '${o.method} ${o.uri.path}';
@@ -50,6 +56,11 @@ class FakeServer implements HttpClientAdapter {
       case 'POST /v1/downloads':
         return _json(202, {'id': 'j1', 'status': 'queued'});
       case 'GET /v1/downloads/j1':
+        if (jobLost) return _json(404, {'detail': 'Unknown download'});
+        if (statusFailures > 0) {
+          statusFailures--;
+          return _json(502, null);
+        }
         body = {'id': 'j1', 'status': 'done', 'progress': 1.0, 'stage': 'Done'};
       case 'GET /v1/downloads/j1/file':
         return ResponseBody.fromBytes(List.filled(64, 7), 200);
@@ -73,7 +84,12 @@ class FakeServer implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
-HybridDownloader downloader(FakeServer server, {bool useDevice = true, bool hasServer = true}) {
+HybridDownloader downloader(
+  FakeServer server, {
+  bool useDevice = true,
+  bool hasServer = true,
+  Duration serverPatience = const Duration(seconds: 90),
+}) {
   final dio = Dio()..httpClientAdapter = server;
   return HybridDownloader(
     device: DeviceEngine(),
@@ -82,6 +98,7 @@ HybridDownloader downloader(FakeServer server, {bool useDevice = true, bool hasS
     hasServer: hasServer,
     deviceAvailable: true,
     tempDir: () async => Directory.systemTemp.createTemp('hybrid'),
+    serverPatience: serverPatience,
   );
 }
 
@@ -187,5 +204,46 @@ void main() {
       throwsA(isA<DeviceEngineException>().having((e) => e.cancelled, 'cancelled', true)),
     );
     expect(server.seen, isEmpty);
+  });
+
+  test('a server download survives a few unanswered status requests', () async {
+    final server = FakeServer()..statusFailures = 2;
+    final r = await downloader(server).download(
+      ResolvedVideo.fromJson(_video('Instagram')),
+      'best',
+      DownloadRoute.server,
+      cancel: DownloadCancel(),
+      onProgress: (_, _) {},
+    );
+    expect(File(r.path).lengthSync(), 64);
+    expect(server.seen.where((k) => k == 'GET /v1/downloads/j1').length, 3);
+  });
+
+  test('a server that stays unreachable is reported', () async {
+    final server = FakeServer()..statusFailures = 1000;
+    await expectLater(
+      downloader(server, serverPatience: const Duration(seconds: 2)).download(
+        ResolvedVideo.fromJson(_video('Instagram')),
+        'best',
+        DownloadRoute.server,
+        cancel: DownloadCancel(),
+        onProgress: (_, _) {},
+      ),
+      throwsA(isA<DownloadApiException>().having((e) => e.statusCode, 'statusCode', 502)),
+    );
+  });
+
+  test('a job lost in a server restart says so', () async {
+    final server = FakeServer()..jobLost = true;
+    await expectLater(
+      downloader(server).download(
+        ResolvedVideo.fromJson(_video('Instagram')),
+        'best',
+        DownloadRoute.server,
+        cancel: DownloadCancel(),
+        onProgress: (_, _) {},
+      ),
+      throwsA(isA<DownloadApiException>().having((e) => e.message, 'message', contains('restarted'))),
+    );
   });
 }

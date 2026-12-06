@@ -22,9 +22,11 @@ Requirements: Python 3.11+, `uv`, `ffmpeg`/`ffprobe` (Homebrew), and `deno` for 
 | `RS_TOKEN`        | generated      | Bearer token the app must send                                |
 | `RS_HOST`         | `0.0.0.0`      | Listen address                                                |
 | `RS_PORT`         | `8787`         | Port                                                          |
-| `RS_DATA_DIR`     | `server/data`  | Where job files live (deleted after 24h, or 30 min after fetch) |
+| `RS_DATA_DIR`     | `server/data`  | Where job files live (deleted after 2h, or 30 min after fetch) |
 | `RS_MAX_HEIGHT`   | `1080`         | Quality cap (short side, so vertical 1080x1920 counts as 1080p) |
 | `RS_COOKIES_FILE` | unset          | Netscape cookies.txt for posts that need a login (Instagram/Facebook/X). Using your account this way can break those sites' terms. |
+| `RS_FFMPEG_THREADS` | from the CPU quota | Threads ffmpeg may use. In a container it follows the CPU quota (1 on Render's free plan), so a 1080p conversion fits in 512 MB |
+| `RS_X264_PRESET` | `ultrafast` under 1 CPU, else `veryfast` | libx264 preset for videos that have to be converted to H.264 |
 
 ## API (all `/v1` routes need `Authorization: Bearer <token>` except health)
 

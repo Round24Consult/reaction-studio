@@ -84,3 +84,17 @@ def test_banner_shows_only_a_newly_generated_token(tmp_path):
     from_env = load_settings(env_file=tmp_path / "none.env", environ={"RS_TOKEN": "s3cret-value-xyz"})
     text = banner(from_env, [])
     assert "s3cret-value-xyz" not in text and "RS_TOKEN" in text
+
+
+def test_cleanup_keeps_files_at_most_two_hours(settings, media_dir):
+    mgr = JobManager(settings, download_fn=lambda *a: media_dir / "h264_aac.mp4")
+    early = mgr.submit("https://a", "best")
+    recent = mgr.submit("https://b", "best")
+    deadline = time.time() + 10
+    while time.time() < deadline and any(mgr.get(j.id).status != "done" for j in (early, recent)):
+        time.sleep(0.02)
+    now = time.time()
+    mgr.get(early.id).created = now - 2.5 * 3600
+    mgr.get(recent.id).created = now - 1.5 * 3600
+    assert sweep(mgr, now) == [early.id]
+    mgr.shutdown()

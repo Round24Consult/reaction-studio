@@ -3,7 +3,7 @@
 The app downloads videos through a small server you run yourself. It wraps
 [yt-dlp](https://github.com/yt-dlp/yt-dlp) and ffmpeg, converts every video to an iPhone-friendly
 H.264/AAC MP4 and hands it to the app. It keeps no database: jobs live in memory and files are
-deleted 30 minutes after the app fetches them (or after 24 hours).
+deleted 30 minutes after the app fetches them (or after 2 hours).
 
 Every request needs the server's token, so only people you give it to can use your server.
 

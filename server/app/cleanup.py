@@ -1,4 +1,8 @@
-"""Background cleanup: drop job files 24h after creation or 30 min after the app fetched them."""
+"""Background cleanup: drop job files 2h after creation or 30 min after the app fetched them.
+
+Two hours is plenty for the app to fetch a file and keeps a small host's disk (Render's free
+plan) from filling up.
+"""
 
 from __future__ import annotations
 
@@ -11,7 +15,7 @@ from .jobs import JobManager
 
 log = logging.getLogger("reaction_studio.cleanup")
 
-MAX_AGE = 24 * 3600
+MAX_AGE = 2 * 3600
 FETCHED_GRACE = 30 * 60
 
 

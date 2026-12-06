@@ -1,10 +1,14 @@
 import 'package:dio/dio.dart';
 
 class DownloadApiException implements Exception {
-  DownloadApiException(this.message, {this.statusCode});
+  DownloadApiException(this.message, {this.statusCode, this.transient = false});
 
   final String message;
   final int? statusCode;
+
+  /// The server could not answer just then (unreachable, restarting or overloaded) and may
+  /// answer if asked again.
+  final bool transient;
 
   @override
   String toString() => message;
@@ -163,7 +167,11 @@ class DownloadApi {
       return DownloadApiException('The server rejected the token. Check it in Settings.', statusCode: 401);
     }
     if (status != null) {
-      return DownloadApiException(detail ?? 'Server error ($status).', statusCode: status);
+      return DownloadApiException(
+        detail ?? 'Server error ($status).',
+        statusCode: status,
+        transient: status == 502 || status == 503 || status == 504,
+      );
     }
     switch (e.type) {
       case DioExceptionType.connectionTimeout:
@@ -171,6 +179,7 @@ class DownloadApi {
       case DioExceptionType.sendTimeout:
         return DownloadApiException(
           "Can't reach the download server at $_baseUrl. Make sure it is running on your Mac and the phone is on the same Wi-Fi.",
+          transient: true,
         );
       case DioExceptionType.cancel:
         return DownloadApiException('Cancelled.');
