@@ -62,6 +62,7 @@ class HybridDownloader {
     required this.hasServer,
     this.deviceAvailable,
     this.tempDir,
+    this.serverPatience = const Duration(seconds: 90),
   });
 
   final DeviceEngine device;
@@ -72,6 +73,9 @@ class HybridDownloader {
   /// Overrides DeviceEngine.isAvailable (for tests).
   final bool? deviceAvailable;
   final Future<Directory> Function()? tempDir;
+
+  /// How long the server may go without answering while it works on a download.
+  final Duration serverPatience;
 
   bool get _tryDevice => useDevice && (deviceAvailable ?? DeviceEngine.isAvailable);
 
@@ -158,13 +162,33 @@ class HybridDownloader {
     final jobId = await server.startDownload(video.url, quality);
     cancel.serverJobId = jobId;
     cancel.onCancel(() => server.delete(jobId));
-    JobStatus status;
-    do {
+    JobStatus? status;
+    // A small host can miss a few requests while it is busy or restarting, so keep asking for a
+    // while before giving up.
+    final unanswered = Stopwatch();
+    while (status == null || (status.state != JobState.done && status.state != JobState.error)) {
       await Future<void>.delayed(const Duration(milliseconds: 800));
       if (cancel.isCancelled) throw DownloadApiException('Cancelled.');
-      status = await server.status(jobId);
+      try {
+        status = await server.status(jobId);
+        unanswered
+          ..stop()
+          ..reset();
+      } on DownloadApiException catch (e) {
+        if (e.statusCode == 404) {
+          // The server forgot the job: it restarted, for example after running out of memory.
+          throw DownloadApiException(
+            'Your server restarted while it was preparing this video, so the download was lost. '
+            'Try again, or choose a lower quality.',
+            statusCode: 404,
+          );
+        }
+        if (!e.transient || unanswered.elapsed > serverPatience) rethrow;
+        unanswered.start();
+        continue;
+      }
       onProgress(status.progress * 0.8, status.stage.isEmpty ? 'Downloading on your server' : status.stage);
-    } while (status.state != JobState.done && status.state != JobState.error);
+    }
     if (status.state == JobState.error) {
       throw DownloadApiException(status.error ?? 'The download failed.');
     }
