@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+import os
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -77,8 +80,66 @@ def moov_before_mdat(path: Path) -> bool:
         return False
 
 
+CGROUP_ROOT = Path("/sys/fs/cgroup")
+
+
+def cpu_limit(cgroup_root: Path = CGROUP_ROOT) -> float | None:
+    """How many CPUs a container CPU quota allows, or None when there is no quota.
+
+    A container sees every core of its host, but a small host (Render's free plan gives 0.1 CPU)
+    lets it use only a share of one.
+    """
+    try:  # cgroup v2: "<quota> <period>" or "max <period>"
+        quota, period = (cgroup_root / "cpu.max").read_text().split()[:2]
+        return None if quota == "max" else int(quota) / int(period)
+    except (OSError, ValueError):
+        pass
+    try:  # cgroup v1
+        quota = int((cgroup_root / "cpu" / "cpu.cfs_quota_us").read_text())
+        period = int((cgroup_root / "cpu" / "cpu.cfs_period_us").read_text())
+        return quota / period if quota > 0 and period > 0 else None
+    except (OSError, ValueError):
+        return None
+
+
+def ffmpeg_threads(environ: dict[str, str] | None = None, cgroup_root: Path = CGROUP_ROOT) -> int:
+    """Threads for ffmpeg: RS_FFMPEG_THREADS if set, else the CPU quota rounded up, else 0
+    (ffmpeg's own choice).
+
+    ffmpeg sizes its decoder and libx264 thread pools by the host's core count, and every thread
+    holds frames of its own: at 1080p that is more than a 512 MB container has, and the kernel
+    kills the process. With the quota's worth of threads, a 1080p conversion fits.
+    """
+    env = os.environ if environ is None else environ
+    override = env.get("RS_FFMPEG_THREADS", "").strip()
+    if override.isdigit():
+        return int(override)
+    limit = cpu_limit(cgroup_root)
+    return 0 if limit is None else max(1, math.ceil(limit))
+
+
+def x264_preset(environ: dict[str, str] | None = None, cgroup_root: Path = CGROUP_ROOT) -> str:
+    """libx264 preset: RS_X264_PRESET if set, else `ultrafast` under a quota of less than one
+    CPU (several times faster, for somewhat larger files), else `veryfast`."""
+    env = os.environ if environ is None else environ
+    override = env.get("RS_X264_PRESET", "").strip()
+    if override:
+        return override
+    limit = cpu_limit(cgroup_root)
+    return "ultrafast" if limit is not None and limit < 1 else "veryfast"
+
+
 def _run_ffmpeg(args: list[str], duration: float | None, on_progress: ProgressFn | None) -> None:
-    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-progress", "pipe:1", *args]
+    """Runs ffmpeg on `args`, which end with the output path."""
+    threads = ffmpeg_threads()
+    limit = ["-threads", str(threads)] if threads else []
+    # Lower priority, so the web server keeps answering (health checks too) while a long
+    # conversion uses the CPU.
+    nice = ["nice", "-n", "10"] if shutil.which("nice") else []
+    cmd = [*nice, "ffmpeg", "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
+           "-progress", "pipe:1",
+           # Before -i it limits the decoder; before the output path, the encoder.
+           *limit, *args[:-1], *limit, args[-1]]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     assert proc.stdout is not None
     for line in proc.stdout:
@@ -95,7 +156,8 @@ def ensure_ios_compatible(path: Path, on_progress: ProgressFn | None = None) -> 
 
     H.264/HEVC + AAC/MP3 already in fast-start MP4 is left byte-for-byte alone.
     Good codecs in the wrong container (or HEVC tagged hev1, or moov at the end) are remuxed.
-    Anything else is re-encoded: video to H.264 (VideoToolbox, then libx264), audio to AAC.
+    Anything else is re-encoded: video to H.264 (VideoToolbox on a Mac, otherwise libx264), audio
+    to AAC.
     """
     info = probe(path)
     if info.video_codec is None:
@@ -122,9 +184,12 @@ def ensure_ios_compatible(path: Path, on_progress: ProgressFn | None = None) -> 
     else:
         aargs = ["-c:a", "copy"] if audio_ok else ["-c:a", "aac", "-b:a", "192k", "-ac", "2"]
         encoders = [
-            ["-c:v", "h264_videotoolbox", "-b:v", "8M", "-profile:v", "high", "-pix_fmt", "yuv420p"],
-            ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"],
+            ["-c:v", "libx264", "-preset", x264_preset(), "-crf", "20", "-pix_fmt", "yuv420p"],
         ]
+        if sys.platform == "darwin":
+            # Apple's hardware encoder, only on a Mac.
+            encoders.insert(
+                0, ["-c:v", "h264_videotoolbox", "-b:v", "8M", "-profile:v", "high", "-pix_fmt", "yuv420p"])
         last_err: Exception | None = None
         for vargs in encoders:
             try:
