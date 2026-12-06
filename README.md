@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="branding/rv24-icon-1024.png" width="128" alt="RV24 app icon">
+
 # Reaction Studio
 
 **Make reaction videos on your iPhone. Free and open source.**
