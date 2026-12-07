@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../services/download_api.dart';
 import 'oauth.dart';
 import 'social_client.dart';
@@ -20,7 +22,16 @@ class PublishStatus {
 
 /// Connects accounts and posts one video to several platforms at once.
 class SocialHub {
-  SocialHub({required this.clients, required this.store, required this.server});
+  SocialHub({
+    required this.clients,
+    required this.store,
+    required this.server,
+    this.keepAwakeEvery = const Duration(minutes: 4),
+  });
+
+  /// While a login is open, the server is pinged this often. A free host (Render) sleeps after
+  /// 15 idle minutes, and the platform's redirect back to the app goes through the server.
+  final Duration keepAwakeEvery;
 
   final Map<SocialService, SocialClient> clients;
   final SocialTokenStore store;
@@ -41,6 +52,7 @@ class SocialHub {
   Future<Map<SocialService, SocialAccount>> accounts() => store.readAll();
 
   Future<SocialAccount> connect(SocialService service, {ChoosePage? choosePage}) async {
+    final keepAwake = Timer.periodic(keepAwakeEvery, (_) => server.health().ignore());
     try {
       final account = await clients[service]!.connect(await config(reload: true), choosePage: choosePage);
       await store.save(account);
@@ -51,6 +63,8 @@ class SocialHub {
       throw SocialException('${service.label}: your server could not finish the login: ${e.message}');
     } catch (e) {
       throw SocialException('${service.label}: $e');
+    } finally {
+      keepAwake.cancel();
     }
   }
 

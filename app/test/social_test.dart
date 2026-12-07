@@ -571,4 +571,56 @@ void main() {
     expect(account.name, 'My Page · @me');
     expect(account.str('igId'), 'ig1');
   });
+
+  test('the server is kept awake while a login is open', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    var pings = 0;
+    final serverDio = Dio()
+      ..httpClientAdapter = FakePlatforms([
+        ('GET', '/v1/social/config', (o) => json(200, {'redirect_uri': config.redirectUri, 'meta': true, 'meta_app_id': '111'})),
+        (
+          'GET',
+          '/v1/health',
+          (o) {
+            pings++;
+            return json(200, {'ok': true, 'yt_dlp': 'x', 'ffmpeg': true});
+          },
+        ),
+        ('POST', '/v1/social/meta/token', (o) => json(200, {'access_token': 'long'})),
+      ]);
+    final server = DownloadApi(baseUrl: 'https://rv24.example.com', token: 't', dio: serverDio);
+    final platforms = FakePlatforms([
+      (
+        'GET',
+        '/me/accounts',
+        (o) => json(200, {
+          'data': [
+            {'id': 'p1', 'name': 'My Page', 'access_token': 'pt'},
+          ],
+        }),
+      ),
+    ]);
+    final hub = SocialHub(
+      clients: {
+        SocialService.meta: MetaClient(http: Dio()..httpClientAdapter = platforms, webAuth: SlowWebAuth(), server: server),
+      },
+      store: SocialTokenStore(),
+      server: server,
+      keepAwakeEvery: const Duration(milliseconds: 20),
+    );
+    await hub.connect(SocialService.meta);
+    expect(pings, greaterThan(1));
+    final after = pings;
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(pings, after, reason: 'pinging stops when the login is done');
+  });
+}
+
+/// A login that takes a while, as when you create a Page in the middle of it.
+class SlowWebAuth extends FakeWebAuth {
+  @override
+  Future<Uri> authenticate(Uri url, {required String callbackScheme}) async {
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    return super.authenticate(url, callbackScheme: callbackScheme);
+  }
 }
