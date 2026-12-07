@@ -1,0 +1,107 @@
+# Post to Instagram, Facebook, YouTube, X and TikTok
+
+After an export, **Publish** posts the video to the accounts you pick, at the same time:
+
+| Platform | What it posts | Notes |
+|---|---|---|
+| Instagram | Reel | Needs a professional (Creator or Business) account linked to a Facebook Page |
+| Facebook | Page Reel (vertical, 3-90 s) or Page video | Pages only: no app can post to a personal profile |
+| YouTube | Short (vertical, up to 3 min) or video | Public, unlisted or private |
+| X | Post with the video | Up to 2 min 20 s without X Premium; pay-per-use API credits |
+| TikTok | Draft in your TikTok inbox | Until TikTok audits the app, apps can't post publicly; you finish the post in TikTok |
+
+## How it works
+
+- You connect each account once in **Settings > Accounts for posting**. The platform's own login
+  page opens; the app never sees your password. The resulting tokens stay in the iPhone's Keychain.
+- Videos upload **straight from the phone** to each platform. Nothing goes through your server.
+- Your server (the download server, for example on Render) only does the login steps that need an
+  app secret: it finishes Meta's and TikTok's logins and renews TikTok tokens. It also forwards the
+  platforms' login redirect, which must be an https address, back into the app:
+  **`https://<your-server>/oauth/callback`**.
+
+## One-time setup
+
+Each platform needs a free developer app of your own. Below, replace `<your-server>` with your
+server's address (for example `reaction-studio-xxxx.onrender.com`).
+
+When you are done, the server needs these settings. On Render: **Environment** of the service.
+
+| Variable | Value | Secret? |
+|---|---|---|
+| `RS_META_APP_ID` | Meta app ID | no |
+| `RS_META_APP_SECRET` | Meta app secret | **yes** |
+| `RS_GOOGLE_IOS_CLIENT_ID` | Google iOS OAuth client ID | no |
+| `RS_X_CLIENT_ID` | X OAuth 2.0 client ID | no |
+| `RS_TIKTOK_CLIENT_KEY` | TikTok client key | no |
+| `RS_TIKTOK_CLIENT_SECRET` | TikTok client secret | **yes** |
+| `RS_PUBLIC_URL` | `https://<your-server>` (Render sets `RENDER_EXTERNAL_URL` itself, so not needed there) | no |
+
+Platforms you don't set up simply stay off in the app.
+
+### Meta: Instagram and Facebook
+
+1. On your phone: switch Instagram to a **Creator** account (Settings > Account type and tools),
+   create a **Facebook Page**, and link the two (Instagram > Settings > Accounts Center).
+2. At [developers.facebook.com](https://developers.facebook.com), create an app of the
+   **Business** type. Add **Facebook Login for Business** (or Facebook Login).
+3. In the login settings, add `https://<your-server>/oauth/callback` to **Valid OAuth Redirect URIs**.
+4. The app asks for `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`,
+   `business_management`, `instagram_basic` and `instagram_content_publish`. While the app is in
+   **development mode**, these work for you (the app's admin) without App Review. Keep it that way
+   if only you use it.
+5. **App settings > Basic**: put the App ID in `RS_META_APP_ID` and the App Secret in
+   `RS_META_APP_SECRET`.
+
+### YouTube
+
+1. At [console.cloud.google.com](https://console.cloud.google.com), create a project and enable the
+   **YouTube Data API v3**.
+2. Set up the OAuth consent screen (External) and add your Google account as a **test user**. In
+   testing mode Google stops refresh tokens after 7 days, so you would reconnect weekly; publishing
+   the consent screen "in production" avoids that (Google shows an "unverified app" warning, which
+   is fine for your own use).
+3. **Credentials > Create OAuth client ID > iOS**, bundle ID `com.reactionstudio.reactionStudio`.
+   Put the client ID (`....apps.googleusercontent.com`) in `RS_GOOGLE_IOS_CLIENT_ID`. iOS clients
+   have no secret.
+4. Google has restricted uploads from unaudited API projects to private videos. If your first
+   upload comes out private and can't be made public, request an audit through the
+   [YouTube API audit form](https://support.google.com/youtube/contact/yt_api_form).
+
+### X
+
+1. At [developer.x.com](https://developer.x.com), create a project and an app.
+2. **User authentication settings**: OAuth 2.0, type **Native App** (a public client, no secret),
+   permissions **Read and write**, callback `https://<your-server>/oauth/callback`.
+3. Put the **OAuth 2.0 Client ID** in `RS_X_CLIENT_ID`.
+4. X's API is pay-per-use: add credits in the developer console. Each post and upload uses some.
+
+### TikTok
+
+1. At [developers.tiktok.com](https://developers.tiktok.com), create an app and add **Login Kit**
+   and the **Content Posting API** with the scopes `user.info.basic` and `video.upload`.
+2. Add `https://<your-server>/oauth/callback` as the redirect URI (web).
+3. Put the **Client key** in `RS_TIKTOK_CLIENT_KEY` and the **Client secret** in
+   `RS_TIKTOK_CLIENT_SECRET`.
+4. Until TikTok reviews the app, use its sandbox with your TikTok account as a test user. Videos go
+   to your TikTok inbox as drafts. Direct public posting needs TikTok's Content Posting audit.
+
+## Use it
+
+1. **Settings > Accounts for posting**: tap **Connect** for each platform. The first login may take
+   a minute if your free server is asleep.
+2. Export a reaction, open it, and tap **Publish to your accounts**. Pick the platforms, write one
+   caption (and a YouTube title), and tap **Post**. Keep the app open while it uploads. Each
+   platform shows its progress and a link when it's live.
+3. Export 9:16 for Reels, Shorts and TikTok, and 16:9 for normal YouTube videos; the sheet tells you
+   what each platform will make of the video you opened.
+
+## Troubleshooting
+
+- **"Not set up on your server yet"**: the server lacks that platform's settings (see the table).
+- **A login expired**: tap Disconnect and Connect again. Meta Page tokens don't expire; YouTube, X
+  and TikTok renew themselves.
+- **Instagram is greyed out**: your Page has no linked Instagram professional account, or you
+  connected before linking it. Link it, then connect again.
+- **"No Facebook Page found"**: create a Page, or make sure you chose it when Facebook asked which
+  Pages the app may use.

@@ -5,6 +5,7 @@ import '../../core/models/export_preset.dart';
 import '../../core/providers.dart';
 import '../../core/services/download_api.dart';
 import '../../core/services/settings_store.dart';
+import 'social_accounts_section.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -130,6 +131,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 style: TextStyle(color: _testOk ? Colors.greenAccent : Theme.of(context).colorScheme.error),
               ),
             ),
+          const Divider(height: 40),
+          const SocialAccountsSection(),
           const Divider(height: 40),
           const Text('Recording', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),

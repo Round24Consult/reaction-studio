@@ -27,6 +27,11 @@ Requirements: Python 3.11+, `uv`, `ffmpeg`/`ffprobe` (Homebrew), and `deno` for 
 | `RS_COOKIES_FILE` | unset          | Netscape cookies.txt for posts that need a login (Instagram/Facebook/X). Using your account this way can break those sites' terms. |
 | `RS_FFMPEG_THREADS` | from the CPU quota | Threads ffmpeg may use. In a container it follows the CPU quota (1 on Render's free plan), so a 1080p conversion fits in 512 MB |
 | `RS_X264_PRESET` | `ultrafast` under 1 CPU, else `veryfast` | libx264 preset for videos that have to be converted to H.264 |
+| `RS_META_APP_ID`, `RS_META_APP_SECRET` | unset | Meta app, for posting to Instagram and a Facebook Page (see docs/social-publishing.md) |
+| `RS_GOOGLE_IOS_CLIENT_ID` | unset | Google iOS OAuth client, for YouTube |
+| `RS_X_CLIENT_ID` | unset | X OAuth 2.0 client ID (native app) |
+| `RS_TIKTOK_CLIENT_KEY`, `RS_TIKTOK_CLIENT_SECRET` | unset | TikTok app |
+| `RS_PUBLIC_URL` | `RENDER_EXTERNAL_URL` | The server's https address, for the login redirect `/oauth/callback` |
 
 ## API (all `/v1` routes need `Authorization: Bearer <token>` except health)
 
@@ -38,10 +43,14 @@ Requirements: Python 3.11+, `uv`, `ffmpeg`/`ffprobe` (Homebrew), and `deno` for 
   `progress` 0..1, `stage`, `title`, `filename`, `filesize`, `error`
 - `GET /v1/downloads/{id}/file` -> the MP4 (409 until done)
 - `DELETE /v1/downloads/{id}` -> 204
+- `GET /v1/social/config` -> public ids of the platforms set up for posting, and the login redirect
+- `POST /v1/social/meta/token {"code", "redirect_uri"}` -> long-lived Meta user token
+- `POST /v1/social/tiktok/token {"code", "redirect_uri"}`, `POST /v1/social/tiktok/refresh {"refresh_token"}`
+- `GET /oauth/callback?...` (no token) -> 302 to `rv24://oauth?...`, the platforms' login redirect into the app
 
 Every finished file is MP4 with H.264 or HEVC video and AAC/MP3 audio, so AVFoundation on the phone
 can play and edit it. H.264 is preferred when the site offers it. Anything else (VP9, AV1, Opus) is
-converted with ffmpeg (VideoToolbox first, then libx264).
+converted with ffmpeg (VideoToolbox on a Mac, otherwise libx264).
 
 ## Tests
 

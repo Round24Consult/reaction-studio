@@ -5,6 +5,8 @@ import 'package:gal/gal.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 
+import '../publish/publish_sheet.dart';
+
 class PlayerArgs {
   const PlayerArgs({required this.path, required this.title});
 
@@ -12,7 +14,7 @@ class PlayerArgs {
   final String title;
 }
 
-/// Plays a finished video with Save to Photos and Share.
+/// Plays a finished video with Save to Photos, Share and Publish.
 class ResultScreen extends StatefulWidget {
   const ResultScreen({super.key, required this.args});
 
@@ -109,6 +111,18 @@ class _ResultScreenState extends State<ResultScreen> {
               ),
             ),
             if (_ready) VideoProgressIndicator(_player, allowScrubbing: true),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+              child: FilledButton.icon(
+                onPressed: () {
+                  _player.pause();
+                  showPublishSheet(context, path: widget.args.path, title: widget.args.title);
+                },
+                icon: const Icon(Icons.rocket_launch_outlined),
+                label: const Text('Publish to your accounts'),
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+              ),
+            ),
             Padding(
               padding: const EdgeInsets.all(16),
               child: Row(

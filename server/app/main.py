@@ -1,4 +1,4 @@
-"""FastAPI app: /v1/health, /v1/resolve, /v1/downloads."""
+"""FastAPI app: /v1/health, /v1/resolve, /v1/downloads, /v1/social and the login redirect."""
 
 from __future__ import annotations
 
@@ -9,14 +9,15 @@ from contextlib import asynccontextmanager
 from typing import Literal
 
 import yt_dlp
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Response, status
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, Response, status
+from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 
 from .cleanup import CleanupThread, wipe_orphans
 from .config import Settings, ensure_tool_path, load_settings
 from .jobs import DownloadFn, JobManager
 from .media import have_ffmpeg
+from .social import SocialError, app_redirect, meta_token, tiktok_refresh, tiktok_token
 from .ytdlp_service import BadURLError, ResolveError, Resolver, download_video, validate_url
 
 log = logging.getLogger("reaction_studio")
@@ -29,6 +30,16 @@ class ResolveRequest(BaseModel):
 class DownloadRequest(BaseModel):
     url: str
     quality: Literal["best", "1080", "720", "480", "360"] = "best"
+
+
+class CodeRequest(BaseModel):
+    code: str
+    redirect_uri: str
+    code_verifier: str | None = None
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str
 
 
 def js_runtime() -> str | None:
@@ -118,6 +129,36 @@ def create_app(settings: Settings | None = None, *, resolver: Resolver | None = 
         if not manager.delete(job_id):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown download")
         return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    # Social logins: the app posts by itself; these are the steps that need an app secret.
+    social = settings.social
+
+    def social_call(fn, *args):
+        try:
+            return fn(social, *args)
+        except SocialError as err:
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(err)) from err
+
+    @private.get("/social/config")
+    def social_config() -> dict:
+        return social.public_config()
+
+    @private.post("/social/meta/token")
+    def meta_login(body: CodeRequest) -> dict:
+        return social_call(meta_token, body.code, body.redirect_uri)
+
+    @private.post("/social/tiktok/token")
+    def tiktok_login(body: CodeRequest) -> dict:
+        return social_call(tiktok_token, body.code, body.redirect_uri, body.code_verifier)
+
+    @private.post("/social/tiktok/refresh")
+    def tiktok_renew(body: RefreshRequest) -> dict:
+        return social_call(tiktok_refresh, body.refresh_token)
+
+    @app.get("/oauth/callback", include_in_schema=False)
+    def oauth_callback(request: Request) -> RedirectResponse:
+        # Platforms only redirect to https; this hands the code (and state) to the app.
+        return RedirectResponse(app_redirect(request.url.query), status_code=status.HTTP_302_FOUND)
 
     app.include_router(public)
     app.include_router(private)
