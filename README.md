@@ -34,6 +34,9 @@ Export the result for TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook
 - **Download from a link** on YouTube (normal videos and Shorts), TikTok, Instagram (Reels and
   posts), Facebook and X. The iPhone downloads by itself (yt-dlp runs inside the app, over your
   own connection), and a small server you run yourself takes over when the phone cannot.
+- **Screen tutorials.** Mirror your Mac's screen live into the top window while the camera films
+  you below, over the USB cable or Wi-Fi. The screen is recorded with the take, so it exports like
+  any other video. See [docs/screen-mirroring.md](docs/screen-mirroring.md).
 - **Save and share.** Save to Photos or share straight to TikTok, Instagram and the rest.
 
 ## What you get
@@ -85,6 +88,11 @@ flowchart LR
   on your Mac or any server, wraps yt-dlp with ffmpeg, converts everything to H.264/AAC so the
   iPhone can edit it, and keeps nothing: files are deleted after the app fetches them. There is no
   database anywhere; the app keeps its library in a file on the phone.
+- **Screen mirroring** (`mirror/`, `packages/screen_mirror`). RV24 Mirror, a small Mac app, captures
+  the screen with ScreenCaptureKit, encodes it with the Mac's hardware H.264 encoder and sends it
+  to the phone through usbmuxd (the USB tunnel Xcode uses) or Bonjour on Wi-Fi. The phone shows it
+  live and writes the same frames into an MP4 without re-encoding; after the take that file is the
+  source video.
 
 ## Getting started
 
@@ -141,8 +149,9 @@ To run it on a server with Docker and HTTPS instead, see [docs/self-hosting.md](
 
 ### 3. Make a reaction
 
-1. Tap **New reaction** and choose what to react to: download a video from a link, or import a
-   video or photo from Photos or Files.
+1. Tap **New reaction** and choose what to react to: download a video from a link, import a
+   video or photo from Photos or Files, or **Mirror your computer screen** (run
+   `make -C mirror mirror` on your Mac first).
 2. Pick the shape at the top (9:16, 16:9, 1:1, 4:5) and a layout at the bottom.
 3. Wear headphones (AirPods work) so the video's sound doesn't get into your mic.
 4. Tap the red button. After 3-2-1 the video starts. Tap the video to pause it and talk. (A photo
@@ -160,6 +169,8 @@ app/                          Flutter app
   lib/features/               library, studio, export, downloader, settings screens
   integration_test/           native export and real download tests (simulator)
 packages/reaction_composer/   native export engine (Swift) + macOS test harness
+packages/screen_mirror/       receives, shows and records a mirrored Mac screen (Swift)
+mirror/                       RV24 Mirror, the Mac app that sends the screen, + its test harness
 server/                       download server (FastAPI + yt-dlp), Dockerfile, compose.yml
 docs/                         self-hosting guide and screenshots
 ```
@@ -197,7 +208,8 @@ are made.
 ### CI/CD
 
 - **CI** (`.github/workflows/ci.yml`) runs on every pull request: Flutter analyze and tests, server
-  tests, the on-device engine's tests, the export engine on macOS, an iOS build and a Docker build.
+  tests, the on-device engine's tests, the export engine and screen mirroring on macOS, an iOS
+  build and a Docker build.
   They must pass before a pull request can be merged.
 - **CD** (`.github/workflows/server-image.yml`) publishes the server image to
   `ghcr.io/round24consult/reaction-studio-server` on every merge to `main`. Deploying it to a server

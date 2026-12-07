@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>com.reactionstudio.rv24mirror</string>
+	<key>CFBundleName</key>
+	<string>RV24 Mirror</string>
+	<key>CFBundleDisplayName</key>
+	<string>RV24 Mirror</string>
+	<key>CFBundleExecutable</key>
+	<string>rv24-mirror</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>RV24 Mirror finds the RV24 app on your iPhone over Wi-Fi to send it your screen.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_rv24mirror._tcp</string>
+	</array>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>RV24 Mirror sends your screen to the RV24 app on your iPhone for split-screen tutorials.</string>
+</dict>
+</plist>

@@ -33,10 +33,11 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Save your finished reactions and downloaded videos to Photos.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Reaction Studio talks to the download server running on your Mac.</string>
+	<string>Reaction Studio talks to your download server and shows your Mac's screen when you mirror it.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_http._tcp</string>
+		<string>_rv24mirror._tcp</string>
 	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>

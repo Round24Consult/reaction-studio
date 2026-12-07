@@ -32,6 +32,11 @@ jobs:
         run: |
           flutter pub get
           flutter analyze
+      - name: Screen mirror plugin analyze
+        working-directory: packages/screen_mirror
+        run: |
+          flutter pub get
+          flutter analyze
       - name: App analyze
         working-directory: app
         run: |
@@ -78,6 +83,11 @@ jobs:
       - name: Render fixture clips and check pixels and audio
         working-directory: packages/reaction_composer
         run: python3 -I test_harness/run_tests.py
+      - name: Screen mirroring end to end (encoder, loopback, receiver, recording)
+        run: python3 -I mirror/test_harness/run_tests.py
+      - name: Build RV24 Mirror
+        working-directory: mirror
+        run: make app
 
   ios:
     name: iOS build

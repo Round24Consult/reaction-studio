@@ -47,6 +47,18 @@ List<TimelineEvent> calibrate(
   ];
 }
 
+/// For a recorded screen: the file starts [startOffset] seconds into the take (at the first
+/// keyframe after recording began), so its opening `play` moves there. Until then the source
+/// holds its first frame.
+List<TimelineEvent> alignToScreenStart(List<TimelineEvent> events, double startOffset) {
+  if (events.isEmpty || startOffset <= 0) return List.of(events);
+  final first = events.first;
+  if (first.type != TimelineEventType.play || first.t > 1e-6) return List.of(events);
+  final limit = events.length > 1 ? events[1].t : double.infinity;
+  final t = startOffset < limit ? startOffset : limit;
+  return [TimelineEvent(t, first.type, first.sourcePos), ...events.skip(1)];
+}
+
 /// Turns a take's events into segments covering 0..[cameraDuration].
 ///
 /// [offset] moves the source later (positive) or earlier (negative) against the camera.

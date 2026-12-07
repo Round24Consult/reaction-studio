@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:reaction_composer/reaction_composer.dart';
+import 'package:screen_mirror/screen_mirror.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models/reaction_project.dart';
@@ -23,6 +24,25 @@ final prefsProvider = Provider<SharedPreferences>(
 );
 
 final composerProvider = Provider<ReactionComposer>((ref) => ReactionComposer.instance);
+
+final screenMirrorProvider = Provider<ScreenMirror>((ref) => ScreenMirror.instance);
+
+/// Macs allowed to mirror their screen without asking again.
+final trustedMacsProvider = Provider<TrustedMacs>((ref) => TrustedMacs(ref.watch(prefsProvider)));
+
+class TrustedMacs {
+  TrustedMacs(this._prefs);
+
+  final SharedPreferences _prefs;
+  static const _key = 'mirrorTrustedMacs';
+
+  List<String> get names => _prefs.getStringList(_key) ?? const [];
+
+  Future<void> add(String name) async {
+    if (names.contains(name)) return;
+    await _prefs.setStringList(_key, [...names, name]);
+  }
+}
 
 final settingsProvider = NotifierProvider<SettingsNotifier, AppSettings>(SettingsNotifier.new);
 
