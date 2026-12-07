@@ -50,6 +50,8 @@ dependencies:
   path: ^1.9.1
   reaction_composer:
     path: ../packages/reaction_composer
+  screen_mirror:
+    path: ../packages/screen_mirror
 
 dev_dependencies:
   flutter_test:

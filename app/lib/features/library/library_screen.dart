@@ -259,7 +259,13 @@ class _SourceTile extends ConsumerWidget {
                 Positioned(
                   right: 6,
                   bottom: 6,
-                  child: _Badge(source.isImage ? 'Photo' : formatDuration(source.duration)),
+                  child: _Badge(
+                    source.isImage
+                        ? 'Photo'
+                        : source.isScreenRecording
+                        ? 'Screen · ${formatDuration(source.duration)}'
+                        : formatDuration(source.duration),
+                  ),
                 ),
                 if (source.platform != null)
                   Positioned(left: 6, top: 6, child: _Badge(source.platform!)),

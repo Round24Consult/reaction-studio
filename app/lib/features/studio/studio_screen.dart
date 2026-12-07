@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:path/path.dart' as p;
+import 'package:screen_mirror/screen_mirror.dart';
 import 'package:uuid/uuid.dart';
 import 'package:video_player/video_player.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -50,6 +51,14 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
   String? _error;
   Timer? _routeTimer;
 
+  // Screen mode: the source is a Mac screen sent by rv24-mirror.
+  bool get _screenMode => widget.sourceId == kLiveScreenSourceId;
+  ScreenMirror? _mirror;
+  int? _textureId;
+  MirrorStatus _mirrorStatus = MirrorStatus(state: MirrorState.stopped);
+  StreamSubscription<MirrorStatus>? _mirrorSub;
+  bool _askingToAllow = false;
+
   @override
   void initState() {
     super.initState();
@@ -62,13 +71,20 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
 
   Future<void> _init() async {
     try {
-      final library = await ref.read(libraryProvider.future);
-      final source = library.source(widget.sourceId);
-      if (source == null) throw StateError('That video or photo is no longer in your library.');
-      final paths = ref.read(appPathsProvider);
-      // A photo needs no player: it is shown for the whole take.
+      final SourceItem source;
       VideoPlayerController? player;
-      if (!source.isImage) {
+      if (_screenMode) {
+        source = _screenSource(1920, 1200);
+        await _startMirror();
+      } else {
+        final library = await ref.read(libraryProvider.future);
+        final found = library.source(widget.sourceId);
+        if (found == null) throw StateError('That video or photo is no longer in your library.');
+        source = found;
+      }
+      final paths = ref.read(appPathsProvider);
+      // A photo or a screen needs no player.
+      if (!source.isImage && !_screenMode) {
         player = VideoPlayerController.file(
           File(paths.abs(source.file)),
           videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
@@ -92,6 +108,7 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
           camera: camera,
           player: player,
           composer: ref.read(composerProvider),
+          mirror: _screenMode ? _mirror : null,
         )..addListener(_onRec);
       });
       _checkHeadphones();
@@ -101,6 +118,121 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
     } catch (e) {
       setState(() => _error = e is StateError ? e.message : e.toString());
     }
+  }
+
+  // MARK: screen mode
+
+  /// Stands in for the source while the screen is live; it becomes a real source when a take
+  /// is saved.
+  SourceItem _screenSource(int width, int height) => SourceItem(
+    id: kLiveScreenSourceId,
+    title: 'Your Mac screen',
+    file: '',
+    duration: 0,
+    width: width,
+    height: height,
+    fps: 30,
+    origin: 'screen',
+    createdAt: DateTime.now(),
+  );
+
+  Future<void> _startMirror() async {
+    final mirror = ref.read(screenMirrorProvider);
+    _mirrorSub = mirror.statuses.listen(_onMirrorStatus);
+    final id = await mirror.start(trustedMacs: ref.read(trustedMacsProvider).names);
+    _mirror = mirror;
+    _textureId = id;
+    _mirrorStatus = mirror.status;
+  }
+
+  bool get _screenConnected => _mirrorStatus.state == MirrorState.connected;
+
+  void _onMirrorStatus(MirrorStatus status) {
+    if (!mounted) return;
+    final wasConnected = _screenConnected;
+    setState(() {
+      _mirrorStatus = status;
+      final width = status.width;
+      final height = status.height;
+      if (status.state == MirrorState.connected && width != null && height != null && _source != null) {
+        _source = _screenSource(width, height);
+      }
+    });
+    if (status.state == MirrorState.pending && !_askingToAllow) {
+      _askToAllow(status.name ?? 'A Mac');
+    }
+    if (wasConnected && !_screenConnected && (_rec?.isActive ?? false)) {
+      _snack('Your Mac disconnected. The screen keeps its last picture until it reconnects.');
+    }
+  }
+
+  Future<void> _askToAllow(String name) async {
+    _askingToAllow = true;
+    final allow = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: Text('Show the screen from "$name"?'),
+        content: const Text('It appears in the top window and is recorded with your takes.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text("Don't allow")),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Allow')),
+        ],
+      ),
+    );
+    _askingToAllow = false;
+    await _mirror?.respond(allow: allow == true);
+    if (allow == true) await ref.read(trustedMacsProvider).add(name);
+  }
+
+  /// Moves the recorded screen into the library as a video and returns it.
+  Future<SourceItem> _saveScreenRecording(MirrorRecording screen) async {
+    final paths = ref.read(appPathsProvider);
+    final composer = ref.read(composerProvider);
+    final id = const Uuid().v4();
+    final dest = p.join(paths.sourcesDir, '$id.mp4');
+    try {
+      await File(screen.path).rename(dest);
+    } on FileSystemException {
+      await File(screen.path).copy(dest);
+      await File(screen.path).delete();
+    }
+    final info = await composer.probe(dest);
+    String? thumb;
+    try {
+      final at = info.durationSec > 2 ? 1.0 : 0.0;
+      thumb = paths.rel(await composer.thumbnail(dest, at, p.join(paths.sourcesDir, '$id.jpg')));
+    } catch (_) {}
+    final now = DateTime.now();
+    final item = SourceItem(
+      id: id,
+      title: 'Screen recording, ${screenRecordingStamp(now)}',
+      file: paths.rel(dest),
+      thumbFile: thumb,
+      duration: info.durationSec,
+      width: info.width,
+      height: info.height,
+      fps: info.fps,
+      origin: 'screen',
+      createdAt: now,
+    );
+    await ref.read(libraryProvider.notifier).addSource(item);
+    return item;
+  }
+
+  Widget _screenView(bool fill) {
+    final status = _mirrorStatus;
+    final id = _textureId;
+    final width = status.width;
+    final height = status.height;
+    if (_screenConnected && id != null && width != null && height != null) {
+      return FitFillView(
+        contentSize: Size(width.toDouble(), height.toDouble()),
+        fill: fill,
+        builder: (_) => Texture(textureId: id),
+      );
+    }
+    return _ScreenWaiting(status: status);
   }
 
   String _cameraMessage(CameraException e) {
@@ -156,6 +288,8 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _routeTimer?.cancel();
+    _mirrorSub?.cancel();
+    if (_screenMode) _mirror?.stop();
     _rec?.removeListener(_onRec);
     _rec?.dispose();
     _player?.dispose();
@@ -187,8 +321,14 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
   Future<void> _record() async {
     final rec = _rec;
     if (rec == null) return;
+    if (_screenMode && !_screenConnected) {
+      _snack('Connect your Mac first: run "make mirror" in reaction-studio/mirror on the Mac.');
+      return;
+    }
     try {
-      await rec.start();
+      await rec.start(
+        screenPath: _screenMode ? p.join(Directory.systemTemp.path, 'screen-${const Uuid().v4()}.mp4') : null,
+      );
     } on CameraException catch (e) {
       _snack(_cameraMessage(e));
     } catch (e) {
@@ -198,11 +338,20 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
 
   Future<void> _stopAndSave() async {
     final rec = _rec;
-    final source = _source;
+    var source = _source;
     if (rec == null || source == null || !rec.isActive) return;
     try {
       final result = await rec.stop();
       if (result == null) return;
+      var events = result.events;
+      if (_screenMode) {
+        final screen = result.screen;
+        if (screen == null) {
+          throw StateError(result.screenError ?? 'The screen was not recorded.');
+        }
+        source = await _saveScreenRecording(screen);
+        events = alignToScreenStart(events, screen.startOffset);
+      }
       final paths = ref.read(appPathsProvider);
       final composer = ref.read(composerProvider);
       final id = const Uuid().v4();
@@ -234,7 +383,7 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
         sourceFps: source.fps,
         cameraFile: paths.rel(camPath),
         cameraDuration: info.durationSec,
-        events: calibrate(result.events, stopwatchSec: result.stopwatchSec, fileSec: info.durationSec),
+        events: calibrate(events, stopwatchSec: result.stopwatchSec, fileSec: info.durationSec),
         aspect: _aspect,
         layouts: {_aspect: _spec},
         thumbFile: thumb,
@@ -245,7 +394,7 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
       if (mounted) context.pushReplacement('/export/$id');
     } catch (e) {
       rec.reset();
-      _snack('Could not save the take: $e');
+      _snack('Could not save the take: ${e is StateError ? e.message : e}');
     }
   }
 
@@ -346,7 +495,9 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
                     sourceAspect: source.aspect,
                     onSpecChanged: (s) => setState(() => _spec = s),
                     onSourceTap: rec.toggleSource,
-                    sourceBuilder: (context, fill) => player == null
+                    sourceBuilder: (context, fill) => _screenMode
+                        ? _screenView(fill)
+                        : player == null
                         ? FitFillView(
                             contentSize: Size(source.width.toDouble(), source.height.toDouble()),
                             fill: fill,
@@ -380,7 +531,8 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
         ),
         if (player != null)
           _SourceScrubber(player: player, onSeek: rec.seekSource, onToggle: rec.toggleSource),
-        if (!_headphones && !recording)
+        if (_screenMode) _ScreenStatusLine(status: _mirrorStatus),
+        if (!_headphones && !recording && player != null)
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 2, 16, 4),
             child: Row(
@@ -420,7 +572,7 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
   }
 
   Widget _sourceButtons(VideoPlayerController? player) {
-    final what = player == null ? 'photo' : 'video';
+    final what = _screenMode ? 'screen' : (player == null ? 'photo' : 'video');
     Widget button(IconData icon, String tip, VoidCallback onTap) => Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Material(
@@ -718,6 +870,108 @@ class _ErrorView extends StatelessWidget {
             FilledButton(onPressed: onClose, child: const Text('Back')),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// "7 Dec, 18:40" for screen recording titles.
+String screenRecordingStamp(DateTime t) {
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  String two(int v) => v.toString().padLeft(2, '0');
+  return '${t.day} ${months[t.month - 1]}, ${two(t.hour)}:${two(t.minute)}';
+}
+
+/// Shown in the source window until the Mac connects.
+class _ScreenWaiting extends StatelessWidget {
+  const _ScreenWaiting({required this.status});
+
+  final MirrorStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final pending = status.state == MirrorState.pending;
+    return ColoredBox(
+      color: const Color(0xFF15131C),
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(pending ? Icons.lock_open : Icons.desktop_mac_outlined, color: Colors.white54, size: 36),
+              const SizedBox(height: 10),
+              Text(
+                pending ? 'Allow ${status.name ?? 'your Mac'} to continue' : 'Waiting for your Mac',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
+              ),
+              if (!pending) ...[
+                const SizedBox(height: 8),
+                const Text(
+                  'On your Mac, run this in the reaction-studio folder:',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white70, fontSize: 13),
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(color: Colors.white10, borderRadius: BorderRadius.circular(6)),
+                  child: const SelectableText(
+                    'make -C mirror mirror',
+                    style: TextStyle(color: Colors.white, fontFamily: 'Menlo', fontSize: 13),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Connect this iPhone with a cable, or use the same Wi-Fi.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white54, fontSize: 12),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One line under the canvas: which Mac is connected and how.
+class _ScreenStatusLine extends StatelessWidget {
+  const _ScreenStatusLine({required this.status});
+
+  final MirrorStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final connected = status.state == MirrorState.connected;
+    final text = switch (status.state) {
+      MirrorState.connected =>
+        '${status.name ?? 'Mac'} over ${status.usb == true ? 'USB' : 'Wi-Fi'} · ${status.width}x${status.height}',
+      MirrorState.pending => '${status.name ?? 'A Mac'} wants to share its screen',
+      MirrorState.listening => 'Waiting for your Mac',
+      MirrorState.stopped => 'Screen mirroring is off',
+    };
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+      child: Row(
+        children: [
+          Icon(
+            connected ? Icons.desktop_mac : Icons.desktop_access_disabled_outlined,
+            size: 16,
+            color: connected ? Colors.greenAccent : Colors.white54,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: connected ? Colors.white70 : Colors.white54, fontSize: 12),
+            ),
+          ),
+        ],
       ),
     );
   }

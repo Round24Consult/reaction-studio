@@ -25,6 +25,10 @@ Future<void> showSourcePicker(BuildContext context, WidgetRef ref) async {
     context.push('/download');
     return;
   }
+  if (choice == 'screen') {
+    context.push('/studio/$kLiveScreenSourceId');
+    return;
+  }
   final importer = ref.read(importerProvider);
   final messenger = ScaffoldMessenger.of(context);
   try {
@@ -75,6 +79,12 @@ class _SourcePickerSheet extends ConsumerWidget {
               subtitle: const Text('A video or a photo'),
               onTap: () => Navigator.pop(context, 'files'),
             ),
+            ListTile(
+              leading: const Icon(Icons.desktop_mac_outlined),
+              title: const Text('Mirror your computer screen'),
+              subtitle: const Text('Your Mac screen on top, you below: for tutorials'),
+              onTap: () => Navigator.pop(context, 'screen'),
+            ),
             if (sources.isNotEmpty) ...[
               const Divider(),
               const Padding(
@@ -97,6 +107,7 @@ class _SourcePickerSheet extends ConsumerWidget {
                   subtitle: Text(
                     [
                       if (s.platform != null) s.platform!,
+                      if (s.isScreenRecording) 'Screen',
                       s.isImage ? 'Photo' : formatDuration(s.duration),
                     ].join('  ·  '),
                   ),

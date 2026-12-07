@@ -1,3 +1,7 @@
+/// The studio's source id for showing a Mac screen live (it becomes a recorded source when
+/// the take is saved).
+const String kLiveScreenSourceId = 'screen';
+
 /// A video you can react to, stored in the app's documents folder.
 class SourceItem {
   const SourceItem({
@@ -27,7 +31,7 @@ class SourceItem {
   final int height;
   final double fps;
 
-  /// 'download', 'photos' or 'files'.
+  /// 'download', 'photos', 'files' or 'screen' (a recorded Mac screen).
   final String origin;
   final String? url;
   final String? platform;
@@ -37,6 +41,9 @@ class SourceItem {
   final String kind;
 
   bool get isImage => kind == 'image';
+
+  /// A Mac screen recorded during a take.
+  bool get isScreenRecording => origin == 'screen';
 
   double get aspect => (width > 0 && height > 0) ? width / height : 16 / 9;
 

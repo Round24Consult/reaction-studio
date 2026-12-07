@@ -160,4 +160,32 @@ void main() {
       expect(s.position, closeTo(9, 1e-9));
     });
   });
+
+  group('screen recordings', () {
+    test('the opening play moves to where the screen file starts', () {
+      expect(alignToScreenStart([play(0, 0), pause(5, 4.96)], 0.04), [play(0.04, 0), pause(5, 4.96)]);
+    });
+
+    test('an offset never moves the play past the next event', () {
+      expect(alignToScreenStart([play(0, 0), pause(0.02, 0)], 0.3), [play(0.02, 0), pause(0.02, 0)]);
+    });
+
+    test('other takes are left alone', () {
+      final events = [play(0.1, 0), pause(2, 1.9)];
+      expect(alignToScreenStart(events, 0.05), events);
+      expect(alignToScreenStart([play(0, 0)], 0), [play(0, 0)]);
+      expect(alignToScreenStart(const [], 0.2), isEmpty);
+    });
+
+    test('pause all skips the screen time that passed while the camera was paused', () {
+      // Camera paused at 5 s (screen at 5 s); the screen ran 3 s more before resuming.
+      final events = alignToScreenStart([play(0, 0), pause(5, 5), play(5, 8)], 0.05);
+      final segs = buildSegments(events, cameraDuration: 9, sourceDuration: 12.05);
+      expect(segs, [
+        const Segment(0, 0.05, 0, freeze: true),
+        const Segment(0.05, 5, 0, freeze: false),
+        const Segment(5, 9, 8, freeze: false),
+      ]);
+    });
+  });
 }
