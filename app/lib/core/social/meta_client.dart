@@ -36,13 +36,16 @@ class MetaClient extends SocialClient {
       throw SocialException('Meta is not set up on your server yet. See docs/social-publishing.md.');
     }
     final state = newState('meta');
+    final configId = config.metaConfigId;
     final callback = await webAuth.authenticate(
       Uri.https('www.facebook.com', '/v23.0/dialog/oauth', {
         'client_id': appId,
         'redirect_uri': config.redirectUri,
         'state': state,
         'response_type': 'code',
-        'scope': scopes.join(','),
+        // Facebook Login for Business takes the permissions from a saved configuration.
+        if (configId != null) ...{'config_id': configId, 'override_default_response_type': 'true'}
+        else 'scope': scopes.join(','),
       }),
       callbackScheme: SocialConfig.appScheme,
     );

@@ -13,7 +13,7 @@ from conftest import AUTH
 
 CONFIGURED = SocialSettings(
     public_url="https://rv24.example.com/",
-    meta_app_id="111", meta_app_secret="meta-secret",
+    meta_app_id="111", meta_app_secret="meta-secret", meta_config_id="cfg-1",
     tiktok_client_key="tk-key", tiktok_client_secret="tk-secret",
     x_client_id="x-id", google_ios_client_id="g-id.apps.googleusercontent.com",
 )
@@ -40,7 +40,7 @@ def test_config_lists_public_ids_and_never_secrets(social_client):
     assert r.status_code == 200
     body = r.json()
     assert body["redirect_uri"] == "https://rv24.example.com/oauth/callback"
-    assert body["meta_app_id"] == "111" and body["meta"] is True
+    assert body["meta_app_id"] == "111" and body["meta"] is True and body["meta_config_id"] == "cfg-1"
     assert body["tiktok"] is True and body["x"] is True and body["youtube"] is True
     assert "secret" not in r.text
 

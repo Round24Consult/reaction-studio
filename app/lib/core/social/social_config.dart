@@ -3,6 +3,7 @@ class SocialConfig {
   const SocialConfig({
     required this.redirectUri,
     this.metaAppId,
+    this.metaConfigId,
     this.xClientId,
     this.googleIosClientId,
     this.tiktokClientKey,
@@ -15,6 +16,9 @@ class SocialConfig {
   /// The server's https page that hands login answers back to the app (rv24://oauth).
   final String redirectUri;
   final String? metaAppId;
+
+  /// Facebook Login for Business configuration (it lists the permissions), when set.
+  final String? metaConfigId;
   final String? xClientId;
   final String? googleIosClientId;
   final String? tiktokClientKey;
@@ -28,6 +32,7 @@ class SocialConfig {
   factory SocialConfig.fromJson(Map<String, dynamic> j) => SocialConfig(
     redirectUri: j['redirect_uri'] as String? ?? '',
     metaAppId: j['meta_app_id'] as String?,
+    metaConfigId: j['meta_config_id'] as String?,
     xClientId: j['x_client_id'] as String?,
     googleIosClientId: j['google_ios_client_id'] as String?,
     tiktokClientKey: j['tiktok_client_key'] as String?,

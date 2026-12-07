@@ -29,6 +29,8 @@ class SocialSettings:
     public_url: str = ""
     meta_app_id: str = ""
     meta_app_secret: str = ""
+    # Facebook Login for Business picks permissions from a saved configuration.
+    meta_config_id: str = ""
     tiktok_client_key: str = ""
     tiktok_client_secret: str = ""
     x_client_id: str = ""
@@ -42,6 +44,7 @@ class SocialSettings:
         return {
             "redirect_uri": self.redirect_uri,
             "meta_app_id": self.meta_app_id or None,
+            "meta_config_id": self.meta_config_id or None,
             "meta": bool(self.meta_app_id and self.meta_app_secret and self.redirect_uri),
             "tiktok_client_key": self.tiktok_client_key or None,
             "tiktok": bool(self.tiktok_client_key and self.tiktok_client_secret and self.redirect_uri),
@@ -61,6 +64,7 @@ def load_social(env: dict[str, str]) -> SocialSettings:
         public_url=get("RS_PUBLIC_URL") or get("RENDER_EXTERNAL_URL"),
         meta_app_id=get("RS_META_APP_ID"),
         meta_app_secret=get("RS_META_APP_SECRET"),
+        meta_config_id=get("RS_META_CONFIG_ID"),
         tiktok_client_key=get("RS_TIKTOK_CLIENT_KEY"),
         tiktok_client_secret=get("RS_TIKTOK_CLIENT_SECRET"),
         x_client_id=get("RS_X_CLIENT_ID"),
