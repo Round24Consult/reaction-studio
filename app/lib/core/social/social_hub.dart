@@ -41,9 +41,17 @@ class SocialHub {
   Future<Map<SocialService, SocialAccount>> accounts() => store.readAll();
 
   Future<SocialAccount> connect(SocialService service, {ChoosePage? choosePage}) async {
-    final account = await clients[service]!.connect(await config(reload: true), choosePage: choosePage);
-    await store.save(account);
-    return account;
+    try {
+      final account = await clients[service]!.connect(await config(reload: true), choosePage: choosePage);
+      await store.save(account);
+      return account;
+    } on SocialException {
+      rethrow;
+    } on DownloadApiException catch (e) {
+      throw SocialException('${service.label}: your server could not finish the login: ${e.message}');
+    } catch (e) {
+      throw SocialException('${service.label}: $e');
+    }
   }
 
   Future<void> disconnect(SocialService service) => store.delete(service);

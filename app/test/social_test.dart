@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reaction_studio/core/services/download_api.dart';
+import 'package:reaction_studio/core/social/http_errors.dart';
 import 'package:reaction_studio/core/social/meta_client.dart';
 import 'package:reaction_studio/core/social/oauth.dart';
 import 'package:reaction_studio/core/social/social_client.dart';
@@ -501,4 +502,73 @@ void main() {
   });
 
   test('vertical facts helper', () => expect(vertical.vertical, isTrue));
+
+  test('failures without a readable error say what kind of failure it was', () async {
+    final dio = Dio()..httpClientAdapter = FakePlatforms([]);
+    Future<void> failing() => platformCall('Facebook', () async {
+      throw DioException(
+        requestOptions: RequestOptions(path: '/x'),
+        type: DioExceptionType.unknown,
+        error: const HandshakeException('CERTIFICATE_VERIFY_FAILED'),
+      );
+    });
+    await expectLater(
+      failing(),
+      throwsA(isA<SocialException>().having((e) => e.message, 'message', contains('CERTIFICATE_VERIFY_FAILED'))),
+    );
+    await expectLater(
+      platformCall('Facebook', () => dio.get<dynamic>('https://graph.facebook.com/nothing')),
+      throwsA(isA<SocialException>().having((e) => e.message, 'message', contains('no route'))),
+    );
+  });
+
+  test('a login step on the server that fails is reported for that platform', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final serverDio = Dio()
+      ..httpClientAdapter = FakePlatforms([
+        ('GET', '/v1/social/config', (o) => json(200, {'redirect_uri': config.redirectUri, 'meta': true, 'meta_app_id': '111'})),
+        ('POST', '/v1/social/meta/token', (o) => json(502, {'detail': 'Error validating client secret.'})),
+      ]);
+    final server = DownloadApi(baseUrl: 'https://rv24.example.com', token: 't', dio: serverDio);
+    final hub = SocialHub(
+      clients: {SocialService.meta: MetaClient(http: Dio(), webAuth: FakeWebAuth(), server: server)},
+      store: SocialTokenStore(),
+      server: server,
+    );
+    await expectLater(
+      hub.connect(SocialService.meta),
+      throwsA(isA<SocialException>().having((e) => e.message, 'message', contains('Error validating client secret'))),
+    );
+  });
+
+  test("Facebook's text/javascript replies are read as JSON", () async {
+    ResponseBody javascript(Object body) => ResponseBody.fromString(
+      jsonEncode(body),
+      200,
+      headers: {
+        Headers.contentTypeHeader: ['text/javascript; charset=UTF-8'],
+      },
+    );
+    final platforms = FakePlatforms([
+      (
+        'GET',
+        '/me/accounts',
+        (o) => javascript({
+          'data': [
+            {
+              'id': 'p1',
+              'name': 'My Page',
+              'access_token': 'page-token',
+              'instagram_business_account': {'id': 'ig1', 'username': 'me'},
+            },
+          ],
+        }),
+      ),
+    ]);
+    final http = platformDio()..httpClientAdapter = platforms;
+    final client = MetaClient(http: http, webAuth: FakeWebAuth(), server: fakeServer([]));
+    final account = await client.connect(config);
+    expect(account.name, 'My Page · @me');
+    expect(account.str('igId'), 'ig1');
+  });
 }

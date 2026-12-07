@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:math';
+
 import 'package:dio/dio.dart';
 
 import 'social_models.dart';
@@ -13,11 +16,57 @@ Future<T> platformCall<T>(String platform, Future<T> Function() body) async {
     if (e.type == DioExceptionType.connectionError || e.type == DioExceptionType.connectionTimeout) {
       throw SocialException("Can't reach $platform. Check your connection.");
     }
-    throw SocialException(
-      '$platform: ${message ?? 'request failed${status == null ? '' : ' ($status)'}'}',
-      needsReconnect: reconnect,
-    );
+    throw SocialException('$platform: ${message ?? failureDetail(e)}', needsReconnect: reconnect);
   }
+}
+
+/// Parses JSON replies whatever their content type. Facebook's Graph API labels successful replies
+/// `text/javascript`, which Dio leaves as text.
+class JsonAnyContentType extends Interceptor {
+  static Object? _decode(Object? data) {
+    if (data is! String) return data;
+    final text = data.trimLeft();
+    if (!(text.startsWith('{') || text.startsWith('['))) return data;
+    try {
+      return jsonDecode(text);
+    } on FormatException {
+      return data;
+    }
+  }
+
+  @override
+  void onResponse(Response<dynamic> response, ResponseInterceptorHandler handler) {
+    response.data = _decode(response.data);
+    handler.next(response);
+  }
+
+  @override
+  void onError(DioException err, ErrorInterceptorHandler handler) {
+    final response = err.response;
+    if (response != null) response.data = _decode(response.data);
+    handler.next(err);
+  }
+}
+
+/// The client for platform APIs: uploads can take minutes, so no send timeout, and JSON replies
+/// are parsed whatever their content type.
+Dio platformDio() => Dio(
+  BaseOptions(connectTimeout: const Duration(seconds: 20), receiveTimeout: const Duration(minutes: 5)),
+)..interceptors.add(JsonAnyContentType());
+
+/// What went wrong when a platform sent no readable error: the HTTP status, or the kind of
+/// network failure and its cause (for example a TLS or connection problem).
+String failureDetail(DioException e) {
+  final status = e.response?.statusCode;
+  if (status != null) {
+    final body = e.response?.data;
+    final raw = body is String ? body.trim() : '';
+    final text = raw.isEmpty ? '' : ': ${raw.substring(0, min(200, raw.length))}';
+    return 'request failed ($status$text)';
+  }
+  final cause = e.error ?? e.message;
+  final why = cause == null ? e.type.name : '${e.type.name}, $cause';
+  return 'request failed ($why)';
 }
 
 /// The error text in the JSON bodies Meta, Google, X and TikTok send back.
