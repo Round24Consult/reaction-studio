@@ -31,6 +31,7 @@ When you are done, the server needs these settings. On Render: **Environment** o
 |---|---|---|
 | `RS_META_APP_ID` | Meta app ID | no |
 | `RS_META_APP_SECRET` | Meta app secret | **yes** |
+| `RS_META_CONFIG_ID` | Facebook Login for Business configuration ID | no |
 | `RS_GOOGLE_IOS_CLIENT_ID` | Google iOS OAuth client ID | no |
 | `RS_X_CLIENT_ID` | X OAuth 2.0 client ID | no |
 | `RS_TIKTOK_CLIENT_KEY` | TikTok client key | no |
@@ -50,7 +51,10 @@ Platforms you don't set up simply stay off in the app.
    `business_management`, `instagram_basic` and `instagram_content_publish`. While the app is in
    **development mode**, these work for you (the app's admin) without App Review. Keep it that way
    if only you use it.
-5. **App settings > Basic**: put the App ID in `RS_META_APP_ID` and the App Secret in
+5. **Facebook Login for Business > Configurations > Create configuration**: General, User access
+   token, and the six permissions above. Put its **Configuration ID** in `RS_META_CONFIG_ID` (the
+   login then asks for exactly those permissions).
+6. **App settings > Basic**: put the App ID in `RS_META_APP_ID` and the App Secret in
    `RS_META_APP_SECRET`.
 
 ### YouTube

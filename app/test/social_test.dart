@@ -182,6 +182,7 @@ void main() {
     final client = MetaClient(http: Dio()..httpClientAdapter = platforms, webAuth: web, server: fakeServer(serverCalls));
     final account = await client.connect(config);
     expect(web.opened!.host, 'www.facebook.com');
+    expect(web.opened!.queryParameters['scope'], contains('instagram_content_publish'));
     expect(web.opened!.queryParameters['redirect_uri'], config.redirectUri);
     expect(web.scheme, 'rv24');
     expect(serverCalls.single, contains('the-code'));
@@ -189,6 +190,30 @@ void main() {
     expect(account.str('pageToken'), 'page-token');
     expect(account.covers(SocialPlatform.instagram), isTrue);
     expect(platforms.sent.single.uri.queryParameters['access_token'], 'long-user');
+  });
+
+  test('with a Login for Business configuration, Meta login sends config_id instead of scopes', () async {
+    final platforms = FakePlatforms([
+      (
+        'GET',
+        '/me/accounts',
+        (o) => json(200, {
+          'data': [
+            {'id': 'p1', 'name': 'My Page', 'access_token': 'page-token'},
+          ],
+        }),
+      ),
+    ]);
+    final web = FakeWebAuth();
+    final client = MetaClient(http: Dio()..httpClientAdapter = platforms, webAuth: web, server: fakeServer([]));
+    final account = await client.connect(
+      SocialConfig(redirectUri: config.redirectUri, metaAppId: '111', metaConfigId: 'cfg-1', meta: true),
+    );
+    expect(web.opened!.queryParameters['config_id'], 'cfg-1');
+    expect(web.opened!.queryParameters['override_default_response_type'], 'true');
+    expect(web.opened!.queryParameters.containsKey('scope'), isFalse);
+    expect(account.covers(SocialPlatform.instagram), isFalse);
+    expect(account.covers(SocialPlatform.facebook), isTrue);
   });
 
   test('a Reel goes to Instagram: container, upload, wait, publish', () async {
