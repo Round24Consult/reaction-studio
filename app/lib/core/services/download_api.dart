@@ -247,4 +247,37 @@ class DownloadApi {
   Future<void> delete(String jobId) => _call(() async {
     await _dio.delete<dynamic>('/v1/downloads/$jobId');
   });
+
+  // Social logins: the server keeps the app secrets Meta and TikTok need.
+
+  /// Public ids and the login redirect for each platform the server is set up for.
+  Future<Map<String, dynamic>> socialConfig() => _call(() async {
+    final r = await _dio.get<Map<String, dynamic>>('/v1/social/config');
+    return r.data!;
+  });
+
+  /// Turns a Meta login code into a long-lived user token.
+  Future<Map<String, dynamic>> metaToken(String code, String redirectUri) => _call(() async {
+    final r = await _dio.post<Map<String, dynamic>>(
+      '/v1/social/meta/token',
+      data: {'code': code, 'redirect_uri': redirectUri},
+    );
+    return r.data!;
+  });
+
+  Future<Map<String, dynamic>> tiktokToken(String code, String redirectUri) => _call(() async {
+    final r = await _dio.post<Map<String, dynamic>>(
+      '/v1/social/tiktok/token',
+      data: {'code': code, 'redirect_uri': redirectUri},
+    );
+    return r.data!;
+  });
+
+  Future<Map<String, dynamic>> tiktokRefresh(String refreshToken) => _call(() async {
+    final r = await _dio.post<Map<String, dynamic>>(
+      '/v1/social/tiktok/refresh',
+      data: {'refresh_token': refreshToken},
+    );
+    return r.data!;
+  });
 }

@@ -37,6 +37,9 @@ Export the result for TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook
 - **Screen tutorials.** Mirror your Mac's screen live into the top window while the camera films
   you below, over the USB cable or Wi-Fi. The screen is recorded with the take, so it exports like
   any other video. See [docs/screen-mirroring.md](docs/screen-mirroring.md).
+- **Publish everywhere at once.** Connect Instagram, your Facebook Page, YouTube, X and TikTok
+  once, then post a finished video to any of them with one caption. See
+  [docs/social-publishing.md](docs/social-publishing.md).
 - **Save and share.** Save to Photos or share straight to TikTok, Instagram and the rest.
 
 ## What you get

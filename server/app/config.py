@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import os
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+
+from .social import SocialSettings, load_social
 
 SERVER_DIR = Path(__file__).resolve().parent.parent
 ENV_FILE = SERVER_DIR / ".env"
@@ -23,6 +25,7 @@ class Settings:
     max_height: int = 1080
     cookies_file: Path | None = None
     token_generated: bool = False
+    social: SocialSettings = field(default_factory=SocialSettings)
 
     @property
     def jobs_dir(self) -> Path:
@@ -85,4 +88,5 @@ def load_settings(env_file: Path = ENV_FILE, environ: dict[str, str] | None = No
         max_height=int(env.get("RS_MAX_HEIGHT", "1080") or 1080),
         cookies_file=Path(cookies).expanduser() if cookies else None,
         token_generated=generated,
+        social=load_social(env),
     )

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:reaction_composer/reaction_composer.dart';
 import 'package:screen_mirror/screen_mirror.dart';
@@ -14,6 +15,13 @@ import 'services/hybrid_downloader.dart';
 import 'services/library_store.dart';
 import 'services/media_import.dart';
 import 'services/settings_store.dart';
+import 'social/meta_client.dart';
+import 'social/oauth.dart';
+import 'social/social_hub.dart';
+import 'social/social_models.dart';
+import 'social/tiktok_client.dart';
+import 'social/x_client.dart';
+import 'social/youtube_client.dart';
 
 /// Overridden in main() once the documents folder is known.
 final appPathsProvider = Provider<AppPaths>((ref) => throw UnimplementedError('appPathsProvider'));
@@ -62,6 +70,31 @@ final downloadApiProvider = Provider<DownloadApi>((ref) {
 });
 
 final deviceEngineProvider = Provider<DeviceEngine>((ref) => DeviceEngine());
+
+/// Posting to Instagram, Facebook, YouTube, X and TikTok.
+final socialHubProvider = Provider<SocialHub>((ref) {
+  final server = ref.watch(downloadApiProvider);
+  // Uploads can take minutes: no send timeout, a generous wait for each answer.
+  final http = Dio(
+    BaseOptions(connectTimeout: const Duration(seconds: 20), receiveTimeout: const Duration(minutes: 5)),
+  );
+  const webAuth = WebAuth();
+  return SocialHub(
+    clients: {
+      SocialService.meta: MetaClient(http: http, webAuth: webAuth, server: server),
+      SocialService.youtube: YouTubeClient(http: http, webAuth: webAuth, server: server),
+      SocialService.x: XClient(http: http, webAuth: webAuth, server: server),
+      SocialService.tiktok: TikTokClient(http: http, webAuth: webAuth, server: server),
+    },
+    store: SocialTokenStore(),
+    server: server,
+  );
+});
+
+/// Connected accounts (invalidate after connecting or disconnecting).
+final socialAccountsProvider = FutureProvider<Map<SocialService, SocialAccount>>(
+  (ref) => ref.watch(socialHubProvider).accounts(),
+);
 
 final hybridDownloaderProvider = Provider<HybridDownloader>((ref) {
   final s = ref.watch(settingsProvider);
