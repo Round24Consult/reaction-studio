@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:reaction_composer/reaction_composer.dart';
 import 'package:screen_mirror/screen_mirror.dart';
@@ -15,6 +14,7 @@ import 'services/hybrid_downloader.dart';
 import 'services/library_store.dart';
 import 'services/media_import.dart';
 import 'services/settings_store.dart';
+import 'social/http_errors.dart';
 import 'social/meta_client.dart';
 import 'social/oauth.dart';
 import 'social/social_hub.dart';
@@ -74,10 +74,7 @@ final deviceEngineProvider = Provider<DeviceEngine>((ref) => DeviceEngine());
 /// Posting to Instagram, Facebook, YouTube, X and TikTok.
 final socialHubProvider = Provider<SocialHub>((ref) {
   final server = ref.watch(downloadApiProvider);
-  // Uploads can take minutes: no send timeout, a generous wait for each answer.
-  final http = Dio(
-    BaseOptions(connectTimeout: const Duration(seconds: 20), receiveTimeout: const Duration(minutes: 5)),
-  );
+  final http = platformDio();
   const webAuth = WebAuth();
   return SocialHub(
     clients: {
