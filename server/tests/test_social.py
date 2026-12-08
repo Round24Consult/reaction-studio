@@ -106,3 +106,11 @@ def test_platform_errors_reach_the_app(social_client, monkeypatch):
 def test_missing_secrets_are_explained(client):
     r = client.post("/v1/social/tiktok/token", headers=AUTH, json={"code": "c", "redirect_uri": "u"})
     assert r.status_code == 502 and "RS_TIKTOK_CLIENT_SECRET" in r.json()["detail"]
+
+
+def test_privacy_and_terms_pages_are_public(client):
+    privacy = client.get("/privacy")
+    assert privacy.status_code == 200 and privacy.headers["content-type"].startswith("text/html")
+    assert "Privacy Policy" in privacy.text and "2 hours" in privacy.text and "video.upload" in privacy.text
+    terms = client.get("/terms")
+    assert terms.status_code == 200 and "Terms of Service" in terms.text
