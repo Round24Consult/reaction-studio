@@ -103,7 +103,7 @@ final class PreviewPlayer: NSObject, FlutterTexture {
     built.live.look = request.look
     player.currentItem?.audioMix = ReactionComposer.audioMix(
       source: built.sourceAudio, camera: built.cameraAudio, sourceVolume: request.sourceVolume,
-      micVolume: request.micVolume)
+      micVolume: request.micVolume, duck: request.duck, clips: built.clipMap)
     if player.rate == 0 { redrawPaused() }
     return true
   }

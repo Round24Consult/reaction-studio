@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as path;
 import 'package:reaction_composer/reaction_composer.dart';
 import 'package:uuid/uuid.dart';
@@ -15,19 +17,22 @@ import '../../core/export_builder.dart';
 import '../../core/layout_math.dart';
 import '../../core/models/export_preset.dart';
 import '../../core/models/layout_spec.dart';
+import '../../core/models/overlays.dart';
 import '../../core/models/reaction_project.dart';
 import '../../core/models/take_edit.dart';
 import '../../core/providers.dart';
+import '../../core/services/media_import.dart';
 import '../../core/timeline.dart';
 import '../common/aspect_selector.dart';
 import '../common/format.dart';
 import '../export/result_screen.dart';
 import '../studio/widgets/reaction_canvas.dart';
 import 'editor_timeline.dart';
+import 'overlay_layer.dart';
 import 'tool_panels.dart';
 import 'zoom_layer.dart';
 
-enum EditorTool { none, layout, zoom, background, audio }
+enum EditorTool { none, layout, zoom, background, audio, captions, adjust, overlay }
 
 /// Edits a take after recording: a live preview drawn by the export engine, a timeline to
 /// split, trim and delete, and tools for the layout, zoom, background and sound. Then exports.
@@ -53,7 +58,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
 
   EditorTool _tool = EditorTool.none;
   PaneKind _zoomTarget = PaneKind.source;
+  PaneKind _adjustTarget = PaneKind.source;
   int? _selectedClip;
+  String? _selectedOverlay;
+  bool _transcribing = false;
   List<TimelineThumb> _thumbs = const [];
 
   final _history = UndoStack<EditSnapshot>();
@@ -99,6 +107,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         if (camera.width > 0 && camera.height > 0) _cameraAspect = camera.width / camera.height;
         if (project.layoutFor(project.aspect).type == LayoutType.cameraOnly) {
           _zoomTarget = PaneKind.camera;
+          _adjustTarget = PaneKind.camera;
         }
       });
       unawaited(_loadThumbs(project));
@@ -155,8 +164,15 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       cameraPath: paths.abs(p.cameraFile),
       outputPath: '',
       size: previewSize(p.aspect),
+      resolve: paths.abs,
     );
   }
+
+  /// Video overlays become composition tracks, so changing one needs a reload.
+  static String _videoOverlays(ReactionProject p) => [
+    for (final o in p.edit.overlays)
+      if (o.type == OverlayType.video) '${o.id}|${o.file}|${o.start}|${o.end}',
+  ].join(';');
 
   void _onPreviewState(PreviewState s) {
     if (!mounted) return;
@@ -171,7 +187,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   void _pushPreview(ReactionProject prev, ReactionProject next, {double? takeTime}) {
     final rebuild = prev.aspect != next.aspect ||
         prev.syncOffset != next.syncOffset ||
-        !listEquals(prev.edit.clips, next.edit.clips);
+        !listEquals(prev.edit.clips, next.edit.clips) ||
+        _videoOverlays(prev) != _videoOverlays(next);
     var position = _position;
     if (rebuild) {
       final take = takeTime ?? outputToTake(effectiveClips(prev.edit.clips, prev.cameraDuration), _position);
@@ -272,7 +289,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     if (snapshot == null) return;
     _lastGroup = null;
     _selectedClip = null;
-    _apply(snapshot.applyTo(_p));
+    final next = snapshot.applyTo(_p);
+    if (next.edit.overlay(_selectedOverlay) == null) {
+      _selectedOverlay = null;
+      if (_tool == EditorTool.overlay) _tool = EditorTool.none;
+    }
+    _apply(next);
   }
 
   void _scheduleSave() {
@@ -361,8 +383,193 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     setState(() {
       _tool = tool;
       _selectedClip = null;
-      if (tool == EditorTool.zoom && _spec.type == LayoutType.cameraOnly) _zoomTarget = PaneKind.camera;
+      if (tool != EditorTool.overlay) _selectedOverlay = null;
+      if (_spec.type == LayoutType.cameraOnly) {
+        _zoomTarget = PaneKind.camera;
+        _adjustTarget = PaneKind.camera;
+      }
     });
+  }
+
+  // MARK: Overlays
+
+  void _selectOverlay(String? id) {
+    setState(() {
+      _selectedOverlay = id;
+      _selectedClip = null;
+      _tool = id == null ? EditorTool.none : EditorTool.overlay;
+    });
+    // Show the overlay being edited.
+    final item = _p.edit.overlay(id);
+    if (item != null && !item.visibleAt(_takePosition)) {
+      _seekTo(takeToOutput(_clips, math.min(item.start + 0.05, item.end)));
+    }
+  }
+
+  void _setOverlay(OverlayItem item, {String? group}) =>
+      _change(_p.copyWith(edit: _p.edit.withOverlay(item)), group: group);
+
+  /// Where a new overlay starts and ends (take clock): from the playhead for [length] seconds
+  /// of the finished video, moved earlier when the playhead is near the end.
+  (double, double) _newOverlayTimes(double length) {
+    final clips = _clips;
+    final total = outputDuration(clips);
+    var start = _position;
+    if (total - start < math.min(length, 1)) start = math.max(0, total - length);
+    final end = math.min(total, start + length);
+    return (outputToTake(clips, start), end >= total ? clips.last.end : outputToTake(clips, end));
+  }
+
+  void _addOverlay(OverlayItem item) {
+    _change(_p.copyWith(edit: _p.edit.copyWith(overlays: [..._p.edit.overlays, item])));
+    _selectOverlay(item.id);
+  }
+
+  Future<void> _addText() async {
+    final text = await askText(context, title: 'Add text');
+    if (text == null || text.trim().isEmpty || !mounted) return;
+    final (start, end) = _newOverlayTimes(3);
+    _addOverlay(
+      OverlayItem(
+        id: const Uuid().v4(),
+        type: OverlayType.text,
+        start: start,
+        end: end,
+        cy: 0.3,
+        text: text.trim(),
+      ),
+    );
+  }
+
+  Future<void> _editText(OverlayItem item) async {
+    final text = await askText(context, title: 'Edit text', initial: item.text);
+    if (text == null || text.trim().isEmpty || !mounted) return;
+    _setOverlay(item.copyWith(text: text.trim()));
+  }
+
+  /// A picture or video from Photos, copied into the project.
+  Future<void> _addMedia() async {
+    final picked = await ImagePicker().pickMedia();
+    if (picked == null || !mounted) return;
+    final paths = ref.read(appPathsProvider);
+    final id = const Uuid().v4();
+    final dir = path.join(paths.projectDir(_p.id), 'overlays');
+    await Directory(dir).create(recursive: true);
+    final isImage = MediaImporter.isImagePath(picked.path);
+    try {
+      if (isImage) {
+        // PNGs keep their transparency; other formats become an upright JPEG.
+        final png = path.extension(picked.path).toLowerCase() == '.png';
+        final out = path.join(dir, '$id${png ? '.png' : '.jpg'}');
+        double aspect;
+        if (png) {
+          await File(picked.path).copy(out);
+          final image = await decodeImageFromList(await File(out).readAsBytes());
+          aspect = image.width / image.height;
+          image.dispose();
+        } else {
+          final info = await _composer.importImage(picked.path, out, maxSide: 2048);
+          aspect = info.width / math.max(1, info.height);
+        }
+        final (start, end) = _newOverlayTimes(4);
+        _addOverlay(
+          OverlayItem(
+            id: id,
+            type: OverlayType.image,
+            start: start,
+            end: end,
+            size: 0.4,
+            file: paths.rel(out),
+            mediaAspect: aspect,
+          ),
+        );
+      } else {
+        final out = path.join(dir, '$id${path.extension(picked.path).toLowerCase()}');
+        await File(picked.path).copy(out);
+        final info = await _composer.probe(out);
+        if (info.width <= 0 || info.durationSec <= 0) throw const FormatException('That video has no picture.');
+        final (start, end) = _newOverlayTimes(info.durationSec);
+        _addOverlay(
+          OverlayItem(
+            id: id,
+            type: OverlayType.video,
+            start: start,
+            end: end,
+            size: 0.45,
+            file: paths.rel(out),
+            mediaAspect: info.width / info.height,
+          ),
+        );
+      }
+    } on PlatformException catch (e) {
+      _snack(e.message ?? 'That file could not be added.');
+    } on Exception catch (e) {
+      _snack(e is FormatException ? e.message : 'That file could not be added.');
+    }
+  }
+
+  void _deleteOverlay(String id) {
+    _change(_p.copyWith(edit: _p.edit.copyWith(overlays: [for (final o in _p.edit.overlays) if (o.id != id) o])));
+    _selectOverlay(null);
+  }
+
+  void _overlayStartHere(OverlayItem item) {
+    final t = _takePosition;
+    if (t >= item.end - 0.1) {
+      _snack('Move the playhead before where it ends.');
+      return;
+    }
+    _setOverlay(item.copyWith(start: t));
+  }
+
+  void _overlayEndHere(OverlayItem item) {
+    final t = _takePosition;
+    if (t <= item.start + 0.1) {
+      _snack('Move the playhead after where it starts.');
+      return;
+    }
+    _setOverlay(item.copyWith(end: t));
+  }
+
+  // MARK: Captions
+
+  Future<void> _transcribe() async {
+    setState(() => _transcribing = true);
+    try {
+      final paths = ref.read(appPathsProvider);
+      final words = [
+        for (final w in await _composer.transcribe(paths.abs(_p.cameraFile)))
+          CaptionWord(w.text, w.start, w.end),
+      ];
+      if (!mounted) return;
+      if (words.isEmpty) {
+        _snack('No speech was heard in this take.');
+        return;
+      }
+      final captions = _p.edit.captions.copyWith(words: words, cues: buildCues(words), show: true);
+      _change(_p.copyWith(edit: _p.edit.copyWith(captions: captions)));
+    } on PlatformException catch (e) {
+      _snack(e.message ?? 'Transcription failed.');
+    } finally {
+      if (mounted) setState(() => _transcribing = false);
+    }
+  }
+
+  void _setCaptions(Captions captions, {String? group}) =>
+      _change(_p.copyWith(edit: _p.edit.copyWith(captions: captions)), group: group);
+
+  Future<void> _editCaptions() async {
+    final cues = await showModalBottomSheet<List<CaptionCue>>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => FractionallySizedBox(
+        heightFactor: 0.8,
+        child: CaptionEditor(cues: _p.edit.captions.cues),
+      ),
+    );
+    if (cues == null || !mounted) return;
+    _setCaptions(_p.edit.captions.copyWith(cues: cues));
   }
 
   // MARK: Thumbnails
@@ -412,6 +619,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       sourcePath: paths.abs(project.sourceFile),
       cameraPath: paths.abs(project.cameraFile),
       outputPath: out,
+      resolve: paths.abs,
     );
     setState(() {
       _exporting = true;
@@ -570,10 +778,17 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             onScrubEnd: () => _scrubbing = false,
             onSelectClip: (i) => setState(() {
               _selectedClip = i;
-              if (i != null) _tool = EditorTool.none;
+              if (i != null) {
+                _tool = EditorTool.none;
+                _selectedOverlay = null;
+              }
             }),
             onTrimStart: _record,
             onTrimEnd: _trimmed,
+            cues: project.edit.captions.show ? project.edit.captions.cues : const [],
+            overlays: project.edit.overlays,
+            selectedOverlay: _selectedOverlay,
+            onSelectOverlay: _selectOverlay,
           ),
           const SizedBox(height: 4),
           _bottom(project),
@@ -616,6 +831,15 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                   onSpecChanged: (s) => _setSpec(s, group: 'canvas'),
                   onGestureEnd: () => _lastGroup = null,
                 ),
+              if (_tool != EditorTool.zoom)
+                OverlayLayer(
+                  overlays: project.edit.overlays,
+                  takeTime: _takePosition,
+                  selectedId: _selectedOverlay,
+                  onSelect: _selectOverlay,
+                  onGestureStart: _record,
+                  onChanged: (o) => _apply(_p.copyWith(edit: _p.edit.withOverlay(o))),
+                ),
             ],
           ),
         ),
@@ -633,6 +857,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
           child: LayoutPanel(
             spec: spec,
             onChanged: (s, {group}) => _setSpec(s, group: group),
+            cutout: project.edit.cameraCutout,
+            onCutout: (v) => _change(_p.copyWith(edit: _p.edit.copyWith(cameraCutout: v))),
           ),
         );
       case EditorTool.zoom:
@@ -672,6 +898,59 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             onSourceVolume: (v) => _change(_p.copyWith(sourceVolume: v), group: 'sourceVolume'),
             onMicVolume: (v) => _change(_p.copyWith(micVolume: v), group: 'micVolume'),
             onSync: (v) => _change(_p.copyWith(syncOffset: v), group: 'sync'),
+            onDuck: (v) => _setCaptions(_p.edit.captions.copyWith(duck: v)),
+            onDuckLevel: (v) => _setCaptions(_p.edit.captions.copyWith(duckLevel: v), group: 'duckLevel'),
+          ),
+        );
+      case EditorTool.captions:
+        return ToolPanel(
+          title: 'Captions',
+          onDone: () => _openTool(EditorTool.none),
+          child: CaptionsPanel(
+            captions: project.edit.captions,
+            transcribing: _transcribing,
+            onTranscribe: _transcribe,
+            onChanged: (c, {group}) => _setCaptions(c, group: group),
+            onEdit: _editCaptions,
+          ),
+        );
+      case EditorTool.adjust:
+        final adjust = _adjustTarget == PaneKind.source ? project.edit.sourceAdjust : project.edit.cameraAdjust;
+        return ToolPanel(
+          title: 'Adjust',
+          onDone: () => _openTool(EditorTool.none),
+          child: AdjustPanel(
+            target: _adjustTarget,
+            sourceShown: spec.type != LayoutType.cameraOnly,
+            adjust: adjust,
+            onTarget: (k) => setState(() => _adjustTarget = k),
+            onChanged: (a, {group}) => _change(
+              _p.copyWith(
+                edit: _adjustTarget == PaneKind.source
+                    ? _p.edit.copyWith(sourceAdjust: a)
+                    : _p.edit.copyWith(cameraAdjust: a),
+              ),
+              group: group,
+            ),
+          ),
+        );
+      case EditorTool.overlay:
+        final item = project.edit.overlay(_selectedOverlay);
+        if (item == null) return const SizedBox(height: 72);
+        return ToolPanel(
+          title: switch (item.type) {
+            OverlayType.text => 'Text',
+            OverlayType.image => 'Picture',
+            OverlayType.video => 'Video',
+          },
+          onDone: () => _selectOverlay(null),
+          child: OverlayPanel(
+            item: item,
+            onChanged: (o, {group}) => _setOverlay(o, group: group),
+            onEditText: () => _editText(item),
+            onStartHere: () => _overlayStartHere(item),
+            onEndHere: () => _overlayEndHere(item),
+            onDelete: () => _deleteOverlay(item.id),
           ),
         );
       case EditorTool.none:
@@ -686,7 +965,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
               : [
                   ToolItem(Icons.content_cut, 'Split', _split),
                   ToolItem(Icons.dashboard_outlined, 'Layout', () => _openTool(EditorTool.layout)),
+                  ToolItem(Icons.subtitles_outlined, 'Captions', () => _openTool(EditorTool.captions)),
+                  ToolItem(Icons.title, 'Text', _addText),
+                  ToolItem(Icons.add_photo_alternate_outlined, 'Media', _addMedia),
                   ToolItem(Icons.zoom_in, 'Zoom', () => _openTool(EditorTool.zoom)),
+                  ToolItem(Icons.tune, 'Adjust', () => _openTool(EditorTool.adjust)),
                   ToolItem(Icons.format_color_fill, 'Background', () => _openTool(EditorTool.background)),
                   ToolItem(Icons.graphic_eq, 'Audio', () => _openTool(EditorTool.audio)),
                 ],

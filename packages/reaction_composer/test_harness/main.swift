@@ -22,6 +22,17 @@ struct JobBackground: Decodable {
 struct JobZoom: Decodable {
   let t: Double, scale: Double, cx: Double, cy: Double
 }
+struct JobOverlay: Decodable {
+  let id: String, kind: String, start: Double, end: Double, cx: Double, cy: Double, size: Double
+  let opacity: Double?, text: String?, textStyle: String?, color: UInt32?, path: String?
+}
+struct JobWord: Decodable { let text: String, start: Double, end: Double }
+struct JobCue: Decodable { let start: Double, end: Double, text: String, words: [JobWord]? }
+struct JobCaptions: Decodable {
+  let cues: [JobCue], style: String, cy: Double, size: Double, highlightColor: UInt32?
+}
+struct JobAdjust: Decodable { let brightness: Double, contrast: Double, saturation: Double, warmth: Double }
+struct JobDuck: Decodable { let intervals: [[Double]], level: Float }
 struct Job: Decodable {
   let sourcePath: String, cameraPath: String, outputPath: String
   let width: Int, height: Int, fps: Int
@@ -33,9 +44,31 @@ struct Job: Decodable {
   let background: JobBackground?
   let sourceZoom: [JobZoom]?
   let cameraZoom: [JobZoom]?
+  let overlays: [JobOverlay]?
+  let captions: JobCaptions?
+  let sourceAdjust: JobAdjust?
+  let cameraAdjust: JobAdjust?
+  let cameraCutout: Bool?
+  let duck: JobDuck?
+}
+
+func adjust(_ a: JobAdjust?) -> ComposerAdjust {
+  a.map { ComposerAdjust(brightness: $0.brightness, contrast: $0.contrast, saturation: $0.saturation, warmth: $0.warmth) } ?? .none
 }
 
 let args = CommandLine.arguments
+if args.count == 3 && args[1] == "transcribe" {
+  // composer-harness transcribe <audio-or-video>
+  do {
+    let words = try await Transcriber.transcribe(
+      url: URL(fileURLWithPath: args[2]), localeIdentifier: "en-US", askPermission: false)
+    for w in words { print("WORD \(String(format: "%.2f %.2f", w.start, w.end)) \(w.text)") }
+    exit(0)
+  } catch {
+    print("TRANSCRIBE FAILED: \(error.localizedDescription)")
+    exit(1)
+  }
+}
 if args.count == 5 && args[1] == "import" {
   // composer-harness import <in> <out> <maxSide>
   let info = try ReactionComposer.importImage(
@@ -69,7 +102,27 @@ let request = ComposerExportRequest(
     ComposerBackground(red: $0.red, green: $0.green, blue: $0.blue, blur: $0.blur)
   } ?? .blurred,
   sourceZoom: (job.sourceZoom ?? []).map { ComposerZoomKey(t: $0.t, scale: $0.scale, cx: $0.cx, cy: $0.cy) },
-  cameraZoom: (job.cameraZoom ?? []).map { ComposerZoomKey(t: $0.t, scale: $0.scale, cx: $0.cx, cy: $0.cy) })
+  cameraZoom: (job.cameraZoom ?? []).map { ComposerZoomKey(t: $0.t, scale: $0.scale, cx: $0.cx, cy: $0.cy) },
+  overlays: (job.overlays ?? []).map {
+    ComposerOverlay(
+      id: $0.id, kind: $0.kind == "text" ? .text : $0.kind == "image" ? .image : .video,
+      start: $0.start, end: $0.end, cx: $0.cx, cy: $0.cy, size: $0.size, opacity: $0.opacity ?? 1,
+      text: $0.text ?? "", textStyle: $0.textStyle == "box" ? .box : $0.textStyle == "outline" ? .outline : .plain,
+      color: $0.color ?? 0xFFFFFF, path: $0.path ?? "")
+  },
+  captions: job.captions.map { c in
+    ComposerCaptions(
+      cues: c.cues.map { cue in
+        ComposerCaptionCue(
+          start: cue.start, end: cue.end, text: cue.text,
+          words: (cue.words ?? []).map { ComposerCaptionWord(text: $0.text, start: $0.start, end: $0.end) })
+      },
+      style: c.style == "classic" ? .classic : c.style == "highlight" ? .highlight : .bold,
+      cy: c.cy, size: c.size, highlightColor: c.highlightColor ?? 0xFFD60A)
+  },
+  sourceAdjust: adjust(job.sourceAdjust), cameraAdjust: adjust(job.cameraAdjust),
+  cameraCutout: job.cameraCutout ?? false,
+  duck: job.duck.map { d in ComposerDuck(intervals: d.intervals.map { (start: $0[0], end: $0[1]) }, level: d.level) })
 
 let composer = ReactionComposer()
 let done = DispatchSemaphore(value: 0)

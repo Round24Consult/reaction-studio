@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'overlays.dart';
+
 /// A stretch of the take kept in the video, in camera-clock seconds.
 class TakeClip {
   const TakeClip(this.start, this.end);
@@ -213,14 +215,19 @@ class BackgroundStyle {
   int get hashCode => Object.hash(kind, color);
 }
 
-/// Edits made after recording that apply to every output shape: what's cut, the zooms and
-/// the background. An empty edit leaves the take as it was recorded.
+/// Edits made after recording that apply to every output shape: what's cut, the zooms,
+/// background, overlays, captions and colour. An empty edit leaves the take as recorded.
 class TakeEdit {
   const TakeEdit({
     this.clips = const [],
     this.sourceZoom = const ZoomTrack(),
     this.cameraZoom = const ZoomTrack(),
     this.background = BackgroundStyle.blurred,
+    this.overlays = const [],
+    this.captions = const Captions(),
+    this.sourceAdjust = Adjust.none,
+    this.cameraAdjust = Adjust.none,
+    this.cameraCutout = false,
   });
 
   /// Kept stretches, in order. Empty keeps the whole take.
@@ -229,23 +236,59 @@ class TakeEdit {
   final ZoomTrack cameraZoom;
   final BackgroundStyle background;
 
+  /// Drawn over the windows in order (later ones on top).
+  final List<OverlayItem> overlays;
+  final Captions captions;
+  final Adjust sourceAdjust;
+  final Adjust cameraAdjust;
+
+  /// Cut you out of the camera picture so what's behind shows.
+  final bool cameraCutout;
+
   TakeEdit copyWith({
     List<TakeClip>? clips,
     ZoomTrack? sourceZoom,
     ZoomTrack? cameraZoom,
     BackgroundStyle? background,
+    List<OverlayItem>? overlays,
+    Captions? captions,
+    Adjust? sourceAdjust,
+    Adjust? cameraAdjust,
+    bool? cameraCutout,
   }) => TakeEdit(
     clips: clips ?? this.clips,
     sourceZoom: sourceZoom ?? this.sourceZoom,
     cameraZoom: cameraZoom ?? this.cameraZoom,
     background: background ?? this.background,
+    overlays: overlays ?? this.overlays,
+    captions: captions ?? this.captions,
+    sourceAdjust: sourceAdjust ?? this.sourceAdjust,
+    cameraAdjust: cameraAdjust ?? this.cameraAdjust,
+    cameraCutout: cameraCutout ?? this.cameraCutout,
   );
+
+  /// The overlay with [id], or null.
+  OverlayItem? overlay(String? id) {
+    for (final o in overlays) {
+      if (o.id == id) return o;
+    }
+    return null;
+  }
+
+  /// Replaces the overlay with the same id.
+  TakeEdit withOverlay(OverlayItem item) =>
+      copyWith(overlays: [for (final o in overlays) o.id == item.id ? item : o]);
 
   Map<String, dynamic> toJson() => {
     'clips': [for (final c in clips) c.toJson()],
     'sourceZoom': sourceZoom.toJson(),
     'cameraZoom': cameraZoom.toJson(),
     'background': background.toJson(),
+    'overlays': [for (final o in overlays) o.toJson()],
+    'captions': captions.toJson(),
+    'sourceAdjust': sourceAdjust.toJson(),
+    'cameraAdjust': cameraAdjust.toJson(),
+    'cameraCutout': cameraCutout,
   };
 
   factory TakeEdit.fromJson(Map<String, dynamic>? j) => j == null
@@ -255,6 +298,13 @@ class TakeEdit {
           sourceZoom: ZoomTrack.fromJson(j['sourceZoom'] as List?),
           cameraZoom: ZoomTrack.fromJson(j['cameraZoom'] as List?),
           background: BackgroundStyle.fromJson(j['background'] as Map<String, dynamic>?),
+          overlays: [
+            for (final o in j['overlays'] as List? ?? const []) OverlayItem.fromJson(o as Map<String, dynamic>),
+          ],
+          captions: Captions.fromJson(j['captions'] as Map<String, dynamic>?),
+          sourceAdjust: Adjust.fromJson(j['sourceAdjust'] as Map<String, dynamic>?),
+          cameraAdjust: Adjust.fromJson(j['cameraAdjust'] as Map<String, dynamic>?),
+          cameraCutout: j['cameraCutout'] as bool? ?? false,
         );
 
   @override
@@ -263,17 +313,35 @@ class TakeEdit {
         other.sourceZoom != sourceZoom ||
         other.cameraZoom != cameraZoom ||
         other.background != background ||
-        other.clips.length != clips.length) {
+        other.captions != captions ||
+        other.sourceAdjust != sourceAdjust ||
+        other.cameraAdjust != cameraAdjust ||
+        other.cameraCutout != cameraCutout ||
+        other.clips.length != clips.length ||
+        other.overlays.length != overlays.length) {
       return false;
     }
     for (var i = 0; i < clips.length; i++) {
       if (other.clips[i] != clips[i]) return false;
     }
+    for (var i = 0; i < overlays.length; i++) {
+      if (other.overlays[i] != overlays[i]) return false;
+    }
     return true;
   }
 
   @override
-  int get hashCode => Object.hash(Object.hashAll(clips), sourceZoom, cameraZoom, background);
+  int get hashCode => Object.hash(
+    Object.hashAll(clips),
+    sourceZoom,
+    cameraZoom,
+    background,
+    Object.hashAll(overlays),
+    captions,
+    sourceAdjust,
+    cameraAdjust,
+    cameraCutout,
+  );
 }
 
 /// Shortest clip a split or trim may leave, in seconds.

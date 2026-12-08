@@ -28,6 +28,8 @@
 	<string>Reaction Studio records you on camera while you react to a video.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Reaction Studio records your voice with your reaction.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Reaction Studio turns what you say into captions using only the recognition built into this iPhone; your voice isn't sent anywhere.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Pick a video from Photos to react to.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

@@ -35,6 +35,17 @@ Export the result for TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook
   keyframes (handy for pointing at part of a screen recording).
 - **Background and spacing.** Put a gap around the windows with rounded corners, over a colour or
   a blurred copy of the video.
+- **Captions from your voice, made on the iPhone.** One tap transcribes what you said, on the
+  device (Apple's speech recognition; nothing is uploaded). Pick Classic, Bold or Highlight (the
+  word being spoken lights up), move and resize them, and fix any word.
+- **Text, pictures and videos on top.** Add titles in three styles and any colour, or a picture
+  (PNG transparency kept) or video from Photos. Drag to move, pinch to resize, and set when each
+  one shows.
+- **Colour.** Brightness, contrast, saturation and warmth for the video and the camera, with
+  presets (Vivid, Warm, Cool, Mono, Fade).
+- **Cut yourself out.** Remove your background so only you stay in the camera window; in the
+  bubble layout you appear right over the video.
+- **Lower the video while you talk.** Uses the times you speak from your captions.
 - **One take, every platform.** Export the same take as 9:16, 16:9, 1:1 and 4:5 in 1080p H.264.
 - **React to photos too.** Import a picture (JPEG, HEIC, PNG and more) from Photos or Files. It
   stays on screen for the whole take, and the sound is just your mic.
@@ -167,7 +178,8 @@ To run it on a server with Docker and HTTPS instead, see [docs/self-hosting.md](
 4. Tap the red button. After 3-2-1 the video starts. Tap the video to pause it and talk. (A photo
    just stays on screen.)
 5. Tap stop. In the editor, split, trim and delete parts on the timeline, and use **Layout**,
-   **Zoom**, **Background** and **Audio** to finish it. Then tap **Export**.
+   **Captions**, **Text**, **Media**, **Zoom**, **Adjust**, **Background** and **Audio** to finish
+   it. Then tap **Export**.
 6. **Save to Photos** or **Share** it to the app you post with.
 
 ## Project layout
@@ -207,7 +219,8 @@ Integration tests run on an iOS simulator:
 ```sh
 cd app
 flutter test integration_test/export_pipeline_test.dart -d <simulator> --dart-define=FIXTURE_DIR=<dir>
-# the editor: preview, play, scrub, split, delete, trim, background, zoom, undo, export
+# the editor: preview, play, scrub, split, delete, trim, background, zoom, undo, captions, text,
+# colour, ducking, cut-out, export
 flutter test integration_test/editor_flow_test.dart -d <simulator> --dart-define=FIXTURE_DIR=<dir2>
 flutter test integration_test/download_flow_test.dart -d <simulator> \
   --dart-define=SERVER_URL=http://127.0.0.1:8787 --dart-define=TOKEN=<token>
@@ -217,7 +230,8 @@ flutter test integration_test/device_engine_test.dart -d <simulator>
 
 `FIXTURE_DIR` needs `source.mp4`, `cam_rotated.mp4` and `photo.png`; `test_harness/run_tests.py`
 shows how they are made. The editor test's folder needs a 20-second landscape `source.mp4` and a
-20-second portrait `camera.mp4`, both with sound, for example:
+20-second portrait `camera.mp4`, both with sound (speech in the camera clip lets it check
+captions where the simulator has an on-device speech model), for example:
 
 ```sh
 ffmpeg -f lavfi -i testsrc=size=1280x720:rate=30:duration=20 -f lavfi -i sine=frequency=440:duration=20 \

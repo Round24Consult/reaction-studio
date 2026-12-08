@@ -112,6 +112,24 @@ enum PaneContent {
   camera;
 }
 
+enum OverlayKind {
+  text,
+  image,
+  video;
+}
+
+enum OverlayTextStyle {
+  plain,
+  box,
+  outline;
+}
+
+enum CaptionStyleKind {
+  classic,
+  bold,
+  highlight;
+}
+
 /// A window in the output frame. x/y/width/height are normalized (0..1, origin top-left).
 class PaneSpec {
   PaneSpec({
@@ -431,6 +449,412 @@ class ZoomKeySpec {
   }
 }
 
+/// Text, a picture or a video over the frame from [start] to [end] (take clock).
+class OverlaySpec {
+  OverlaySpec({
+    required this.id,
+    required this.kind,
+    required this.start,
+    required this.end,
+    required this.cx,
+    required this.cy,
+    required this.size,
+    required this.opacity,
+    required this.text,
+    required this.textStyle,
+    required this.color,
+    required this.path,
+  });
+
+  String id;
+
+  OverlayKind kind;
+
+  double start;
+
+  double end;
+
+  /// Centre, normalized, origin top-left.
+  double cx;
+
+  double cy;
+
+  /// Text: font size as a share of the shorter side. Picture or video: width as a share of
+  /// the frame width.
+  double size;
+
+  double opacity;
+
+  String text;
+
+  OverlayTextStyle textStyle;
+
+  /// 0xRRGGBB.
+  int color;
+
+  /// Picture or video file.
+  String path;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      id,
+      kind,
+      start,
+      end,
+      cx,
+      cy,
+      size,
+      opacity,
+      text,
+      textStyle,
+      color,
+      path,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static OverlaySpec decode(Object result) {
+    result as List<Object?>;
+    return OverlaySpec(
+      id: result[0]! as String,
+      kind: result[1]! as OverlayKind,
+      start: result[2]! as double,
+      end: result[3]! as double,
+      cx: result[4]! as double,
+      cy: result[5]! as double,
+      size: result[6]! as double,
+      opacity: result[7]! as double,
+      text: result[8]! as String,
+      textStyle: result[9]! as OverlayTextStyle,
+      color: result[10]! as int,
+      path: result[11]! as String,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! OverlaySpec || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(id, other.id) && _deepEquals(kind, other.kind) && _deepEquals(start, other.start) && _deepEquals(end, other.end) && _deepEquals(cx, other.cx) && _deepEquals(cy, other.cy) && _deepEquals(size, other.size) && _deepEquals(opacity, other.opacity) && _deepEquals(text, other.text) && _deepEquals(textStyle, other.textStyle) && _deepEquals(color, other.color) && _deepEquals(path, other.path);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'OverlaySpec(id: $id, kind: $kind, start: $start, end: $end, cx: $cx, cy: $cy, size: $size, opacity: $opacity, text: $text, textStyle: $textStyle, color: $color, path: $path)';
+  }
+}
+
+class CaptionWordSpec {
+  CaptionWordSpec({
+    required this.text,
+    required this.start,
+    required this.end,
+  });
+
+  String text;
+
+  double start;
+
+  double end;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      text,
+      start,
+      end,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static CaptionWordSpec decode(Object result) {
+    result as List<Object?>;
+    return CaptionWordSpec(
+      text: result[0]! as String,
+      start: result[1]! as double,
+      end: result[2]! as double,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! CaptionWordSpec || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(text, other.text) && _deepEquals(start, other.start) && _deepEquals(end, other.end);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'CaptionWordSpec(text: $text, start: $start, end: $end)';
+  }
+}
+
+class CaptionCueSpec {
+  CaptionCueSpec({
+    required this.start,
+    required this.end,
+    required this.text,
+    required this.words,
+  });
+
+  double start;
+
+  double end;
+
+  String text;
+
+  List<CaptionWordSpec> words;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      start,
+      end,
+      text,
+      words,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static CaptionCueSpec decode(Object result) {
+    result as List<Object?>;
+    return CaptionCueSpec(
+      start: result[0]! as double,
+      end: result[1]! as double,
+      text: result[2]! as String,
+      words: (result[3]! as List<Object?>).cast<CaptionWordSpec>(),
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! CaptionCueSpec || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(start, other.start) && _deepEquals(end, other.end) && _deepEquals(text, other.text) && _deepEquals(words, other.words);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'CaptionCueSpec(start: $start, end: $end, text: $text, words: $words)';
+  }
+}
+
+class CaptionsSpec {
+  CaptionsSpec({
+    required this.cues,
+    required this.style,
+    required this.cy,
+    required this.size,
+    required this.highlightColor,
+  });
+
+  List<CaptionCueSpec> cues;
+
+  CaptionStyleKind style;
+
+  /// Centre, normalized from the top.
+  double cy;
+
+  /// Font size as a share of the shorter side.
+  double size;
+
+  /// 0xRRGGBB.
+  int highlightColor;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      cues,
+      style,
+      cy,
+      size,
+      highlightColor,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static CaptionsSpec decode(Object result) {
+    result as List<Object?>;
+    return CaptionsSpec(
+      cues: (result[0]! as List<Object?>).cast<CaptionCueSpec>(),
+      style: result[1]! as CaptionStyleKind,
+      cy: result[2]! as double,
+      size: result[3]! as double,
+      highlightColor: result[4]! as int,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! CaptionsSpec || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(cues, other.cues) && _deepEquals(style, other.style) && _deepEquals(cy, other.cy) && _deepEquals(size, other.size) && _deepEquals(highlightColor, other.highlightColor);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'CaptionsSpec(cues: $cues, style: $style, cy: $cy, size: $size, highlightColor: $highlightColor)';
+  }
+}
+
+/// Brightness -1..1, contrast and saturation 0..2 (1 = unchanged), warmth -1..1.
+class AdjustSpec {
+  AdjustSpec({
+    required this.brightness,
+    required this.contrast,
+    required this.saturation,
+    required this.warmth,
+  });
+
+  double brightness;
+
+  double contrast;
+
+  double saturation;
+
+  double warmth;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      brightness,
+      contrast,
+      saturation,
+      warmth,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static AdjustSpec decode(Object result) {
+    result as List<Object?>;
+    return AdjustSpec(
+      brightness: result[0]! as double,
+      contrast: result[1]! as double,
+      saturation: result[2]! as double,
+      warmth: result[3]! as double,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! AdjustSpec || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(brightness, other.brightness) && _deepEquals(contrast, other.contrast) && _deepEquals(saturation, other.saturation) && _deepEquals(warmth, other.warmth);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'AdjustSpec(brightness: $brightness, contrast: $contrast, saturation: $saturation, warmth: $warmth)';
+  }
+}
+
+/// Lowers the source to [level] of its volume between starts[i] and ends[i] (take clock).
+class DuckSpec {
+  DuckSpec({
+    required this.starts,
+    required this.ends,
+    required this.level,
+  });
+
+  List<double> starts;
+
+  List<double> ends;
+
+  double level;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      starts,
+      ends,
+      level,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static DuckSpec decode(Object result) {
+    result as List<Object?>;
+    return DuckSpec(
+      starts: (result[0]! as List<Object?>).cast<double>(),
+      ends: (result[1]! as List<Object?>).cast<double>(),
+      level: result[2]! as double,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! DuckSpec || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(starts, other.starts) && _deepEquals(ends, other.ends) && _deepEquals(level, other.level);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'DuckSpec(starts: $starts, ends: $ends, level: $level)';
+  }
+}
+
 class ExportRequest {
   ExportRequest({
     required this.sourcePath,
@@ -448,6 +872,12 @@ class ExportRequest {
     this.background,
     this.sourceZoom,
     this.cameraZoom,
+    this.overlays,
+    this.captions,
+    this.sourceAdjust,
+    this.cameraAdjust,
+    this.cameraCutout,
+    this.duck,
   });
 
   String sourcePath;
@@ -484,6 +914,20 @@ class ExportRequest {
 
   List<ZoomKeySpec>? cameraZoom;
 
+  /// Drawn over the windows in order; captions go on top.
+  List<OverlaySpec>? overlays;
+
+  CaptionsSpec? captions;
+
+  AdjustSpec? sourceAdjust;
+
+  AdjustSpec? cameraAdjust;
+
+  /// Cut the person out of the camera picture.
+  bool? cameraCutout;
+
+  DuckSpec? duck;
+
   List<Object?> _toList() {
     return <Object?>[
       sourcePath,
@@ -501,6 +945,12 @@ class ExportRequest {
       background,
       sourceZoom,
       cameraZoom,
+      overlays,
+      captions,
+      sourceAdjust,
+      cameraAdjust,
+      cameraCutout,
+      duck,
     ];
   }
 
@@ -525,6 +975,12 @@ class ExportRequest {
       background: result[12] as BackgroundSpec?,
       sourceZoom: (result[13] as List<Object?>?)?.cast<ZoomKeySpec>(),
       cameraZoom: (result[14] as List<Object?>?)?.cast<ZoomKeySpec>(),
+      overlays: (result[15] as List<Object?>?)?.cast<OverlaySpec>(),
+      captions: result[16] as CaptionsSpec?,
+      sourceAdjust: result[17] as AdjustSpec?,
+      cameraAdjust: result[18] as AdjustSpec?,
+      cameraCutout: result[19] as bool?,
+      duck: result[20] as DuckSpec?,
     );
   }
 
@@ -537,7 +993,7 @@ class ExportRequest {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(sourcePath, other.sourcePath) && _deepEquals(cameraPath, other.cameraPath) && _deepEquals(outputPath, other.outputPath) && _deepEquals(width, other.width) && _deepEquals(height, other.height) && _deepEquals(fps, other.fps) && _deepEquals(panes, other.panes) && _deepEquals(segments, other.segments) && _deepEquals(sourceVolume, other.sourceVolume) && _deepEquals(micVolume, other.micVolume) && _deepEquals(sourceIsImage, other.sourceIsImage) && _deepEquals(clips, other.clips) && _deepEquals(background, other.background) && _deepEquals(sourceZoom, other.sourceZoom) && _deepEquals(cameraZoom, other.cameraZoom);
+    return _deepEquals(sourcePath, other.sourcePath) && _deepEquals(cameraPath, other.cameraPath) && _deepEquals(outputPath, other.outputPath) && _deepEquals(width, other.width) && _deepEquals(height, other.height) && _deepEquals(fps, other.fps) && _deepEquals(panes, other.panes) && _deepEquals(segments, other.segments) && _deepEquals(sourceVolume, other.sourceVolume) && _deepEquals(micVolume, other.micVolume) && _deepEquals(sourceIsImage, other.sourceIsImage) && _deepEquals(clips, other.clips) && _deepEquals(background, other.background) && _deepEquals(sourceZoom, other.sourceZoom) && _deepEquals(cameraZoom, other.cameraZoom) && _deepEquals(overlays, other.overlays) && _deepEquals(captions, other.captions) && _deepEquals(sourceAdjust, other.sourceAdjust) && _deepEquals(cameraAdjust, other.cameraAdjust) && _deepEquals(cameraCutout, other.cameraCutout) && _deepEquals(duck, other.duck);
   }
 
   @override
@@ -546,7 +1002,7 @@ class ExportRequest {
 
   @override
   String toString() {
-    return 'ExportRequest(sourcePath: $sourcePath, cameraPath: $cameraPath, outputPath: $outputPath, width: $width, height: $height, fps: $fps, panes: $panes, segments: $segments, sourceVolume: $sourceVolume, micVolume: $micVolume, sourceIsImage: $sourceIsImage, clips: $clips, background: $background, sourceZoom: $sourceZoom, cameraZoom: $cameraZoom)';
+    return 'ExportRequest(sourcePath: $sourcePath, cameraPath: $cameraPath, outputPath: $outputPath, width: $width, height: $height, fps: $fps, panes: $panes, segments: $segments, sourceVolume: $sourceVolume, micVolume: $micVolume, sourceIsImage: $sourceIsImage, clips: $clips, background: $background, sourceZoom: $sourceZoom, cameraZoom: $cameraZoom, overlays: $overlays, captions: $captions, sourceAdjust: $sourceAdjust, cameraAdjust: $cameraAdjust, cameraCutout: $cameraCutout, duck: $duck)';
   }
 }
 
@@ -626,26 +1082,53 @@ class _PigeonCodec extends StandardMessageCodec {
     }    else if (value is PaneContent) {
       buffer.putUint8(129);
       writeValue(buffer, value.index);
-    }    else if (value is PaneSpec) {
+    }    else if (value is OverlayKind) {
       buffer.putUint8(130);
-      writeValue(buffer, value.encode());
-    }    else if (value is SegmentSpec) {
+      writeValue(buffer, value.index);
+    }    else if (value is OverlayTextStyle) {
       buffer.putUint8(131);
-      writeValue(buffer, value.encode());
-    }    else if (value is ClipSpec) {
+      writeValue(buffer, value.index);
+    }    else if (value is CaptionStyleKind) {
       buffer.putUint8(132);
-      writeValue(buffer, value.encode());
-    }    else if (value is BackgroundSpec) {
+      writeValue(buffer, value.index);
+    }    else if (value is PaneSpec) {
       buffer.putUint8(133);
       writeValue(buffer, value.encode());
-    }    else if (value is ZoomKeySpec) {
+    }    else if (value is SegmentSpec) {
       buffer.putUint8(134);
       writeValue(buffer, value.encode());
-    }    else if (value is ExportRequest) {
+    }    else if (value is ClipSpec) {
       buffer.putUint8(135);
       writeValue(buffer, value.encode());
-    }    else if (value is MediaInfo) {
+    }    else if (value is BackgroundSpec) {
       buffer.putUint8(136);
+      writeValue(buffer, value.encode());
+    }    else if (value is ZoomKeySpec) {
+      buffer.putUint8(137);
+      writeValue(buffer, value.encode());
+    }    else if (value is OverlaySpec) {
+      buffer.putUint8(138);
+      writeValue(buffer, value.encode());
+    }    else if (value is CaptionWordSpec) {
+      buffer.putUint8(139);
+      writeValue(buffer, value.encode());
+    }    else if (value is CaptionCueSpec) {
+      buffer.putUint8(140);
+      writeValue(buffer, value.encode());
+    }    else if (value is CaptionsSpec) {
+      buffer.putUint8(141);
+      writeValue(buffer, value.encode());
+    }    else if (value is AdjustSpec) {
+      buffer.putUint8(142);
+      writeValue(buffer, value.encode());
+    }    else if (value is DuckSpec) {
+      buffer.putUint8(143);
+      writeValue(buffer, value.encode());
+    }    else if (value is ExportRequest) {
+      buffer.putUint8(144);
+      writeValue(buffer, value.encode());
+    }    else if (value is MediaInfo) {
+      buffer.putUint8(145);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -659,18 +1142,39 @@ class _PigeonCodec extends StandardMessageCodec {
         final value = readValue(buffer) as int?;
         return value == null ? null : PaneContent.values[value];
       case 130:
-        return PaneSpec.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : OverlayKind.values[value];
       case 131:
-        return SegmentSpec.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : OverlayTextStyle.values[value];
       case 132:
-        return ClipSpec.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : CaptionStyleKind.values[value];
       case 133:
-        return BackgroundSpec.decode(readValue(buffer)!);
+        return PaneSpec.decode(readValue(buffer)!);
       case 134:
-        return ZoomKeySpec.decode(readValue(buffer)!);
+        return SegmentSpec.decode(readValue(buffer)!);
       case 135:
-        return ExportRequest.decode(readValue(buffer)!);
+        return ClipSpec.decode(readValue(buffer)!);
       case 136:
+        return BackgroundSpec.decode(readValue(buffer)!);
+      case 137:
+        return ZoomKeySpec.decode(readValue(buffer)!);
+      case 138:
+        return OverlaySpec.decode(readValue(buffer)!);
+      case 139:
+        return CaptionWordSpec.decode(readValue(buffer)!);
+      case 140:
+        return CaptionCueSpec.decode(readValue(buffer)!);
+      case 141:
+        return CaptionsSpec.decode(readValue(buffer)!);
+      case 142:
+        return AdjustSpec.decode(readValue(buffer)!);
+      case 143:
+        return DuckSpec.decode(readValue(buffer)!);
+      case 144:
+        return ExportRequest.decode(readValue(buffer)!);
+      case 145:
         return MediaInfo.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
@@ -894,6 +1398,26 @@ class ComposerHostApi {
         isNullValid: true,
     )
     ;
+  }
+
+  /// Transcribes the speech in [path] on this device. [localeId] null means the device's
+  /// language. Errors: not_allowed, unsupported_language, no_sound, failed.
+  Future<List<CaptionWordSpec>> transcribe(String path, String? localeId) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.transcribe$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[path, localeId]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return (pigeonVar_replyValue! as List<Object?>).cast<CaptionWordSpec>();
   }
 
   /// Writes the image at [path] (JPEG, HEIC, PNG...) to [outputPath] as an upright JPEG whose
