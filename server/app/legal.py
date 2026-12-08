@@ -107,3 +107,18 @@ server.</li>
 <h2>Changes</h2>
 <p>These terms may change; the current version is always on this page.</p>
 """)
+
+
+HOME = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RV24 · Reaction Studio</title><style>{_STYLE}
+.hero{{text-align:center;padding-top:30px}}.hero .logo{{width:96px;height:96px;border-radius:24px;font-size:36px;margin:0 auto 18px}}
+.links a{{margin:0 10px}}</style></head><body><main class="hero">
+<div class="logo">RV</div>
+<h1>RV24</h1>
+<p>Record reaction videos, reviews and tech tutorials on your iPhone: the video or your Mac's screen
+on top, you on camera below. Export for TikTok, Reels, Shorts and YouTube, and post to your own
+accounts in one go.</p>
+<p class="links"><a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a> ·
+<a href="{REPO}">Source code</a></p>
+</main></body></html>"""

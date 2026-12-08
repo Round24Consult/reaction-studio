@@ -32,6 +32,7 @@ Requirements: Python 3.11+, `uv`, `ffmpeg`/`ffprobe` (Homebrew), and `deno` for 
 | `RS_X_CLIENT_ID` | unset | X OAuth 2.0 client ID (native app) |
 | `RS_TIKTOK_CLIENT_KEY`, `RS_TIKTOK_CLIENT_SECRET` | unset | TikTok app |
 | `RS_PUBLIC_URL` | `RENDER_EXTERNAL_URL` | The server's https address, for the login redirect `/oauth/callback` |
+| `RS_TIKTOK_SITE_VERIFICATION` | unset | TikTok URL-prefix verification codes (comma-separated): the server answers `/tiktok<code>.txt` |
 
 ## API (all `/v1` routes need `Authorization: Bearer <token>` except health)
 

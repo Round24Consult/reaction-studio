@@ -114,3 +114,20 @@ def test_privacy_and_terms_pages_are_public(client):
     assert "Privacy Policy" in privacy.text and "2 hours" in privacy.text and "video.upload" in privacy.text
     terms = client.get("/terms")
     assert terms.status_code == 200 and "Terms of Service" in terms.text
+
+
+def test_home_page_is_public(client):
+    r = client.get("/")
+    assert r.status_code == 200 and "RV24" in r.text and "/privacy" in r.text
+
+
+def test_tiktok_site_verification_file(settings, fake_ydl):
+    app = create_app(replace(settings, social=replace(CONFIGURED, tiktok_site_codes=("Abc123",))), background=False)
+    with TestClient(app) as c:
+        r = c.get("/tiktokAbc123.txt")
+        assert r.status_code == 200 and r.text == "tiktok-developers-site-verification=Abc123"
+        assert c.get("/tiktokOther.txt").status_code == 404
+
+
+def test_tiktok_site_codes_are_read_from_the_environment():
+    assert load_social({"RS_TIKTOK_SITE_VERIFICATION": " a1, b2 ,"}).tiktok_site_codes == ("a1", "b2")
