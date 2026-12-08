@@ -229,9 +229,10 @@ ffmpeg -f lavfi -i testsrc2=size=720x1280:rate=30:duration=20 -f lavfi -i sine=f
 ### CI/CD
 
 - **CI** (`.github/workflows/ci.yml`) runs on every pull request: Flutter analyze and tests, server
-  tests, the on-device engine's tests, the export engine and screen mirroring on macOS, an iOS
-  build and a Docker build.
-  They must pass before a pull request can be merged.
+  tests, the on-device engine's tests and a Docker build. They must pass before a pull request
+  can be merged. The export engine and screen mirroring tests on macOS and the iOS build run
+  only when started by hand (**Actions > CI > Run workflow**), because GitHub's hosted Macs are
+  often unavailable; run them before a release or after changing Swift code.
 - **CD** (`.github/workflows/server-image.yml`) publishes the server image to
   `ghcr.io/round24consult/reaction-studio-server` on every merge to `main`. Deploying it to a server
   is optional and off by default; see [docs/self-hosting.md](docs/self-hosting.md).

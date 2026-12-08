@@ -73,8 +73,12 @@ jobs:
           pip install --quiet pytest
           python -m pytest -q app/ios/python/tests
 
+  # The two macOS jobs run only when started by hand (Actions > CI > Run workflow): GitHub's
+  # hosted Macs are often unavailable, which left pull requests waiting. Run them before a
+  # release, or after changing Swift code.
   composer:
     name: Export engine (macOS)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -91,6 +95,7 @@ jobs:
 
   ios:
     name: iOS build
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
