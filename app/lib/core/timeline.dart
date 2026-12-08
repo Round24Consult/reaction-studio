@@ -1,33 +1,8 @@
+import 'models/segment.dart';
 import 'models/take_edit.dart';
 import 'models/timeline_event.dart';
 
-/// A stretch of the camera timeline (seconds). In a play segment the source runs from
-/// [sourceStart]; in a freeze segment it holds the frame at [sourceStart] with no sound.
-class Segment {
-  const Segment(this.camStart, this.camEnd, this.sourceStart, {required this.freeze});
-
-  final double camStart;
-  final double camEnd;
-  final double sourceStart;
-  final bool freeze;
-
-  double get duration => camEnd - camStart;
-
-  @override
-  bool operator ==(Object other) =>
-      other is Segment &&
-      (other.camStart - camStart).abs() < 1e-6 &&
-      (other.camEnd - camEnd).abs() < 1e-6 &&
-      (other.sourceStart - sourceStart).abs() < 1e-6 &&
-      other.freeze == freeze;
-
-  @override
-  int get hashCode => Object.hash(camStart.toStringAsFixed(4), camEnd.toStringAsFixed(4), freeze);
-
-  @override
-  String toString() =>
-      '${freeze ? 'Freeze' : 'Play'}(${camStart.toStringAsFixed(3)}-${camEnd.toStringAsFixed(3)} @ ${sourceStart.toStringAsFixed(3)})';
-}
+export 'models/segment.dart';
 
 const double _minSegment = 0.001;
 
@@ -138,11 +113,12 @@ List<Segment> buildSegments(
 /// A stretch of the finished video where the source plays or holds still (for drawing the
 /// timeline). Output-clock seconds.
 class OutputPiece {
-  const OutputPiece(this.start, this.end, {required this.freeze});
+  const OutputPiece(this.start, this.end, {required this.freeze, this.speed = 1});
 
   final double start;
   final double end;
   final bool freeze;
+  final double speed;
 }
 
 /// The source's play and freeze stretches on the output clock, after cuts.
@@ -154,7 +130,7 @@ List<OutputPiece> outputPieces(List<Segment> segments, List<TakeClip> clips) {
       final start = s.camStart > c.start ? s.camStart : c.start;
       final end = s.camEnd < c.end ? s.camEnd : c.end;
       if (end - start > 1e-6) {
-        out.add(OutputPiece(at + start - c.start, at + end - c.start, freeze: s.freeze));
+        out.add(OutputPiece(at + start - c.start, at + end - c.start, freeze: s.freeze, speed: s.speed));
       }
     }
     at += c.duration;

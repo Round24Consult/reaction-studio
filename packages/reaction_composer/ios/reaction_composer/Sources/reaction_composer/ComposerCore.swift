@@ -31,19 +31,21 @@ public struct ComposerPane {
 }
 
 /// One stretch of the camera timeline. In a play segment the source plays from `sourceStart`
-/// for (camEnd - camStart) seconds; in a freeze segment it holds the frame at `sourceStart`
-/// and its audio is silent.
+/// at `speed` (2 = twice as fast) for (camEnd - camStart) seconds of camera; in a freeze
+/// segment it holds the frame at `sourceStart` and its audio is silent.
 public struct ComposerSegment {
   public var camStart: Double
   public var camEnd: Double
   public var sourceStart: Double
   public var freeze: Bool
+  public var speed: Double
 
-  public init(camStart: Double, camEnd: Double, sourceStart: Double, freeze: Bool) {
+  public init(camStart: Double, camEnd: Double, sourceStart: Double, freeze: Bool, speed: Double = 1) {
     self.camStart = camStart
     self.camEnd = camEnd
     self.sourceStart = sourceStart
     self.freeze = freeze
+    self.speed = speed > 0 ? speed : 1
   }
 }
 
@@ -469,8 +471,8 @@ public final class ReactionComposer {
           ComposerSegment(
             camStart: clip.outStart + (start - clip.takeStart),
             camEnd: clip.outStart + (end - clip.takeStart),
-            sourceStart: seg.freeze ? seg.sourceStart : seg.sourceStart + (start - seg.camStart),
-            freeze: seg.freeze))
+            sourceStart: seg.freeze ? seg.sourceStart : seg.sourceStart + (start - seg.camStart) * seg.speed,
+            freeze: seg.freeze, speed: seg.speed))
       }
     }
     return result
@@ -639,13 +641,23 @@ public final class ReactionComposer {
       if !seg.freeze {
         let start = CMTimeClampToRange(time(seg.sourceStart), range: CMTimeRange(start: .zero, end: srcDuration))
         let available = CMTimeSubtract(srcDuration, start)
-        let length = CMTimeMinimum(wanted, available)
+        // At speed s, `wanted` seconds of output use s times as much source.
+        let speed = seg.speed
+        let length = CMTimeMinimum(time(wanted.seconds * speed), available)
         if length > .zero {
           let range = CMTimeRange(start: start, duration: length)
+          let shown = abs(speed - 1) < 0.001 ? length : time(length.seconds / speed)
           try compSrcVideo.insertTimeRange(range, of: srcVideo, at: at)
+          if shown != length {
+            compSrcVideo.scaleTimeRange(CMTimeRange(start: at, duration: length), toDuration: shown)
+          }
           if let srcAudio, let compSrcAudio {
             try padTo(at, compSrcAudio)
-            try compSrcAudio.insertTimeRange(range, of: srcAudio, at: CMTimeMaximum(at, trackEnd(compSrcAudio)))
+            let audioAt = CMTimeMaximum(at, trackEnd(compSrcAudio))
+            try compSrcAudio.insertTimeRange(range, of: srcAudio, at: audioAt)
+            if shown != length {
+              compSrcAudio.scaleTimeRange(CMTimeRange(start: audioAt, duration: length), toDuration: shown)
+            }
           }
         }
         // Anything past the end of the source falls through to the compositor,
@@ -781,6 +793,8 @@ public final class ReactionComposer {
     else { throw ComposerError.exportFailed("could not create export session") }
     session.videoComposition = built.videoComposition
     session.audioMix = built.audioMix
+    // Sped-up or slowed-down video keeps its voices at their natural pitch.
+    session.audioTimePitchAlgorithm = .spectral
     session.timeRange = built.timeRange
     session.shouldOptimizeForNetworkUse = true
 

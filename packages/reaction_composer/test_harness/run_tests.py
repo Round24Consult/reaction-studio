@@ -347,6 +347,24 @@ def main():
         corner = pixel(frame_rgb(out, 0.5, 360, 640), 360, 640, 0.03, 0.5)
         check("blurred background is not black", sum(corner) > 60, f"{corner}")
 
+        print("speed: 2x for the first 2 s of camera, then normal; a skip; a held frame")
+        # Camera 0-2: source 0-4 at 2x. Camera 2-3: hold the frame at 4.5. Camera 3-6: source 1-4.
+        out = export(d, "speed", sourcePath=src, cameraPath=cam, width=360, height=640, micVolume=0.0,
+                     panes=[pane("source", 0, 0, 1, 0.5), pane("camera", 0, 0.5, 1, 0.5)],
+                     segments=[{"camStart": 0, "camEnd": 2, "sourceStart": 0, "freeze": False, "speed": 2},
+                               {"camStart": 2, "camEnd": 3, "sourceStart": 4.5, "freeze": True},
+                               {"camStart": 3, "camEnd": 6, "sourceStart": 1, "freeze": False}])
+        dur = float(probe(out)["format"]["duration"])
+        check("speed export keeps the camera's length", abs(dur - 6.0) < 0.15, f"{dur}")
+        expect_colors("2x: camera 0.5 s shows source 1 s", out, 0.5, 360, 640, [((0.2, 0.25), "red")])
+        expect_colors("2x: camera 1.5 s shows source 3 s", out, 1.5, 360, 640, [((0.2, 0.25), "green")])
+        expect_colors("held frame from source 4.5 s", out, 2.5, 360, 640, [((0.2, 0.25), "cyan")])
+        expect_colors("then normal speed from source 1 s", out, 4.5, 360, 640, [((0.2, 0.25), "green")])
+        loud = mean_volume(out, 0.3, 1.7)
+        quiet = mean_volume(out, 2.2, 2.8)
+        check("sped-up part has sound", loud > -30, f"{loud} dB")
+        check("held frame is silent", quiet < -50, f"{quiet} dB")
+
         print("text overlay: a red box with text from 1 s to 3 s")
         whole = [{"camStart": 0, "camEnd": 6, "sourceStart": 0, "freeze": False}]
         out = export(d, "text", sourcePath=src, cameraPath=cam, width=640, height=360,

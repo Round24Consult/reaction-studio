@@ -1063,3 +1063,53 @@ class _CaptionEditorState extends State<CaptionEditor> {
     );
   }
 }
+
+/// The video's own timing: where it starts, and going back to how it was recorded.
+class VideoPanel extends StatelessWidget {
+  const VideoPanel({
+    super.key,
+    required this.startsAt,
+    required this.videoLength,
+    required this.edited,
+    required this.onStartsAt,
+    required this.onReset,
+  });
+
+  /// Seconds into the video where it starts.
+  final double startsAt;
+  final double videoLength;
+  final bool edited;
+  final ValueChanged<double> onStartsAt;
+  final VoidCallback onReset;
+
+  @override
+  Widget build(BuildContext context) {
+    final max = videoLength > 1 ? videoLength - 0.5 : 1.0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SliderRow(
+          icon: Icons.first_page,
+          label: 'Starts at',
+          value: startsAt.clamp(0.0, max),
+          max: max,
+          display: formatDuration(startsAt),
+          onChanged: onStartsAt,
+        ),
+        const Text(
+          'Skip the beginning of the video, or show more of it. Tap the video\'s strip on the timeline '
+          'to pause, skip, speed up or end a part of it while your camera keeps going.',
+          style: TextStyle(fontSize: 12, color: Colors.white54),
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: edited ? onReset : null,
+            icon: const Icon(Icons.restart_alt, size: 18),
+            label: const Text('Back to how it was recorded'),
+          ),
+        ),
+      ],
+    );
+  }
+}

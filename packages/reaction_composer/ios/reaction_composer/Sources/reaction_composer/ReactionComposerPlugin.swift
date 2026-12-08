@@ -37,7 +37,8 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
       },
       segments: request.segments.map {
         ComposerSegment(
-          camStart: $0.camStart, camEnd: $0.camEnd, sourceStart: $0.sourceStart, freeze: $0.freeze)
+          camStart: $0.camStart, camEnd: $0.camEnd, sourceStart: $0.sourceStart, freeze: $0.freeze,
+          speed: $0.speed ?? 1)
       },
       sourceVolume: Float(request.sourceVolume),
       micVolume: Float(request.micVolume),

@@ -31,6 +31,9 @@ Export the result for TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook
 - **Edit on a timeline.** Split the take, trim either end of a clip and delete the parts you don't
   want; the video and your camera stay in step. The preview is drawn by the export engine
   itself, so it looks exactly like the finished video. Undo and redo everything.
+- **Edit the video's own timing** while your camera keeps going: tap its strip on the timeline to
+  pause a part (it carries on afterwards), skip a part, play it at 0.5x to 3x (voices keep their
+  pitch) or end it early, and choose where it starts. One tap goes back to how you recorded it.
 - **Zoom and pan** into the video or the camera, for the whole take or animated between
   keyframes (handy for pointing at part of a screen recording).
 - **Background and spacing.** Put a gap around the windows with rounded corners, over a colour or
@@ -177,9 +180,10 @@ To run it on a server with Docker and HTTPS instead, see [docs/self-hosting.md](
 3. Wear headphones (AirPods work) so the video's sound doesn't get into your mic.
 4. Tap the red button. After 3-2-1 the video starts. Tap the video to pause it and talk. (A photo
    just stays on screen.)
-5. Tap stop. In the editor, split, trim and delete parts on the timeline, and use **Layout**,
-   **Captions**, **Text**, **Media**, **Zoom**, **Adjust**, **Background** and **Audio** to finish
-   it. Then tap **Export**.
+5. Tap stop. In the editor, split, trim and delete parts on the timeline (tap the video's strip
+   to pause, skip or speed up just the video), and use **Layout**, **Video**, **Captions**,
+   **Text**, **Media**, **Zoom**, **Adjust**, **Background** and **Audio** to finish it. Then tap
+   **Export**.
 6. **Save to Photos** or **Share** it to the app you post with.
 
 ## Project layout

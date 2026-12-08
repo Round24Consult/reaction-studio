@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'overlays.dart';
+import 'segment.dart';
 
 /// A stretch of the take kept in the video, in camera-clock seconds.
 class TakeClip {
@@ -228,7 +229,12 @@ class TakeEdit {
     this.sourceAdjust = Adjust.none,
     this.cameraAdjust = Adjust.none,
     this.cameraCutout = false,
+    this.sourceTiming,
   });
+
+  /// When the video plays and holds, if you changed it (take clock, before the sync offset).
+  /// Null: as recorded.
+  final List<Segment>? sourceTiming;
 
   /// Kept stretches, in order. Empty keeps the whole take.
   final List<TakeClip> clips;
@@ -265,6 +271,21 @@ class TakeEdit {
     sourceAdjust: sourceAdjust ?? this.sourceAdjust,
     cameraAdjust: cameraAdjust ?? this.cameraAdjust,
     cameraCutout: cameraCutout ?? this.cameraCutout,
+    sourceTiming: sourceTiming,
+  );
+
+  /// The same edit with the video's timing changed; null goes back to the recording.
+  TakeEdit withSourceTiming(List<Segment>? timing) => TakeEdit(
+    clips: clips,
+    sourceZoom: sourceZoom,
+    cameraZoom: cameraZoom,
+    background: background,
+    overlays: overlays,
+    captions: captions,
+    sourceAdjust: sourceAdjust,
+    cameraAdjust: cameraAdjust,
+    cameraCutout: cameraCutout,
+    sourceTiming: timing,
   );
 
   /// The overlay with [id], or null.
@@ -289,6 +310,7 @@ class TakeEdit {
     'sourceAdjust': sourceAdjust.toJson(),
     'cameraAdjust': cameraAdjust.toJson(),
     'cameraCutout': cameraCutout,
+    if (sourceTiming != null) 'sourceTiming': [for (final s in sourceTiming!) s.toJson()],
   };
 
   factory TakeEdit.fromJson(Map<String, dynamic>? j) => j == null
@@ -305,6 +327,9 @@ class TakeEdit {
           sourceAdjust: Adjust.fromJson(j['sourceAdjust'] as Map<String, dynamic>?),
           cameraAdjust: Adjust.fromJson(j['cameraAdjust'] as Map<String, dynamic>?),
           cameraCutout: j['cameraCutout'] as bool? ?? false,
+          sourceTiming: (j['sourceTiming'] as List?)
+              ?.map((s) => Segment.fromJson(s as Map<String, dynamic>))
+              .toList(),
         );
 
   @override
@@ -317,6 +342,7 @@ class TakeEdit {
         other.sourceAdjust != sourceAdjust ||
         other.cameraAdjust != cameraAdjust ||
         other.cameraCutout != cameraCutout ||
+        !_sameTiming(other.sourceTiming, sourceTiming) ||
         other.clips.length != clips.length ||
         other.overlays.length != overlays.length) {
       return false;
@@ -341,7 +367,17 @@ class TakeEdit {
     sourceAdjust,
     cameraAdjust,
     cameraCutout,
+    sourceTiming == null ? null : Object.hashAll(sourceTiming!),
   );
+
+  static bool _sameTiming(List<Segment>? a, List<Segment>? b) {
+    if (a == null || b == null) return a == b;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
 }
 
 /// Shortest clip a split or trim may leave, in seconds.

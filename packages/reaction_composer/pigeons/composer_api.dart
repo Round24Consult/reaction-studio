@@ -33,19 +33,21 @@ class PaneSpec {
   bool mirror;
 }
 
-/// A stretch of the camera timeline (seconds). Play: source runs from sourceStart.
-/// Freeze: source holds the frame at sourceStart, with its audio silent.
+/// A stretch of the camera timeline (seconds). Play: source runs from sourceStart at [speed]
+/// (null = 1). Freeze: source holds the frame at sourceStart, with its audio silent.
 class SegmentSpec {
   SegmentSpec({
     required this.camStart,
     required this.camEnd,
     required this.sourceStart,
     required this.freeze,
+    this.speed,
   });
   double camStart;
   double camEnd;
   double sourceStart;
   bool freeze;
+  double? speed;
 }
 
 /// A stretch of the take kept in the output (camera clock, seconds).
