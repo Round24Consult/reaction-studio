@@ -1,0 +1,80 @@
+# Publishes a GitHub release with the RV24 Mirror Mac app attached. Start it either way:
+#   - push a version tag:   git tag v1.2.0 && git push origin v1.2.0
+#   - or Actions > Release > Run workflow on main, with the version (1.2.0); that tags main's
+#     latest commit for you.
+# The notes list the pull requests merged since the last release. If docs/releases/<tag>.md
+# exists (docs/releases/v1.2.0.md), its text comes first.
+# Running it again for a version that already has a release replaces the attached app.
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, such as 1.2.0 (tags main's latest commit as v1.2.0)"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Work out the version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            if [ "$GITHUB_REF" != refs/heads/main ]; then
+              echo "::error::Run this workflow on main, not $GITHUB_REF_NAME."
+              exit 1
+            fi
+            VERSION="${INPUT_VERSION#v}"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::\"$VERSION\" is not a version such as 1.2.0."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build RV24 Mirror for download (Apple Silicon and Intel)
+        working-directory: mirror
+        run: make zip VERSION=${{ steps.version.outputs.version }}
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ZIP=mirror/build/RV24-Mirror-macOS.zip
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP" --clobber
+            echo "Replaced the app on the existing release $TAG."
+            exit 0
+          fi
+          ARGS=(--title "Reaction Studio $VERSION" --generate-notes)
+          NOTES="docs/releases/$TAG.md"
+          if [ -f "$NOTES" ]; then
+            ARGS+=(--notes "$(cat "$NOTES")")
+          fi
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            ARGS+=(--target "$GITHUB_SHA")
+          else
+            ARGS+=(--verify-tag)
+          fi
+          gh release create "$TAG" "$ZIP" "${ARGS[@]}"

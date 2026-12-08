@@ -217,6 +217,10 @@ are made.
 - **CD** (`.github/workflows/server-image.yml`) publishes the server image to
   `ghcr.io/round24consult/reaction-studio-server` on every merge to `main`. Deploying it to a server
   is optional and off by default; see [docs/self-hosting.md](docs/self-hosting.md).
+- **Releases** (`.github/workflows/release.yml`) are made when you choose: push a version tag
+  (`git tag v1.2.0 && git push origin v1.2.0`), or run the Release workflow on `main` with the
+  version. It publishes a GitHub release listing the pull requests merged since the last one,
+  with the RV24 Mirror Mac app attached. Text in `docs/releases/<tag>.md`, if present, goes first.
 
 ## Contributing
 
