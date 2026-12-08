@@ -1,7 +1,7 @@
 // rv24-mirror: sends this Mac's screen (or one window) to the RV24 app on an iPhone, over the
 // USB cable or the local Wi-Fi, for split-screen tutorials.
 
-import Foundation
+import AppKit
 
 struct Options {
   var window: String?
@@ -58,14 +58,16 @@ struct Options {
 }
 
 let options = Options.parse(CommandLine.arguments)
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+MenuBar.shared = MenuBar()
 let capture = ScreenCapture()
 let encoder = H264Encoder(bitrate: options.megabits * 1_000_000, fps: options.fps)
 var sender: Sender?
 
 capture.onPicture = { picture, time in encoder.encode(picture, timeMicros: time) }
 capture.onStop = { error in
-  log("Screen capture stopped: \(error?.localizedDescription ?? "unknown reason")")
-  exit(1)
+  fail("Screen capture stopped: \(error?.localizedDescription ?? "unknown reason")")
 }
 
 Task {
@@ -73,14 +75,16 @@ Task {
     let target = try await capture.start(
       window: options.window, display: options.display, maxSide: options.maxSide, fps: options.fps)
     log("Sending \(target.description) at \(target.width)x\(target.height), up to \(options.fps) fps.")
+    DispatchQueue.main.async {
+      MenuBar.shared?.show(source: "Sending \(target.description), \(target.width)×\(target.height)")
+    }
     let name = Host.current().localizedName ?? "Mac"
     sender = Sender(
       hello: MirrorWire.Hello(name: name, width: target.width, height: target.height),
       encoder: encoder, capture: capture)
     sender?.run()
   } catch {
-    print(error.localizedDescription)
-    exit(1)
+    fail(error.localizedDescription)
   }
 }
 
@@ -89,4 +93,4 @@ signal(SIGINT) { _ in
   exit(0)
 }
 
-dispatchMain()
+app.run()

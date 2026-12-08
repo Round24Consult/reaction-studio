@@ -41,6 +41,7 @@ final class Sender {
             self.saidWaiting = true
             log("Waiting for the iPhone. In RV24, tap New reaction > Mirror your computer screen.")
             log("Connect the iPhone by cable, or use the same Wi-Fi as this Mac.")
+            status("Waiting for the iPhone")
           }
           self.queue.asyncAfter(deadline: .now() + 1.5) { self.attempt() }
         }
@@ -81,6 +82,7 @@ final class Sender {
         guard let newTransport, self.transport === newTransport else { return }
         self.transport = nil
         log("Disconnected from the iPhone.")
+        status("Disconnected from the iPhone")
         self.queue.asyncAfter(deadline: .now() + 1) { self.attempt() }
       }
     }
@@ -90,6 +92,7 @@ final class Sender {
     capture.repeatLastPicture()
     let who = newTransport.peerName.map { "\"\($0)\"" } ?? "the iPhone"
     log("Connected to \(who) over \(newTransport.link). If the phone asks, tap Allow.")
+    status("Connected to \(who) over \(newTransport.link)")
   }
 
   private func send(_ format: MirrorWire.Format?, _ frame: MirrorWire.Frame) {

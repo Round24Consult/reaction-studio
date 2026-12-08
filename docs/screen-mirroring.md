@@ -6,19 +6,31 @@ the sizes and the shape (9:16, 16:9, 1:1, 4:5) afterwards and export it like any
 
 ## What you need
 
-- A Mac with macOS 14 or later and Xcode (or the Command Line Tools) to build the helper.
+- A Mac with macOS 14 or later. To build the helper yourself you also need Xcode (or the
+  Command Line Tools); otherwise download it (below).
 - The iPhone connected by cable, or on the same Wi-Fi as the Mac.
 
 ## Start mirroring
 
-1. On the Mac, in the `reaction-studio` folder:
+1. On the Mac, start **RV24 Mirror**, in either of two ways.
+
+   **Download it:**
+   [RV24-Mirror-macOS.zip](https://github.com/Round24Consult/reaction-studio/releases/latest/download/RV24-Mirror-macOS.zip)
+   from the [latest release](https://github.com/Round24Consult/reaction-studio/releases/latest),
+   for Apple Silicon and Intel Macs. Unzip it, move **RV24 Mirror** to
+   Applications and open it. It isn't notarized by Apple, so the first time macOS says it can't
+   check it: open **System Settings > Privacy & Security**, click **Open Anyway** next to RV24
+   Mirror, and confirm. It runs in the menu bar (a two-rectangle icon), which shows its status
+   and has **Quit RV24 Mirror**.
+
+   **Or build it**, in the `reaction-studio` folder:
 
    ```sh
    make -C mirror mirror
    ```
 
    This builds **RV24 Mirror** (a small app with no window) and starts it; its status shows in
-   the terminal. Press Ctrl-C to stop it.
+   the terminal and in the menu bar. Press Ctrl-C to stop it.
 
    The first time, macOS asks to let RV24 Mirror record the screen. Open **System Settings >
    Privacy & Security > Screen & System Audio Recording**, turn on **RV24 Mirror**, and run the
