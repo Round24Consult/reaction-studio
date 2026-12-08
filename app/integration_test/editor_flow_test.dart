@@ -5,7 +5,8 @@
 //     --dart-define=FIXTURE_DIR=/abs/path
 //
 // FIXTURE_DIR must hold source.mp4 (landscape, 20 s, with sound) and camera.mp4 (portrait,
-// 20 s, with sound). The test builds a library in FIXTURE_DIR/docs; the export lands there too.
+// 20 s, with someone speaking near the start, for captions). The test builds a library in
+// FIXTURE_DIR/docs; the export lands there too.
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -16,6 +17,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:reaction_composer/reaction_composer.dart';
 import 'package:reaction_studio/app/theme.dart';
 import 'package:reaction_studio/core/models/export_preset.dart';
+import 'package:reaction_studio/core/models/overlays.dart';
 import 'package:reaction_studio/core/models/reaction_project.dart';
 import 'package:reaction_studio/core/models/source_item.dart';
 import 'package:reaction_studio/core/models/take_edit.dart';
@@ -25,6 +27,7 @@ import 'package:reaction_studio/core/services/app_paths.dart';
 import 'package:reaction_studio/core/services/library_store.dart';
 import 'package:reaction_studio/features/editor/editor_screen.dart';
 import 'package:reaction_studio/features/editor/editor_timeline.dart';
+import 'package:reaction_studio/features/editor/tool_panels.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const fixtureDir = String.fromEnvironment('FIXTURE_DIR');
@@ -41,6 +44,19 @@ Future<void> pumpUntil(
     if (DateTime.now().isAfter(end)) fail('timed out waiting: $reason');
     await tester.pump(const Duration(milliseconds: 100));
   }
+}
+
+/// Scrolls the tool bar to [label] and taps it.
+Future<void> tapTool(WidgetTester tester, String label) async {
+  final tool = find.text(label);
+  await tester.scrollUntilVisible(
+    tool,
+    80,
+    scrollable: find.descendant(of: find.byType(ToolBar), matching: find.byType(Scrollable)),
+  );
+  await pause(tester, 300);
+  await tester.tap(tool);
+  await pause(tester, 400);
 }
 
 Future<void> pause(WidgetTester tester, int ms) async {
@@ -197,8 +213,7 @@ void main() {
     print('STEP trimmed to 0-${keptEnd.toStringAsFixed(2)}');
 
     // Background: orange, with spacing.
-    await tester.tap(find.text('Background'));
-    await pause(tester, 300);
+    await tapTool(tester, 'Background');
     await tester.tap(find.bySemanticsLabel('Colour').at(5));
     await pause(tester, 300);
     final slider = find.byType(Slider).first;
@@ -214,8 +229,7 @@ void main() {
     await pause(tester, 300);
 
     // Zoom: pinch the video out.
-    await tester.tap(find.text('Zoom'));
-    await pause(tester, 300);
+    await tapTool(tester, 'Zoom');
     final preview = tester.getRect(find.byType(Texture));
     final centre = Offset(preview.center.dx, preview.top + preview.height * 0.25);
     final a = await tester.startGesture(centre - const Offset(20, 0));
@@ -243,6 +257,72 @@ void main() {
     expect((await saved()).edit.sourceZoom.isEmpty, isFalse, reason: 'redo');
     await tester.tap(find.byTooltip('Done'));
     await pause(tester, 300);
+
+    // Captions, transcribed on the device.
+    await tapTool(tester, 'Captions');
+    await tester.tap(find.text('Transcribe my voice'));
+    var heard = false;
+    for (var i = 0; i < 90 && !heard; i++) {
+      await pause(tester, 500);
+      heard = (await saved()).edit.captions.hasTranscript;
+    }
+    if (heard) {
+      final captions = (await saved()).edit.captions;
+      final said = captions.cues.map((c) => c.text).join(' ').toLowerCase();
+      // ignore: avoid_print
+      print('STEP captions: ${captions.cues.length} cues: $said');
+      expect(said, contains('reacting'));
+      expect(captions.cues.first.start, greaterThan(0.5), reason: 'speech starts 1 s in');
+    } else {
+      // ignore: avoid_print
+      print('STEP captions SKIPPED: no on-device speech model on this simulator');
+    }
+    await tester.tap(find.byTooltip('Done'));
+    await pause(tester, 300);
+
+    // A text overlay, then the box style.
+    await tapTool(tester, 'Text');
+    await tester.enterText(find.byType(TextField), 'Hello');
+    await tester.tap(find.widgetWithText(FilledButton, 'Done'));
+    await pause(tester, 1200);
+    expect((await saved()).edit.overlays.single.text, 'Hello');
+    await tester.tap(find.text('Box'));
+    await pause(tester, 1200);
+    expect((await saved()).edit.overlays.single.textLook, TextLook.box);
+    await tester.tap(find.byTooltip('Done'));
+    await pause(tester, 300);
+    // ignore: avoid_print
+    print('STEP text overlay added');
+
+    // Colour: black and white video.
+    await tapTool(tester, 'Adjust');
+    await tester.tap(find.text('Mono'));
+    await pause(tester, 1200);
+    expect((await saved()).edit.sourceAdjust.saturation, 0);
+    await tester.tap(find.byTooltip('Done'));
+    await pause(tester, 300);
+
+    // Lower the video while talking (needs the transcript), and cut the camera out.
+    if (heard) {
+      await tapTool(tester, 'Audio');
+      final duck = find.text('Lower the video while I talk');
+      await tester.ensureVisible(duck);
+      await tester.tap(duck);
+      await pause(tester, 1200);
+      expect((await saved()).edit.captions.duck, isTrue);
+      await tester.tap(find.byTooltip('Done'));
+      await pause(tester, 300);
+    }
+    await tapTool(tester, 'Layout');
+    final cutout = find.text('Cut out my background');
+    await tester.ensureVisible(cutout);
+    await tester.tap(cutout);
+    await pause(tester, 1500);
+    expect((await saved()).edit.cameraCutout, isTrue);
+    await tester.tap(find.byTooltip('Done'));
+    await pause(tester, 300);
+    // ignore: avoid_print
+    print('STEP adjust, duck and cut-out set');
 
     // Export with the edits.
     await tester.tap(find.widgetWithText(FilledButton, 'Export'));

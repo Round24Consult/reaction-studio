@@ -14,6 +14,8 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 CORE = os.path.join(ROOT, "ios/reaction_composer/Sources/reaction_composer/ComposerCore.swift")
+TRANSCRIBER = os.path.join(ROOT, "ios/reaction_composer/Sources/reaction_composer/Transcriber.swift")
+TEXT = os.path.join(ROOT, "ios/reaction_composer/Sources/reaction_composer/TextRenderer.swift")
 BIN = os.path.join(ROOT, "build/composer-harness")
 
 COLORS = {
@@ -113,6 +115,20 @@ def mean_volume(path, start, end):
     return -200.0
 
 
+def region(data, w, h, x0, x1, y0, y1):
+    """Pixels in a normalized box, as (r, g, b) tuples."""
+    out = []
+    for y in range(int(y0 * h), int(y1 * h)):
+        for x in range(int(x0 * w), int(x1 * w)):
+            i = (y * w + x) * 3
+            out.append(tuple(data[i:i + 3]))
+    return out
+
+
+def count(pixels, test):
+    return sum(1 for p in pixels if test(*p))
+
+
 FAILS = []
 
 
@@ -151,7 +167,7 @@ def pane(content, x, y, w, h, fill=True, radius=0.0, mirror=False):
 
 def main():
     os.makedirs(os.path.dirname(BIN), exist_ok=True)  # build/ is git-ignored, so absent in CI
-    build = subprocess.run(["swiftc", "-O", CORE, os.path.join(HERE, "main.swift"), "-o", BIN],
+    build = subprocess.run(["swiftc", "-O", CORE, TRANSCRIBER, TEXT, os.path.join(HERE, "main.swift"), "-o", BIN],
                            capture_output=True, text=True)
     if build.returncode != 0:
         sys.exit(f"swiftc failed:\n{build.stderr}")
@@ -330,6 +346,112 @@ def main():
                      background={"red": 0, "green": 0, "blue": 0, "blur": True})
         corner = pixel(frame_rgb(out, 0.5, 360, 640), 360, 640, 0.03, 0.5)
         check("blurred background is not black", sum(corner) > 60, f"{corner}")
+
+        print("text overlay: a red box with text from 1 s to 3 s")
+        whole = [{"camStart": 0, "camEnd": 6, "sourceStart": 0, "freeze": False}]
+        out = export(d, "text", sourcePath=src, cameraPath=cam, width=640, height=360,
+                     panes=[pane("source", 0, 0, 1, 1)], segments=whole,
+                     overlays=[{"id": "t1", "kind": "text", "start": 1, "end": 3, "cx": 0.5, "cy": 0.5,
+                                "size": 0.12, "text": "Hi", "textStyle": "box", "color": 0x00C800}])
+        on = region(frame_rgb(out, 2.0, 640, 360), 640, 360, 0.4, 0.6, 0.4, 0.6)
+        off = region(frame_rgb(out, 4.0, 640, 360), 640, 360, 0.4, 0.6, 0.4, 0.6)
+        greenish = lambda r, g, b: g > 150 and r < 80 and b < 80
+        check("the text box shows while it's on", count(on, greenish) > len(on) * 0.3, f"{count(on, greenish)}/{len(on)}")
+        check("and is gone after its end", count(off, greenish) < len(off) * 0.05, f"{count(off, greenish)}")
+
+        print("picture and video overlays")
+        sticker = os.path.join(d, "sticker.png")
+        ffmpeg("-f", "lavfi", "-i", "color=c=magenta:s=200x100:d=1", "-frames:v", "1", sticker)
+        out = export(d, "media", sourcePath=src, cameraPath=cam, width=640, height=360,
+                     panes=[pane("source", 0, 0, 1, 1)], segments=whole,
+                     overlays=[{"id": "p1", "kind": "image", "start": 0, "end": 6, "cx": 0.25, "cy": 0.3,
+                                "size": 0.3, "path": sticker},
+                               {"id": "v1", "kind": "video", "start": 1, "end": 5, "cx": 0.75, "cy": 0.5,
+                                "size": 0.2, "path": cam}])
+        expect_colors("picture overlay", out, 0.5, 640, 360, [((0.25, 0.3), "magenta"), ((0.75, 0.5), "blue")])
+        # The camera clip is portrait: green|cyan on top, yellow at the bottom. Width 0.2 of 640 = 128 px,
+        # so it is 227 px tall, centred.
+        expect_colors("video overlay plays its own frames", out, 2.0, 640, 360,
+                      [((0.75 - 0.05, 0.5 - 0.15), "green"), ((0.75 + 0.05, 0.5 - 0.15), "cyan"), ((0.75, 0.5 + 0.2), "yellow")])
+        expect_colors("video overlay gone after its end", out, 5.5, 640, 360, [((0.75, 0.5 + 0.2), "yellow")])
+
+        print("captions: classic box, and the highlight moving word to word")
+        out = export(d, "captions", sourcePath=src, cameraPath=cam, width=640, height=360,
+                     panes=[pane("source", 0, 0, 1, 1)], segments=whole,
+                     captions={"style": "highlight", "cy": 0.5, "size": 0.14, "highlightColor": 0x00FF00,
+                               "cues": [{"start": 0, "end": 2, "text": "one two",
+                                         "words": [{"text": "one", "start": 0, "end": 1},
+                                                   {"text": "two", "start": 1, "end": 2}]}]})
+        lime = lambda r, g, b: g > 200 and r < 120 and b < 120
+        early = frame_rgb(out, 0.5, 640, 360)
+        late = frame_rgb(out, 1.5, 640, 360)
+        left_early = count(region(early, 640, 360, 0.25, 0.5, 0.35, 0.65), lime)
+        right_early = count(region(early, 640, 360, 0.5, 0.75, 0.35, 0.65), lime)
+        left_late = count(region(late, 640, 360, 0.25, 0.5, 0.35, 0.65), lime)
+        right_late = count(region(late, 640, 360, 0.5, 0.75, 0.35, 0.65), lime)
+        check("first word highlighted first", left_early > 50 and right_early < left_early / 4, f"{left_early} {right_early}")
+        check("then the second word", right_late > 50 and left_late < right_late / 4, f"{left_late} {right_late}")
+        expect_colors("no caption after the cue", out, 3.0, 640, 360, [((0.3, 0.5), "green"), ((0.7, 0.5), "magenta")])
+        out = export(d, "captions_box", sourcePath=src, cameraPath=cam, width=640, height=360,
+                     panes=[pane("source", 0, 0, 1, 1)], segments=whole,
+                     captions={"style": "classic", "cy": 0.5, "size": 0.12,
+                               "cues": [{"start": 0, "end": 6, "text": "Hello there"}]})
+        # Over red|blue the box darkens the colour (pure red/blue reach 255) and the text is white.
+        band = region(frame_rgb(out, 0.5, 640, 360), 640, 360, 0.3, 0.7, 0.43, 0.57)
+        dark = count(band, lambda r, g, b: max(r, g, b) < 190)
+        bright = count(band, lambda r, g, b: min(r, g, b) > 200)
+        check("classic captions: a dark box with white text", dark > len(band) * 0.4 and bright > 30, f"{dark} {bright} of {len(band)}")
+
+        print("colour adjustments")
+        out = export(d, "grey", sourcePath=src, cameraPath=cam, width=640, height=360,
+                     panes=[pane("source", 0, 0, 1, 1)], segments=whole,
+                     sourceAdjust={"brightness": 0, "contrast": 1, "saturation": 0, "warmth": 0})
+        r, g, b = pixel(frame_rgb(out, 0.5, 640, 360), 640, 360, 0.2, 0.5)
+        check("saturation 0 turns red grey", max(r, g, b) - min(r, g, b) < 20, f"{(r, g, b)}")
+        warm = export(d, "warm", sourcePath=src, cameraPath=cam, width=640, height=360,
+                      panes=[pane("source", 0, 0, 1, 1)], segments=whole,
+                      sourceAdjust={"brightness": 0, "contrast": 1, "saturation": 1, "warmth": 1})
+        cool = export(d, "cool", sourcePath=src, cameraPath=cam, width=640, height=360,
+                      panes=[pane("source", 0, 0, 1, 1)], segments=whole,
+                      sourceAdjust={"brightness": 0, "contrast": 1, "saturation": 1, "warmth": -1})
+        wr, _, wb = pixel(frame_rgb(warm, 4.5, 640, 360), 640, 360, 0.2, 0.5)  # cyan
+        cr, _, cb = pixel(frame_rgb(cool, 4.5, 640, 360), 640, 360, 0.2, 0.5)
+        check("warmth adds red and takes away blue", wr - wb > cr - cb + 20, f"warm {(wr, wb)} cool {(cr, cb)}")
+
+        print("cut-out: no person in the camera, so the background shows through")
+        out = export(d, "cutout", sourcePath=src, cameraPath=cam, width=360, height=640,
+                     panes=[pane("source", 0, 0, 1, 0.5), pane("camera", 0, 0.5, 1, 0.5)], segments=whole,
+                     background={"red": 1, "green": 0, "blue": 1, "blur": False}, cameraCutout=True)
+        expect_colors("cut-out camera shows the background", out, 1.0, 360, 640,
+                      [((0.2, 0.25), "red"), ((0.5, 0.75), "magenta"), ((0.25, 0.6), "magenta")])
+
+        print("ducking: the video is lower while you talk (2-4 s)")
+        out = export(d, "duck", sourcePath=src, cameraPath=cam, width=360, height=640, micVolume=0.0,
+                     panes=[pane("source", 0, 0, 1, 1)], segments=whole,
+                     duck={"intervals": [[2, 4]], "level": 0.25})
+        loud = mean_volume(out, 0.5, 1.5)
+        ducked = mean_volume(out, 2.4, 3.7)
+        after = mean_volume(out, 4.6, 5.6)
+        check("about 12 dB lower while ducked", 9 < loud - ducked < 15, f"{loud} -> {ducked}")
+        check("back up afterwards", abs(after - loud) < 2, f"{loud} vs {after}")
+
+        print("on-device transcription of a take's sound (macOS 26+, uses `say`)")
+        major = int(run(["sw_vers", "-productVersion"]).stdout.split(".")[0])
+        if major < 26 or subprocess.run(["which", "say"], capture_output=True).returncode != 0:
+            print("  SKIP needs macOS 26 or later and the say command")
+        else:
+            speech = os.path.join(d, "speech.aiff")
+            run(["say", "-o", speech, "Hello everyone. Today we are reacting to a brand new video."])
+            take = os.path.join(d, "take_with_speech.mp4")
+            ffmpeg("-i", cam, "-i", speech, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-shortest", take)
+            res = subprocess.run([BIN, "transcribe", take], capture_output=True, text=True)
+            words = [l.split(" ", 3) for l in res.stdout.splitlines() if l.startswith("WORD ")]
+            check("transcription succeeds", res.returncode == 0, res.stdout + res.stderr)
+            text = " ".join(w[3] for w in words).lower()
+            check("the words are heard", "reacting" in text and "video" in text, text)
+            starts = [float(w[1]) for w in words]
+            check("words come with times, in order", len(starts) > 5 and starts == sorted(starts)
+                  and all(float(w[2]) >= float(w[1]) for w in words), str(words[:4]))
 
         print("importImage: rotated iPhone JPEG comes out upright and capped")
         jpg = os.path.join(d, "landscape.jpg")

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/models/layout_spec.dart';
+import '../../core/models/overlays.dart';
 import '../../core/models/reaction_project.dart';
 import '../../core/models/take_edit.dart';
 import '../common/format.dart';
@@ -89,10 +90,18 @@ class ToolPanel extends StatelessWidget {
 }
 
 class LayoutPanel extends StatelessWidget {
-  const LayoutPanel({super.key, required this.spec, required this.onChanged});
+  const LayoutPanel({
+    super.key,
+    required this.spec,
+    required this.onChanged,
+    required this.cutout,
+    required this.onCutout,
+  });
 
   final LayoutSpec spec;
   final void Function(LayoutSpec spec, {String? group}) onChanged;
+  final bool cutout;
+  final ValueChanged<bool> onCutout;
 
   @override
   Widget build(BuildContext context) {
@@ -132,6 +141,17 @@ class LayoutPanel extends StatelessWidget {
         SpacingSlider(
           value: spec.spacing,
           onChanged: (v) => onChanged(spec.copyWith(spacing: v), group: 'spacing'),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: const Text('Cut out my background'),
+          subtitle: const Text(
+            'Only you stay in the camera window. In the bubble layout you appear right over the video.',
+            style: TextStyle(fontSize: 12),
+          ),
+          value: cutout,
+          onChanged: onCutout,
         ),
         const Text(
           'Drag the divider or the bubble in the preview to resize the windows.',
@@ -362,12 +382,16 @@ class AudioPanel extends StatelessWidget {
     required this.onSourceVolume,
     required this.onMicVolume,
     required this.onSync,
+    required this.onDuck,
+    required this.onDuckLevel,
   });
 
   final ReactionProject project;
   final ValueChanged<double> onSourceVolume;
   final ValueChanged<double> onMicVolume;
   final ValueChanged<double> onSync;
+  final ValueChanged<bool> onDuck;
+  final ValueChanged<double> onDuckLevel;
 
   @override
   Widget build(BuildContext context) {
@@ -408,6 +432,27 @@ class AudioPanel extends StatelessWidget {
               style: TextStyle(fontSize: 12, color: Colors.white54),
             ),
           ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: const Text('Lower the video while I talk'),
+            subtitle: Text(
+              project.edit.captions.hasTranscript
+                  ? 'Uses the times you speak from your captions.'
+                  : 'Transcribe your voice in Captions first.',
+              style: const TextStyle(fontSize: 12),
+            ),
+            value: project.edit.captions.duck && project.edit.captions.hasTranscript,
+            onChanged: project.edit.captions.hasTranscript ? onDuck : null,
+          ),
+          if (project.edit.captions.duck && project.edit.captions.hasTranscript)
+            SliderRow(
+              icon: Icons.volume_down_outlined,
+              label: 'While I talk',
+              value: project.edit.captions.duckLevel,
+              display: '${(project.edit.captions.duckLevel * 100).round()}%',
+              onChanged: onDuckLevel,
+            ),
         ],
       ],
     );
@@ -556,6 +601,463 @@ class ExportProgressOverlay extends StatelessWidget {
               OutlinedButton(onPressed: onCancel, child: const Text('Cancel')),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+const kTextColors = <int>[
+  0xFFFFFF,
+  0x000000,
+  0xFFD60A,
+  0xFF3B30,
+  0xFF9500,
+  0x34C759,
+  0x0A84FF,
+  0xFF2D55,
+  0xBF5AF2,
+];
+
+class CaptionsPanel extends StatelessWidget {
+  const CaptionsPanel({
+    super.key,
+    required this.captions,
+    required this.transcribing,
+    required this.onTranscribe,
+    required this.onChanged,
+    required this.onEdit,
+  });
+
+  final Captions captions;
+  final bool transcribing;
+  final VoidCallback onTranscribe;
+  final void Function(Captions captions, {String? group}) onChanged;
+  final VoidCallback onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!captions.hasTranscript) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Turn what you say into captions. It happens on this iPhone; your voice isn\'t sent anywhere.',
+            style: TextStyle(fontSize: 12, color: Colors.white70),
+          ),
+          const SizedBox(height: 10),
+          FilledButton.tonalIcon(
+            onPressed: transcribing ? null : onTranscribe,
+            icon: transcribing
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.subtitles_outlined),
+            label: Text(transcribing ? 'Listening…' : 'Transcribe my voice'),
+          ),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: Text('Show captions (${captions.cues.length})'),
+          value: captions.show,
+          onChanged: (v) => onChanged(captions.copyWith(show: v)),
+        ),
+        SegmentedButton<CaptionLook>(
+          segments: const [
+            ButtonSegment(value: CaptionLook.classic, label: Text('Classic')),
+            ButtonSegment(value: CaptionLook.bold, label: Text('Bold')),
+            ButtonSegment(value: CaptionLook.highlight, label: Text('Highlight')),
+          ],
+          selected: {captions.look},
+          onSelectionChanged: (s) => onChanged(captions.copyWith(look: s.first)),
+        ),
+        if (captions.look == CaptionLook.highlight)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: ColorRow(
+              colors: const [0xFFD60A, 0x34C759, 0xFF3B30, 0x0A84FF, 0xFF2D55, 0xBF5AF2],
+              value: captions.highlightColor,
+              onChanged: (c) => onChanged(captions.copyWith(highlightColor: c)),
+            ),
+          ),
+        SliderRow(
+          icon: Icons.vertical_align_center,
+          label: 'Position',
+          value: captions.cy,
+          min: 0.1,
+          max: 0.92,
+          display: captions.cy < 0.35 ? 'Top' : (captions.cy < 0.65 ? 'Middle' : 'Bottom'),
+          onChanged: (v) => onChanged(captions.copyWith(cy: v), group: 'captionPosition'),
+        ),
+        SliderRow(
+          icon: Icons.format_size,
+          label: 'Size',
+          value: captions.size,
+          min: 0.035,
+          max: 0.1,
+          display: '${(captions.size * 1000).round()}',
+          onChanged: (v) => onChanged(captions.copyWith(size: v), group: 'captionSize'),
+        ),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: onEdit,
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                label: const Text('Edit text'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            TextButton(
+              onPressed: transcribing ? null : onTranscribe,
+              child: Text(transcribing ? 'Listening…' : 'Transcribe again'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class ColorRow extends StatelessWidget {
+  const ColorRow({super.key, required this.colors, required this.value, required this.onChanged});
+
+  /// 0xRRGGBB
+  final List<int> colors;
+  final int value;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 36,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        children: [
+          for (final c in colors)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Semantics(
+                button: true,
+                selected: c == value,
+                label: 'Colour',
+                child: InkResponse(
+                  onTap: () => onChanged(c),
+                  child: Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Color(0xFF000000 | c),
+                      border: Border.all(
+                        color: c == value ? Colors.white : Colors.white24,
+                        width: c == value ? 3 : 1,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Editing the selected overlay: its look, when it shows, and deleting it.
+class OverlayPanel extends StatelessWidget {
+  const OverlayPanel({
+    super.key,
+    required this.item,
+    required this.onChanged,
+    required this.onEditText,
+    required this.onStartHere,
+    required this.onEndHere,
+    required this.onDelete,
+  });
+
+  final OverlayItem item;
+  final void Function(OverlayItem item, {String? group}) onChanged;
+  final VoidCallback onEditText;
+  final VoidCallback onStartHere;
+  final VoidCallback onEndHere;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!item.isMedia) ...[
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  item.text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: onEditText,
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                label: const Text('Edit'),
+              ),
+            ],
+          ),
+          SegmentedButton<TextLook>(
+            segments: const [
+              ButtonSegment(value: TextLook.plain, label: Text('Plain')),
+              ButtonSegment(value: TextLook.outline, label: Text('Outline')),
+              ButtonSegment(value: TextLook.box, label: Text('Box')),
+            ],
+            selected: {item.textLook},
+            onSelectionChanged: (s) => onChanged(item.copyWith(textLook: s.first)),
+          ),
+          const SizedBox(height: 8),
+          ColorRow(colors: kTextColors, value: item.color, onChanged: (c) => onChanged(item.copyWith(color: c))),
+        ] else
+          SliderRow(
+            icon: Icons.opacity,
+            label: 'Opacity',
+            value: item.opacity,
+            min: 0.1,
+            display: '${(item.opacity * 100).round()}%',
+            onChanged: (v) => onChanged(item.copyWith(opacity: v), group: 'opacity'),
+          ),
+        SliderRow(
+          icon: Icons.photo_size_select_large,
+          label: 'Size',
+          value: item.size,
+          min: OverlayItem.minSize,
+          max: item.isMedia ? 1 : 0.2,
+          display: '${(item.size * 100).round()}',
+          onChanged: (v) => onChanged(item.copyWith(size: v), group: 'overlaySize'),
+        ),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '${formatDuration(item.start)} – ${formatDuration(item.end)} of the take',
+                style: const TextStyle(fontSize: 12, color: Colors.white70),
+              ),
+            ),
+            TextButton(onPressed: onStartHere, child: const Text('Start here')),
+            TextButton(onPressed: onEndHere, child: const Text('End here')),
+          ],
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: onDelete,
+            icon: const Icon(Icons.delete_outline, size: 18),
+            label: Text('Delete ${item.isMedia ? (item.type == OverlayType.video ? 'video' : 'picture') : 'text'}'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class AdjustPanel extends StatelessWidget {
+  const AdjustPanel({
+    super.key,
+    required this.target,
+    required this.sourceShown,
+    required this.adjust,
+    required this.onTarget,
+    required this.onChanged,
+  });
+
+  final PaneKind target;
+  final bool sourceShown;
+  final Adjust adjust;
+  final ValueChanged<PaneKind> onTarget;
+  final void Function(Adjust adjust, {String? group}) onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SegmentedButton<PaneKind>(
+          segments: [
+            ButtonSegment(
+              value: PaneKind.source,
+              label: const Text('Video'),
+              icon: const Icon(Icons.movie_outlined),
+              enabled: sourceShown,
+            ),
+            const ButtonSegment(value: PaneKind.camera, label: Text('Camera'), icon: Icon(Icons.person_outline)),
+          ],
+          selected: {target},
+          onSelectionChanged: (s) => onTarget(s.first),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          children: [
+            for (final e in Adjust.presets.entries)
+              ChoiceChip(
+                label: Text(e.key),
+                selected: adjust == e.value,
+                onSelected: (_) => onChanged(e.value),
+              ),
+          ],
+        ),
+        SliderRow(
+          icon: Icons.brightness_6_outlined,
+          label: 'Brightness',
+          value: adjust.brightness,
+          min: -1,
+          display: adjust.brightness.toStringAsFixed(2),
+          onChanged: (v) => onChanged(adjust.copyWith(brightness: v), group: 'brightness'),
+        ),
+        SliderRow(
+          icon: Icons.contrast,
+          label: 'Contrast',
+          value: adjust.contrast,
+          min: 0.5,
+          max: 1.5,
+          display: adjust.contrast.toStringAsFixed(2),
+          onChanged: (v) => onChanged(adjust.copyWith(contrast: v), group: 'contrast'),
+        ),
+        SliderRow(
+          icon: Icons.palette_outlined,
+          label: 'Saturation',
+          value: adjust.saturation,
+          max: 2,
+          display: adjust.saturation.toStringAsFixed(2),
+          onChanged: (v) => onChanged(adjust.copyWith(saturation: v), group: 'saturation'),
+        ),
+        SliderRow(
+          icon: Icons.thermostat_outlined,
+          label: 'Warmth',
+          value: adjust.warmth,
+          min: -1,
+          display: adjust.warmth.toStringAsFixed(2),
+          onChanged: (v) => onChanged(adjust.copyWith(warmth: v), group: 'warmth'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Asks for a line of text; null when cancelled.
+Future<String?> askText(BuildContext context, {required String title, String initial = ''}) =>
+    showDialog<String>(context: context, builder: (_) => _TextDialog(title: title, initial: initial));
+
+class _TextDialog extends StatefulWidget {
+  const _TextDialog({required this.title, required this.initial});
+
+  final String title;
+  final String initial;
+
+  @override
+  State<_TextDialog> createState() => _TextDialogState();
+}
+
+class _TextDialogState extends State<_TextDialog> {
+  // Owned by the dialog, so it lives until the dialog has finished closing.
+  late final TextEditingController _controller = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLines: 3,
+        minLines: 1,
+        textCapitalization: TextCapitalization.sentences,
+        decoration: const InputDecoration(hintText: 'Type something'),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.of(context).pop(_controller.text), child: const Text('Done')),
+      ],
+    );
+  }
+}
+
+/// Edits every caption's text. Pops the new cues (an emptied caption is removed), or null.
+class CaptionEditor extends StatefulWidget {
+  const CaptionEditor({super.key, required this.cues});
+
+  final List<CaptionCue> cues;
+
+  @override
+  State<CaptionEditor> createState() => _CaptionEditorState();
+}
+
+class _CaptionEditorState extends State<CaptionEditor> {
+  late final List<TextEditingController> _controllers = [
+    for (final c in widget.cues) TextEditingController(text: c.text),
+  ];
+
+  @override
+  void dispose() {
+    for (final c in _controllers) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
+              child: Row(
+                children: [
+                  const Expanded(child: Text('Captions', style: TextStyle(fontWeight: FontWeight.w600))),
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop([
+                      for (var i = 0; i < widget.cues.length; i++)
+                        if (_controllers[i].text.trim().isNotEmpty)
+                          widget.cues[i].withText(_controllers[i].text.trim()),
+                    ]),
+                    child: const Text('Done'),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: ListView.builder(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                itemCount: widget.cues.length,
+                itemBuilder: (context, i) => Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: TextField(
+                    controller: _controllers[i],
+                    decoration: InputDecoration(
+                      isDense: true,
+                      labelText: formatDuration(widget.cues[i].start),
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

@@ -3,6 +3,7 @@ import 'package:reaction_composer/reaction_composer.dart';
 import 'layout_math.dart';
 import 'models/export_preset.dart';
 import 'models/layout_spec.dart';
+import 'models/overlays.dart';
 import 'models/reaction_project.dart';
 import 'models/take_edit.dart';
 import 'timeline.dart';
@@ -34,7 +35,10 @@ ExportRequest buildExportRequest({
   required String cameraPath,
   required String outputPath,
   (int, int)? size,
+  String Function(String relative)? resolve,
 }) {
+  final edit = project.edit;
+  final captions = edit.captions;
   // A photo has no timeline: it is shown for the whole take.
   final segments = project.sourceIsImage
       ? const <Segment>[]
@@ -84,8 +88,73 @@ ExportRequest buildExportRequest({
     ),
     sourceZoom: _zoomKeys(project.edit.sourceZoom),
     cameraZoom: _zoomKeys(project.edit.cameraZoom),
+    overlays: [
+      for (final o in edit.overlays)
+        OverlaySpec(
+          id: o.id,
+          kind: switch (o.type) {
+            OverlayType.text => OverlayKind.text,
+            OverlayType.image => OverlayKind.image,
+            OverlayType.video => OverlayKind.video,
+          },
+          start: o.start,
+          end: o.end,
+          cx: o.cx,
+          cy: o.cy,
+          size: o.size,
+          opacity: o.opacity,
+          text: o.text,
+          textStyle: switch (o.textLook) {
+            TextLook.plain => OverlayTextStyle.plain,
+            TextLook.box => OverlayTextStyle.box,
+            TextLook.outline => OverlayTextStyle.outline,
+          },
+          color: o.color,
+          path: o.file.isEmpty ? '' : (resolve?.call(o.file) ?? o.file),
+        ),
+    ],
+    captions: captions.show && captions.cues.isNotEmpty
+        ? CaptionsSpec(
+            cues: [
+              for (final c in captions.cues)
+                CaptionCueSpec(
+                  start: c.start,
+                  end: c.end,
+                  text: c.text,
+                  words: [
+                    for (final w in c.words) CaptionWordSpec(text: w.text, start: w.start, end: w.end),
+                  ],
+                ),
+            ],
+            style: switch (captions.look) {
+              CaptionLook.classic => CaptionStyleKind.classic,
+              CaptionLook.bold => CaptionStyleKind.bold,
+              CaptionLook.highlight => CaptionStyleKind.highlight,
+            },
+            cy: captions.cy,
+            size: captions.size,
+            highlightColor: captions.highlightColor,
+          )
+        : null,
+    sourceAdjust: _adjust(edit.sourceAdjust),
+    cameraAdjust: _adjust(edit.cameraAdjust),
+    cameraCutout: edit.cameraCutout,
+    duck: captions.duck && captions.hasTranscript && !project.sourceIsImage
+        ? () {
+            final speech = speechIntervals(captions.words);
+            return DuckSpec(
+              starts: [for (final s in speech) s.$1],
+              ends: [for (final s in speech) s.$2],
+              level: captions.duckLevel,
+            );
+          }()
+        : null,
   );
 }
+
+AdjustSpec? _adjust(Adjust a) => a.isNone
+    ? null
+    : AdjustSpec(brightness: a.brightness, contrast: a.contrast, saturation: a.saturation, warmth: a.warmth);
 
 List<ZoomKeySpec> _zoomKeys(ZoomTrack track) => [
   for (final k in track.keys)

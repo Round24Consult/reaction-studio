@@ -7,10 +7,19 @@ import 'src/messages.g.dart';
 
 export 'src/messages.g.dart'
     show
+        AdjustSpec,
         BackgroundSpec,
+        CaptionCueSpec,
+        CaptionStyleKind,
+        CaptionWordSpec,
+        CaptionsSpec,
         ClipSpec,
+        DuckSpec,
         ExportRequest,
         MediaInfo,
+        OverlayKind,
+        OverlaySpec,
+        OverlayTextStyle,
         PaneContent,
         PaneSpec,
         SegmentSpec,
@@ -96,6 +105,11 @@ class ReactionComposer implements ComposerFlutterApi {
       _host.previewSeek(previewId, position);
 
   Future<void> disposePreview(int previewId) => _host.disposePreview(previewId);
+
+  /// The words spoken in [path], with their times, transcribed on this device. Throws a
+  /// PlatformException (codes not_allowed, unsupported_language, no_sound, failed).
+  Future<List<CaptionWordSpec>> transcribe(String path, {String? localeId}) =>
+      _host.transcribe(path, localeId);
 
   Stream<PreviewState> previewStates(int previewId) =>
       _previewStates.stream.where((e) => e.$1 == previewId).map((e) => e.$2);

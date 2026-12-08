@@ -51,7 +51,56 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
       },
       cameraZoom: (request.cameraZoom ?? []).map {
         ComposerZoomKey(t: $0.t, scale: $0.scale, cx: $0.cx, cy: $0.cy)
+      },
+      overlays: (request.overlays ?? []).map(overlay),
+      captions: request.captions.map(captions),
+      sourceAdjust: adjust(request.sourceAdjust),
+      cameraAdjust: adjust(request.cameraAdjust),
+      cameraCutout: request.cameraCutout ?? false,
+      duck: request.duck.map { d in
+        ComposerDuck(
+          intervals: zip(d.starts, d.ends).map { (start: $0, end: $1) }, level: Float(d.level))
       })
+  }
+
+  private static func overlay(_ o: OverlaySpec) -> ComposerOverlay {
+    let kind: ComposerOverlay.Kind
+    switch o.kind {
+    case .text: kind = .text
+    case .image: kind = .image
+    case .video: kind = .video
+    }
+    let style: ComposerOverlay.TextStyle
+    switch o.textStyle {
+    case .plain: style = .plain
+    case .box: style = .box
+    case .outline: style = .outline
+    }
+    return ComposerOverlay(
+      id: o.id, kind: kind, start: o.start, end: o.end, cx: o.cx, cy: o.cy, size: o.size,
+      opacity: o.opacity, text: o.text, textStyle: style, color: UInt32(truncatingIfNeeded: o.color),
+      path: o.path)
+  }
+
+  private static func captions(_ c: CaptionsSpec) -> ComposerCaptions {
+    let style: ComposerCaptions.Style
+    switch c.style {
+    case .classic: style = .classic
+    case .bold: style = .bold
+    case .highlight: style = .highlight
+    }
+    return ComposerCaptions(
+      cues: c.cues.map { cue in
+        ComposerCaptionCue(
+          start: cue.start, end: cue.end, text: cue.text,
+          words: cue.words.map { ComposerCaptionWord(text: $0.text, start: $0.start, end: $0.end) })
+      },
+      style: style, cy: c.cy, size: c.size, highlightColor: UInt32(truncatingIfNeeded: c.highlightColor))
+  }
+
+  private static func adjust(_ a: AdjustSpec?) -> ComposerAdjust {
+    guard let a else { return .none }
+    return ComposerAdjust(brightness: a.brightness, contrast: a.contrast, saturation: a.saturation, warmth: a.warmth)
   }
 
   // MARK: Export
@@ -169,6 +218,26 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
 
   func disposePreview(previewId: Int64) throws {
     previews.removeValue(forKey: previewId)?.dispose()
+  }
+
+  // MARK: Transcription
+
+  func transcribe(path: String, localeId: String?) async throws -> [CaptionWordSpec] {
+    do {
+      let words = try await Transcriber.transcribe(url: URL(fileURLWithPath: path), localeIdentifier: localeId)
+      return words.map { CaptionWordSpec(text: $0.text, start: $0.start, end: $0.end) }
+    } catch let error as TranscriberError {
+      let code: String
+      switch error {
+      case .noSound: code = "no_sound"
+      case .notAllowed: code = "not_allowed"
+      case .unsupportedLanguage, .notOnDevice: code = "unsupported_language"
+      case .failed: code = "failed"
+      }
+      throw PigeonError(code: code, message: error.localizedDescription, details: nil)
+    } catch {
+      throw PigeonError(code: "failed", message: error.localizedDescription, details: nil)
+    }
   }
 
   func importImage(path: String, outputPath: String, maxSide: Int64) async throws -> MediaInfo {

@@ -193,6 +193,24 @@ enum PaneContent: Int, CaseIterable {
   case camera = 1
 }
 
+enum OverlayKind: Int, CaseIterable {
+  case text = 0
+  case image = 1
+  case video = 2
+}
+
+enum OverlayTextStyle: Int, CaseIterable {
+  case plain = 0
+  case box = 1
+  case outline = 2
+}
+
+enum CaptionStyleKind: Int, CaseIterable {
+  case classic = 0
+  case bold = 1
+  case highlight = 2
+}
+
 /// A window in the output frame. x/y/width/height are normalized (0..1, origin top-left).
 ///
 /// Generated class from Pigeon that represents data sent in messages.
@@ -467,6 +485,355 @@ struct ZoomKeySpec: Hashable, CustomStringConvertible {
   }
 }
 
+/// Text, a picture or a video over the frame from [start] to [end] (take clock).
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct OverlaySpec: Hashable, CustomStringConvertible {
+  var id: String
+  var kind: OverlayKind
+  var start: Double
+  var end: Double
+  /// Centre, normalized, origin top-left.
+  var cx: Double
+  var cy: Double
+  /// Text: font size as a share of the shorter side. Picture or video: width as a share of
+  /// the frame width.
+  var size: Double
+  var opacity: Double
+  var text: String
+  var textStyle: OverlayTextStyle
+  /// 0xRRGGBB.
+  var color: Int64
+  /// Picture or video file.
+  var path: String
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> OverlaySpec? {
+    let id = pigeonVar_list[0] as! String
+    let kind = pigeonVar_list[1] as! OverlayKind
+    let start = pigeonVar_list[2] as! Double
+    let end = pigeonVar_list[3] as! Double
+    let cx = pigeonVar_list[4] as! Double
+    let cy = pigeonVar_list[5] as! Double
+    let size = pigeonVar_list[6] as! Double
+    let opacity = pigeonVar_list[7] as! Double
+    let text = pigeonVar_list[8] as! String
+    let textStyle = pigeonVar_list[9] as! OverlayTextStyle
+    let color = pigeonVar_list[10] as! Int64
+    let path = pigeonVar_list[11] as! String
+
+    return OverlaySpec(
+      id: id,
+      kind: kind,
+      start: start,
+      end: end,
+      cx: cx,
+      cy: cy,
+      size: size,
+      opacity: opacity,
+      text: text,
+      textStyle: textStyle,
+      color: color,
+      path: path
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      id,
+      kind,
+      start,
+      end,
+      cx,
+      cy,
+      size,
+      opacity,
+      text,
+      textStyle,
+      color,
+      path,
+    ]
+  }
+  static func == (lhs: OverlaySpec, rhs: OverlaySpec) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.id, rhs.id) && MessagesPigeonInternal.deepEquals(lhs.kind, rhs.kind) && MessagesPigeonInternal.deepEquals(lhs.start, rhs.start) && MessagesPigeonInternal.deepEquals(lhs.end, rhs.end) && MessagesPigeonInternal.deepEquals(lhs.cx, rhs.cx) && MessagesPigeonInternal.deepEquals(lhs.cy, rhs.cy) && MessagesPigeonInternal.deepEquals(lhs.size, rhs.size) && MessagesPigeonInternal.deepEquals(lhs.opacity, rhs.opacity) && MessagesPigeonInternal.deepEquals(lhs.text, rhs.text) && MessagesPigeonInternal.deepEquals(lhs.textStyle, rhs.textStyle) && MessagesPigeonInternal.deepEquals(lhs.color, rhs.color) && MessagesPigeonInternal.deepEquals(lhs.path, rhs.path)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("OverlaySpec")
+    MessagesPigeonInternal.deepHash(value: id, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: kind, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: start, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: end, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: cx, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: cy, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: size, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: opacity, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: text, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: textStyle, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: color, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: path, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "OverlaySpec(id: \(String(describing: id)), kind: \(String(describing: kind)), start: \(String(describing: start)), end: \(String(describing: end)), cx: \(String(describing: cx)), cy: \(String(describing: cy)), size: \(String(describing: size)), opacity: \(String(describing: opacity)), text: \(String(describing: text)), textStyle: \(String(describing: textStyle)), color: \(String(describing: color)), path: \(String(describing: path)))"
+  }
+}
+
+/// Generated class from Pigeon that represents data sent in messages.
+struct CaptionWordSpec: Hashable, CustomStringConvertible {
+  var text: String
+  var start: Double
+  var end: Double
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> CaptionWordSpec? {
+    let text = pigeonVar_list[0] as! String
+    let start = pigeonVar_list[1] as! Double
+    let end = pigeonVar_list[2] as! Double
+
+    return CaptionWordSpec(
+      text: text,
+      start: start,
+      end: end
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      text,
+      start,
+      end,
+    ]
+  }
+  static func == (lhs: CaptionWordSpec, rhs: CaptionWordSpec) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.text, rhs.text) && MessagesPigeonInternal.deepEquals(lhs.start, rhs.start) && MessagesPigeonInternal.deepEquals(lhs.end, rhs.end)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("CaptionWordSpec")
+    MessagesPigeonInternal.deepHash(value: text, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: start, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: end, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "CaptionWordSpec(text: \(String(describing: text)), start: \(String(describing: start)), end: \(String(describing: end)))"
+  }
+}
+
+/// Generated class from Pigeon that represents data sent in messages.
+struct CaptionCueSpec: Hashable, CustomStringConvertible {
+  var start: Double
+  var end: Double
+  var text: String
+  var words: [CaptionWordSpec]
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> CaptionCueSpec? {
+    let start = pigeonVar_list[0] as! Double
+    let end = pigeonVar_list[1] as! Double
+    let text = pigeonVar_list[2] as! String
+    let words = pigeonVar_list[3] as! [CaptionWordSpec]
+
+    return CaptionCueSpec(
+      start: start,
+      end: end,
+      text: text,
+      words: words
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      start,
+      end,
+      text,
+      words,
+    ]
+  }
+  static func == (lhs: CaptionCueSpec, rhs: CaptionCueSpec) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.start, rhs.start) && MessagesPigeonInternal.deepEquals(lhs.end, rhs.end) && MessagesPigeonInternal.deepEquals(lhs.text, rhs.text) && MessagesPigeonInternal.deepEquals(lhs.words, rhs.words)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("CaptionCueSpec")
+    MessagesPigeonInternal.deepHash(value: start, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: end, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: text, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: words, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "CaptionCueSpec(start: \(String(describing: start)), end: \(String(describing: end)), text: \(String(describing: text)), words: \(String(describing: words)))"
+  }
+}
+
+/// Generated class from Pigeon that represents data sent in messages.
+struct CaptionsSpec: Hashable, CustomStringConvertible {
+  var cues: [CaptionCueSpec]
+  var style: CaptionStyleKind
+  /// Centre, normalized from the top.
+  var cy: Double
+  /// Font size as a share of the shorter side.
+  var size: Double
+  /// 0xRRGGBB.
+  var highlightColor: Int64
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> CaptionsSpec? {
+    let cues = pigeonVar_list[0] as! [CaptionCueSpec]
+    let style = pigeonVar_list[1] as! CaptionStyleKind
+    let cy = pigeonVar_list[2] as! Double
+    let size = pigeonVar_list[3] as! Double
+    let highlightColor = pigeonVar_list[4] as! Int64
+
+    return CaptionsSpec(
+      cues: cues,
+      style: style,
+      cy: cy,
+      size: size,
+      highlightColor: highlightColor
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      cues,
+      style,
+      cy,
+      size,
+      highlightColor,
+    ]
+  }
+  static func == (lhs: CaptionsSpec, rhs: CaptionsSpec) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.cues, rhs.cues) && MessagesPigeonInternal.deepEquals(lhs.style, rhs.style) && MessagesPigeonInternal.deepEquals(lhs.cy, rhs.cy) && MessagesPigeonInternal.deepEquals(lhs.size, rhs.size) && MessagesPigeonInternal.deepEquals(lhs.highlightColor, rhs.highlightColor)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("CaptionsSpec")
+    MessagesPigeonInternal.deepHash(value: cues, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: style, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: cy, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: size, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: highlightColor, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "CaptionsSpec(cues: \(String(describing: cues)), style: \(String(describing: style)), cy: \(String(describing: cy)), size: \(String(describing: size)), highlightColor: \(String(describing: highlightColor)))"
+  }
+}
+
+/// Brightness -1..1, contrast and saturation 0..2 (1 = unchanged), warmth -1..1.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct AdjustSpec: Hashable, CustomStringConvertible {
+  var brightness: Double
+  var contrast: Double
+  var saturation: Double
+  var warmth: Double
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> AdjustSpec? {
+    let brightness = pigeonVar_list[0] as! Double
+    let contrast = pigeonVar_list[1] as! Double
+    let saturation = pigeonVar_list[2] as! Double
+    let warmth = pigeonVar_list[3] as! Double
+
+    return AdjustSpec(
+      brightness: brightness,
+      contrast: contrast,
+      saturation: saturation,
+      warmth: warmth
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      brightness,
+      contrast,
+      saturation,
+      warmth,
+    ]
+  }
+  static func == (lhs: AdjustSpec, rhs: AdjustSpec) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.brightness, rhs.brightness) && MessagesPigeonInternal.deepEquals(lhs.contrast, rhs.contrast) && MessagesPigeonInternal.deepEquals(lhs.saturation, rhs.saturation) && MessagesPigeonInternal.deepEquals(lhs.warmth, rhs.warmth)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("AdjustSpec")
+    MessagesPigeonInternal.deepHash(value: brightness, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: contrast, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: saturation, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: warmth, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "AdjustSpec(brightness: \(String(describing: brightness)), contrast: \(String(describing: contrast)), saturation: \(String(describing: saturation)), warmth: \(String(describing: warmth)))"
+  }
+}
+
+/// Lowers the source to [level] of its volume between starts[i] and ends[i] (take clock).
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct DuckSpec: Hashable, CustomStringConvertible {
+  var starts: [Double]
+  var ends: [Double]
+  var level: Double
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> DuckSpec? {
+    let starts = pigeonVar_list[0] as! [Double]
+    let ends = pigeonVar_list[1] as! [Double]
+    let level = pigeonVar_list[2] as! Double
+
+    return DuckSpec(
+      starts: starts,
+      ends: ends,
+      level: level
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      starts,
+      ends,
+      level,
+    ]
+  }
+  static func == (lhs: DuckSpec, rhs: DuckSpec) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.starts, rhs.starts) && MessagesPigeonInternal.deepEquals(lhs.ends, rhs.ends) && MessagesPigeonInternal.deepEquals(lhs.level, rhs.level)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("DuckSpec")
+    MessagesPigeonInternal.deepHash(value: starts, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: ends, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: level, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "DuckSpec(starts: \(String(describing: starts)), ends: \(String(describing: ends)), level: \(String(describing: level)))"
+  }
+}
+
 /// Generated class from Pigeon that represents data sent in messages.
 struct ExportRequest: Hashable, CustomStringConvertible {
   var sourcePath: String
@@ -488,6 +855,14 @@ struct ExportRequest: Hashable, CustomStringConvertible {
   /// Zoom keyframes for each picture, on the take clock. Null or empty: no zoom.
   var sourceZoom: [ZoomKeySpec]? = nil
   var cameraZoom: [ZoomKeySpec]? = nil
+  /// Drawn over the windows in order; captions go on top.
+  var overlays: [OverlaySpec]? = nil
+  var captions: CaptionsSpec? = nil
+  var sourceAdjust: AdjustSpec? = nil
+  var cameraAdjust: AdjustSpec? = nil
+  /// Cut the person out of the camera picture.
+  var cameraCutout: Bool? = nil
+  var duck: DuckSpec? = nil
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -507,6 +882,12 @@ struct ExportRequest: Hashable, CustomStringConvertible {
     let background: BackgroundSpec? = nilOrValue(pigeonVar_list[12])
     let sourceZoom: [ZoomKeySpec]? = nilOrValue(pigeonVar_list[13])
     let cameraZoom: [ZoomKeySpec]? = nilOrValue(pigeonVar_list[14])
+    let overlays: [OverlaySpec]? = nilOrValue(pigeonVar_list[15])
+    let captions: CaptionsSpec? = nilOrValue(pigeonVar_list[16])
+    let sourceAdjust: AdjustSpec? = nilOrValue(pigeonVar_list[17])
+    let cameraAdjust: AdjustSpec? = nilOrValue(pigeonVar_list[18])
+    let cameraCutout: Bool? = nilOrValue(pigeonVar_list[19])
+    let duck: DuckSpec? = nilOrValue(pigeonVar_list[20])
 
     return ExportRequest(
       sourcePath: sourcePath,
@@ -523,7 +904,13 @@ struct ExportRequest: Hashable, CustomStringConvertible {
       clips: clips,
       background: background,
       sourceZoom: sourceZoom,
-      cameraZoom: cameraZoom
+      cameraZoom: cameraZoom,
+      overlays: overlays,
+      captions: captions,
+      sourceAdjust: sourceAdjust,
+      cameraAdjust: cameraAdjust,
+      cameraCutout: cameraCutout,
+      duck: duck
     )
   }
   func toList() -> [Any?] {
@@ -543,13 +930,19 @@ struct ExportRequest: Hashable, CustomStringConvertible {
       background,
       sourceZoom,
       cameraZoom,
+      overlays,
+      captions,
+      sourceAdjust,
+      cameraAdjust,
+      cameraCutout,
+      duck,
     ]
   }
   static func == (lhs: ExportRequest, rhs: ExportRequest) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return MessagesPigeonInternal.deepEquals(lhs.sourcePath, rhs.sourcePath) && MessagesPigeonInternal.deepEquals(lhs.cameraPath, rhs.cameraPath) && MessagesPigeonInternal.deepEquals(lhs.outputPath, rhs.outputPath) && MessagesPigeonInternal.deepEquals(lhs.width, rhs.width) && MessagesPigeonInternal.deepEquals(lhs.height, rhs.height) && MessagesPigeonInternal.deepEquals(lhs.fps, rhs.fps) && MessagesPigeonInternal.deepEquals(lhs.panes, rhs.panes) && MessagesPigeonInternal.deepEquals(lhs.segments, rhs.segments) && MessagesPigeonInternal.deepEquals(lhs.sourceVolume, rhs.sourceVolume) && MessagesPigeonInternal.deepEquals(lhs.micVolume, rhs.micVolume) && MessagesPigeonInternal.deepEquals(lhs.sourceIsImage, rhs.sourceIsImage) && MessagesPigeonInternal.deepEquals(lhs.clips, rhs.clips) && MessagesPigeonInternal.deepEquals(lhs.background, rhs.background) && MessagesPigeonInternal.deepEquals(lhs.sourceZoom, rhs.sourceZoom) && MessagesPigeonInternal.deepEquals(lhs.cameraZoom, rhs.cameraZoom)
+    return MessagesPigeonInternal.deepEquals(lhs.sourcePath, rhs.sourcePath) && MessagesPigeonInternal.deepEquals(lhs.cameraPath, rhs.cameraPath) && MessagesPigeonInternal.deepEquals(lhs.outputPath, rhs.outputPath) && MessagesPigeonInternal.deepEquals(lhs.width, rhs.width) && MessagesPigeonInternal.deepEquals(lhs.height, rhs.height) && MessagesPigeonInternal.deepEquals(lhs.fps, rhs.fps) && MessagesPigeonInternal.deepEquals(lhs.panes, rhs.panes) && MessagesPigeonInternal.deepEquals(lhs.segments, rhs.segments) && MessagesPigeonInternal.deepEquals(lhs.sourceVolume, rhs.sourceVolume) && MessagesPigeonInternal.deepEquals(lhs.micVolume, rhs.micVolume) && MessagesPigeonInternal.deepEquals(lhs.sourceIsImage, rhs.sourceIsImage) && MessagesPigeonInternal.deepEquals(lhs.clips, rhs.clips) && MessagesPigeonInternal.deepEquals(lhs.background, rhs.background) && MessagesPigeonInternal.deepEquals(lhs.sourceZoom, rhs.sourceZoom) && MessagesPigeonInternal.deepEquals(lhs.cameraZoom, rhs.cameraZoom) && MessagesPigeonInternal.deepEquals(lhs.overlays, rhs.overlays) && MessagesPigeonInternal.deepEquals(lhs.captions, rhs.captions) && MessagesPigeonInternal.deepEquals(lhs.sourceAdjust, rhs.sourceAdjust) && MessagesPigeonInternal.deepEquals(lhs.cameraAdjust, rhs.cameraAdjust) && MessagesPigeonInternal.deepEquals(lhs.cameraCutout, rhs.cameraCutout) && MessagesPigeonInternal.deepEquals(lhs.duck, rhs.duck)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -569,10 +962,16 @@ struct ExportRequest: Hashable, CustomStringConvertible {
     MessagesPigeonInternal.deepHash(value: background, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: sourceZoom, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: cameraZoom, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: overlays, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: captions, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: sourceAdjust, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: cameraAdjust, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: cameraCutout, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: duck, hasher: &hasher)
   }
 
   public var description: String {
-    return "ExportRequest(sourcePath: \(String(describing: sourcePath)), cameraPath: \(String(describing: cameraPath)), outputPath: \(String(describing: outputPath)), width: \(String(describing: width)), height: \(String(describing: height)), fps: \(String(describing: fps)), panes: \(String(describing: panes)), segments: \(String(describing: segments)), sourceVolume: \(String(describing: sourceVolume)), micVolume: \(String(describing: micVolume)), sourceIsImage: \(String(describing: sourceIsImage)), clips: \(String(describing: clips)), background: \(String(describing: background)), sourceZoom: \(String(describing: sourceZoom)), cameraZoom: \(String(describing: cameraZoom)))"
+    return "ExportRequest(sourcePath: \(String(describing: sourcePath)), cameraPath: \(String(describing: cameraPath)), outputPath: \(String(describing: outputPath)), width: \(String(describing: width)), height: \(String(describing: height)), fps: \(String(describing: fps)), panes: \(String(describing: panes)), segments: \(String(describing: segments)), sourceVolume: \(String(describing: sourceVolume)), micVolume: \(String(describing: micVolume)), sourceIsImage: \(String(describing: sourceIsImage)), clips: \(String(describing: clips)), background: \(String(describing: background)), sourceZoom: \(String(describing: sourceZoom)), cameraZoom: \(String(describing: cameraZoom)), overlays: \(String(describing: overlays)), captions: \(String(describing: captions)), sourceAdjust: \(String(describing: sourceAdjust)), cameraAdjust: \(String(describing: cameraAdjust)), cameraCutout: \(String(describing: cameraCutout)), duck: \(String(describing: duck)))"
   }
 }
 
@@ -641,18 +1040,48 @@ private class MessagesPigeonCodecReader: FlutterStandardReader {
       }
       return nil
     case 130:
-      return PaneSpec.fromList(self.readValue() as! [Any?])
+      let enumResultAsInt: Int? = nilOrValue(self.readValue() as! Int?)
+      if let enumResultAsInt = enumResultAsInt {
+        return OverlayKind(rawValue: enumResultAsInt)
+      }
+      return nil
     case 131:
-      return SegmentSpec.fromList(self.readValue() as! [Any?])
+      let enumResultAsInt: Int? = nilOrValue(self.readValue() as! Int?)
+      if let enumResultAsInt = enumResultAsInt {
+        return OverlayTextStyle(rawValue: enumResultAsInt)
+      }
+      return nil
     case 132:
-      return ClipSpec.fromList(self.readValue() as! [Any?])
+      let enumResultAsInt: Int? = nilOrValue(self.readValue() as! Int?)
+      if let enumResultAsInt = enumResultAsInt {
+        return CaptionStyleKind(rawValue: enumResultAsInt)
+      }
+      return nil
     case 133:
-      return BackgroundSpec.fromList(self.readValue() as! [Any?])
+      return PaneSpec.fromList(self.readValue() as! [Any?])
     case 134:
-      return ZoomKeySpec.fromList(self.readValue() as! [Any?])
+      return SegmentSpec.fromList(self.readValue() as! [Any?])
     case 135:
-      return ExportRequest.fromList(self.readValue() as! [Any?])
+      return ClipSpec.fromList(self.readValue() as! [Any?])
     case 136:
+      return BackgroundSpec.fromList(self.readValue() as! [Any?])
+    case 137:
+      return ZoomKeySpec.fromList(self.readValue() as! [Any?])
+    case 138:
+      return OverlaySpec.fromList(self.readValue() as! [Any?])
+    case 139:
+      return CaptionWordSpec.fromList(self.readValue() as! [Any?])
+    case 140:
+      return CaptionCueSpec.fromList(self.readValue() as! [Any?])
+    case 141:
+      return CaptionsSpec.fromList(self.readValue() as! [Any?])
+    case 142:
+      return AdjustSpec.fromList(self.readValue() as! [Any?])
+    case 143:
+      return DuckSpec.fromList(self.readValue() as! [Any?])
+    case 144:
+      return ExportRequest.fromList(self.readValue() as! [Any?])
+    case 145:
       return MediaInfo.fromList(self.readValue() as! [Any?])
     default:
       return super.readValue(ofType: type)
@@ -665,26 +1094,53 @@ private class MessagesPigeonCodecWriter: FlutterStandardWriter {
     if let value = value as? PaneContent {
       super.writeByte(129)
       super.writeValue(value.rawValue)
-    } else if let value = value as? PaneSpec {
+    } else if let value = value as? OverlayKind {
       super.writeByte(130)
-      super.writeValue(value.toList())
-    } else if let value = value as? SegmentSpec {
+      super.writeValue(value.rawValue)
+    } else if let value = value as? OverlayTextStyle {
       super.writeByte(131)
-      super.writeValue(value.toList())
-    } else if let value = value as? ClipSpec {
+      super.writeValue(value.rawValue)
+    } else if let value = value as? CaptionStyleKind {
       super.writeByte(132)
-      super.writeValue(value.toList())
-    } else if let value = value as? BackgroundSpec {
+      super.writeValue(value.rawValue)
+    } else if let value = value as? PaneSpec {
       super.writeByte(133)
       super.writeValue(value.toList())
-    } else if let value = value as? ZoomKeySpec {
+    } else if let value = value as? SegmentSpec {
       super.writeByte(134)
       super.writeValue(value.toList())
-    } else if let value = value as? ExportRequest {
+    } else if let value = value as? ClipSpec {
       super.writeByte(135)
       super.writeValue(value.toList())
-    } else if let value = value as? MediaInfo {
+    } else if let value = value as? BackgroundSpec {
       super.writeByte(136)
+      super.writeValue(value.toList())
+    } else if let value = value as? ZoomKeySpec {
+      super.writeByte(137)
+      super.writeValue(value.toList())
+    } else if let value = value as? OverlaySpec {
+      super.writeByte(138)
+      super.writeValue(value.toList())
+    } else if let value = value as? CaptionWordSpec {
+      super.writeByte(139)
+      super.writeValue(value.toList())
+    } else if let value = value as? CaptionCueSpec {
+      super.writeByte(140)
+      super.writeValue(value.toList())
+    } else if let value = value as? CaptionsSpec {
+      super.writeByte(141)
+      super.writeValue(value.toList())
+    } else if let value = value as? AdjustSpec {
+      super.writeByte(142)
+      super.writeValue(value.toList())
+    } else if let value = value as? DuckSpec {
+      super.writeByte(143)
+      super.writeValue(value.toList())
+    } else if let value = value as? ExportRequest {
+      super.writeByte(144)
+      super.writeValue(value.toList())
+    } else if let value = value as? MediaInfo {
+      super.writeByte(145)
       super.writeValue(value.toList())
     } else {
       super.writeValue(value)
@@ -729,6 +1185,9 @@ protocol ComposerHostApi {
   /// Output-clock seconds. Rapid calls are merged, so scrubbing stays smooth.
   func previewSeek(previewId: Int64, positionSec: Double) throws
   func disposePreview(previewId: Int64) throws
+  /// Transcribes the speech in [path] on this device. [localeId] null means the device's
+  /// language. Errors: not_allowed, unsupported_language, no_sound, failed.
+  func transcribe(path: String, localeId: String?) async throws -> [CaptionWordSpec]
   /// Writes the image at [path] (JPEG, HEIC, PNG...) to [outputPath] as an upright JPEG whose
   /// longer side is at most [maxSide], and returns its size.
   func importImage(path: String, outputPath: String, maxSide: Int64) async throws -> MediaInfo
@@ -939,6 +1398,26 @@ class ComposerHostApiSetup {
       }
     } else {
       disposePreviewChannel.setMessageHandler(nil)
+    }
+    /// Transcribes the speech in [path] on this device. [localeId] null means the device's
+    /// language. Errors: not_allowed, unsupported_language, no_sound, failed.
+    let transcribeChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.transcribe\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      transcribeChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let pathArg = args[0] as! String
+        let localeIdArg: String? = nilOrValue(args[1])
+        Task { @MainActor in
+          do {
+            let result = try await api.transcribe(path: pathArg, localeId: localeIdArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      transcribeChannel.setMessageHandler(nil)
     }
     /// Writes the image at [path] (JPEG, HEIC, PNG...) to [outputPath] as an upright JPEG whose
     /// longer side is at most [maxSide], and returns its size.

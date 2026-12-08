@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/models/overlays.dart';
 import '../../core/models/take_edit.dart';
 import '../../core/timeline.dart';
 import '../common/format.dart';
@@ -41,6 +42,10 @@ class EditorTimeline extends StatefulWidget {
     required this.onSelectClip,
     required this.onTrimStart,
     required this.onTrimEnd,
+    this.cues = const [],
+    this.overlays = const [],
+    this.selectedOverlay,
+    this.onSelectOverlay,
   });
 
   /// Kept clips (take clock), in order.
@@ -71,6 +76,12 @@ class EditorTimeline extends StatefulWidget {
   /// A trim finished: clip index, edge and the new take time of that edge.
   final void Function(int clip, TrimEdge edge, double takeTime) onTrimEnd;
 
+  /// Captions shown (take clock).
+  final List<CaptionCue> cues;
+  final List<OverlayItem> overlays;
+  final String? selectedOverlay;
+  final ValueChanged<String?>? onSelectOverlay;
+
   @override
   State<EditorTimeline> createState() => _EditorTimelineState();
 }
@@ -80,6 +91,9 @@ class _EditorTimelineState extends State<EditorTimeline> {
   static const double _videoH = 26;
   static const double _cameraH = 54;
   static const double _zoomH = 16;
+  static const double _captionH = 16;
+  static const double _rowH = 18;
+  static const int _maxRows = 3;
   static const double _gap = 6;
   static const double _minPps = 6;
   static const double _maxPps = 240;
@@ -106,6 +120,16 @@ class _EditorTimelineState extends State<EditorTimeline> {
 
   List<double> get _starts => clipOutputStarts(widget.clips);
   double get _duration => outputDuration(widget.clips);
+
+  // Lanes below the camera, top to bottom: captions, overlays, zoom keys.
+  double get _belowCamera => _rulerH + _videoH + _gap + _cameraH + _gap;
+  double get _captionsTop => _belowCamera;
+  double get _captionsSpace => widget.cues.isEmpty ? 0 : _captionH + _gap;
+  double get _overlaysTop => _captionsTop + _captionsSpace;
+  List<int> get _rows => [for (final r in overlayRows(widget.overlays)) math.min(r, _maxRows - 1)];
+  int get _rowCount => widget.overlays.isEmpty ? 0 : _rows.reduce(math.max) + 1;
+  double get _overlaysSpace => _rowCount == 0 ? 0 : _rowCount * _rowH + _gap;
+  double get _zoomTop => _overlaysTop + _overlaysSpace;
 
   @override
   void didUpdateWidget(EditorTimeline old) {
@@ -170,6 +194,19 @@ class _EditorTimelineState extends State<EditorTimeline> {
     if (_pointers.length < 2) _pinchStartDistance = null;
   }
 
+  String? _overlayAt(double x, int row) {
+    final t = x / _pps;
+    final rows = _rows;
+    for (var i = widget.overlays.length - 1; i >= 0; i--) {
+      final o = widget.overlays[i];
+      if (rows[i] != row) continue;
+      final start = takeToOutput(widget.clips, o.start);
+      final end = math.max(start + 0.3, takeToOutput(widget.clips, o.end));
+      if (t >= start && t <= end) return o.id;
+    }
+    return null;
+  }
+
   int? _clipAtX(double x) {
     final t = x / _pps;
     final starts = _starts;
@@ -188,7 +225,7 @@ class _EditorTimelineState extends State<EditorTimeline> {
       builder: (context, box) {
         final half = box.maxWidth / 2;
         final contentW = _duration * _pps;
-        const height = _rulerH + _videoH + _gap + _cameraH + _gap + _zoomH;
+        final height = _zoomTop + _zoomH;
         _follow();
         return SizedBox(
           height: height,
@@ -217,9 +254,16 @@ class _EditorTimelineState extends State<EditorTimeline> {
                         behavior: HitTestBehavior.opaque,
                         onTapUp: (d) {
                           final y = d.localPosition.dy;
+                          final x = d.localPosition.dx - _margin;
+                          if (y >= _overlaysTop && y < _overlaysTop + _rowCount * _rowH) {
+                            final row = ((y - _overlaysTop) / _rowH).floor();
+                            final hit = _overlayAt(x, row);
+                            widget.onSelectOverlay?.call(hit == widget.selectedOverlay ? null : hit);
+                            return;
+                          }
                           const top = _rulerH + _videoH + _gap;
                           final onCamera = y >= top && y <= top + _cameraH;
-                          final i = onCamera ? _clipAtX(d.localPosition.dx - _margin) : null;
+                          final i = onCamera ? _clipAtX(x) : null;
                           widget.onSelectClip(i == widget.selectedClip ? null : i);
                         },
                         child: Stack(
@@ -247,6 +291,25 @@ class _EditorTimelineState extends State<EditorTimeline> {
                                   gap: _gap,
                                   cameraH: _cameraH,
                                   zoomH: _zoomH,
+                                  zoomTop: _zoomTop,
+                                  cues: [
+                                    for (final c in widget.cues)
+                                      (takeToOutput(widget.clips, c.start), takeToOutput(widget.clips, c.end), c.text),
+                                  ],
+                                  captionsTop: _captionsTop,
+                                  captionH: _captionH,
+                                  bars: [
+                                    for (var i = 0; i < widget.overlays.length; i++)
+                                      _Bar(
+                                        takeToOutput(widget.clips, widget.overlays[i].start),
+                                        takeToOutput(widget.clips, widget.overlays[i].end),
+                                        _rows[i],
+                                        widget.overlays[i],
+                                        widget.overlays[i].id == widget.selectedOverlay,
+                                      ),
+                                  ],
+                                  overlaysTop: _overlaysTop,
+                                  rowH: _rowH,
                                 ),
                               ),
                             ),
@@ -274,6 +337,18 @@ class _EditorTimelineState extends State<EditorTimeline> {
                 top: _rulerH + _videoH + _gap + _cameraH / 2 - 8,
                 child: Icon(Icons.person_outline, size: 16, color: Colors.white38),
               ),
+              if (widget.cues.isNotEmpty)
+                Positioned(
+                  left: 8,
+                  top: _captionsTop,
+                  child: const Icon(Icons.subtitles_outlined, size: 15, color: Colors.white38),
+                ),
+              if (_rowCount > 0)
+                Positioned(
+                  left: 8,
+                  top: _overlaysTop + 1,
+                  child: const Icon(Icons.layers_outlined, size: 15, color: Colors.white38),
+                ),
               Positioned(
                 left: half - 1,
                 top: 0,
@@ -468,7 +543,24 @@ class _LanesPainter extends CustomPainter {
     required this.gap,
     required this.cameraH,
     required this.zoomH,
+    required this.zoomTop,
+    required this.cues,
+    required this.captionsTop,
+    required this.captionH,
+    required this.bars,
+    required this.overlaysTop,
+    required this.rowH,
   });
+
+  final double zoomTop;
+
+  /// (output start, output end, text)
+  final List<(double, double, String)> cues;
+  final double captionsTop;
+  final double captionH;
+  final List<_Bar> bars;
+  final double overlaysTop;
+  final double rowH;
 
   final double duration;
   final double pps;
@@ -487,11 +579,75 @@ class _LanesPainter extends CustomPainter {
   static const sourceKeyColor = Color(0xFFFFB74D);
   static const cameraKeyColor = Color(0xFF4DD0E1);
 
+  static const _textColor = Color(0xFF8E6BE8);
+  static const _imageColor = Color(0xFF2FA7A0);
+  static const _videoColor = Color(0xFFE0883A);
+
   @override
   void paint(Canvas canvas, Size size) {
     _ruler(canvas);
     _video(canvas);
+    _captions(canvas);
+    _overlays(canvas);
     _keys(canvas);
+  }
+
+  void _captions(Canvas canvas) {
+    for (final (start, end, text) in cues) {
+      final rect = Rect.fromLTWH(start * pps + 0.5, captionsTop, math.max(2, (end - start) * pps - 1), captionH);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(3)),
+        Paint()..color = const Color(0xFF44444E),
+      );
+      if (rect.width > 24) {
+        canvas.save();
+        canvas.clipRect(rect.deflate(2));
+        (TextPainter(
+          text: TextSpan(text: text, style: const TextStyle(fontSize: 9, color: Colors.white70)),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+        )..layout()).paint(canvas, Offset(rect.left + 4, rect.top + 2));
+        canvas.restore();
+      }
+    }
+  }
+
+  void _overlays(Canvas canvas) {
+    for (final b in bars) {
+      final top = overlaysTop + b.row * rowH;
+      final rect = Rect.fromLTWH(b.start * pps + 0.5, top + 1, math.max(8, (b.end - b.start) * pps - 1), rowH - 2);
+      final color = switch (b.item.type) {
+        OverlayType.text => _textColor,
+        OverlayType.image => _imageColor,
+        OverlayType.video => _videoColor,
+      };
+      final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(4));
+      canvas.drawRRect(rrect, Paint()..color = color.withValues(alpha: 0.85));
+      if (b.selected) {
+        canvas.drawRRect(
+          rrect,
+          Paint()
+            ..color = Colors.white
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2,
+        );
+      }
+      final label = switch (b.item.type) {
+        OverlayType.text => b.item.text,
+        OverlayType.image => 'Picture',
+        OverlayType.video => 'Video',
+      };
+      if (rect.width > 20) {
+        canvas.save();
+        canvas.clipRect(rect.deflate(2));
+        (TextPainter(
+          text: TextSpan(text: label, style: const TextStyle(fontSize: 10, color: Colors.white)),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+        )..layout()).paint(canvas, Offset(rect.left + 5, rect.top + 2));
+        canvas.restore();
+      }
+    }
   }
 
   void _ruler(Canvas canvas) {
@@ -543,7 +699,7 @@ class _LanesPainter extends CustomPainter {
   }
 
   void _keys(Canvas canvas) {
-    final cy = rulerH + videoH + gap + cameraH + gap + zoomH / 2;
+    final cy = zoomTop + zoomH / 2;
     void diamond(double t, Color color) {
       final c = Offset(t * pps, cy);
       final path = Path()
@@ -570,21 +726,18 @@ class _LanesPainter extends CustomPainter {
     )..layout()).paint(canvas, at);
   }
 
+  // Cheap to draw, and its inputs change with every frame of playback.
   @override
-  bool shouldRepaint(_LanesPainter old) =>
-      old.duration != duration ||
-      old.pps != pps ||
-      old.pieces != pieces ||
-      old.sourceIsImage != sourceIsImage ||
-      old.sourceKeys.length != sourceKeys.length ||
-      old.cameraKeys.length != cameraKeys.length ||
-      !_same(old.sourceKeys, sourceKeys) ||
-      !_same(old.cameraKeys, cameraKeys);
+  bool shouldRepaint(_LanesPainter old) => true;
+}
 
-  static bool _same(List<double> a, List<double> b) {
-    for (var i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) return false;
-    }
-    return true;
-  }
+/// An overlay's bar on the timeline (output clock).
+class _Bar {
+  const _Bar(this.start, this.end, this.row, this.item, this.selected);
+
+  final double start;
+  final double end;
+  final int row;
+  final OverlayItem item;
+  final bool selected;
 }

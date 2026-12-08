@@ -78,6 +78,109 @@ class ZoomKeySpec {
   double cy;
 }
 
+enum OverlayKind { text, image, video }
+
+enum OverlayTextStyle { plain, box, outline }
+
+/// Text, a picture or a video over the frame from [start] to [end] (take clock).
+class OverlaySpec {
+  OverlaySpec({
+    required this.id,
+    required this.kind,
+    required this.start,
+    required this.end,
+    required this.cx,
+    required this.cy,
+    required this.size,
+    required this.opacity,
+    required this.text,
+    required this.textStyle,
+    required this.color,
+    required this.path,
+  });
+  String id;
+  OverlayKind kind;
+  double start;
+  double end;
+
+  /// Centre, normalized, origin top-left.
+  double cx;
+  double cy;
+
+  /// Text: font size as a share of the shorter side. Picture or video: width as a share of
+  /// the frame width.
+  double size;
+  double opacity;
+  String text;
+  OverlayTextStyle textStyle;
+
+  /// 0xRRGGBB.
+  int color;
+
+  /// Picture or video file.
+  String path;
+}
+
+class CaptionWordSpec {
+  CaptionWordSpec({required this.text, required this.start, required this.end});
+  String text;
+  double start;
+  double end;
+}
+
+class CaptionCueSpec {
+  CaptionCueSpec({required this.start, required this.end, required this.text, required this.words});
+  double start;
+  double end;
+  String text;
+  List<CaptionWordSpec> words;
+}
+
+enum CaptionStyleKind { classic, bold, highlight }
+
+class CaptionsSpec {
+  CaptionsSpec({
+    required this.cues,
+    required this.style,
+    required this.cy,
+    required this.size,
+    required this.highlightColor,
+  });
+  List<CaptionCueSpec> cues;
+  CaptionStyleKind style;
+
+  /// Centre, normalized from the top.
+  double cy;
+
+  /// Font size as a share of the shorter side.
+  double size;
+
+  /// 0xRRGGBB.
+  int highlightColor;
+}
+
+/// Brightness -1..1, contrast and saturation 0..2 (1 = unchanged), warmth -1..1.
+class AdjustSpec {
+  AdjustSpec({
+    required this.brightness,
+    required this.contrast,
+    required this.saturation,
+    required this.warmth,
+  });
+  double brightness;
+  double contrast;
+  double saturation;
+  double warmth;
+}
+
+/// Lowers the source to [level] of its volume between starts[i] and ends[i] (take clock).
+class DuckSpec {
+  DuckSpec({required this.starts, required this.ends, required this.level});
+  List<double> starts;
+  List<double> ends;
+  double level;
+}
+
 class ExportRequest {
   ExportRequest({
     required this.sourcePath,
@@ -95,6 +198,12 @@ class ExportRequest {
     this.background,
     this.sourceZoom,
     this.cameraZoom,
+    this.overlays,
+    this.captions,
+    this.sourceAdjust,
+    this.cameraAdjust,
+    this.cameraCutout,
+    this.duck,
   });
   String sourcePath;
   String cameraPath;
@@ -119,6 +228,16 @@ class ExportRequest {
   /// Zoom keyframes for each picture, on the take clock. Null or empty: no zoom.
   List<ZoomKeySpec>? sourceZoom;
   List<ZoomKeySpec>? cameraZoom;
+
+  /// Drawn over the windows in order; captions go on top.
+  List<OverlaySpec>? overlays;
+  CaptionsSpec? captions;
+  AdjustSpec? sourceAdjust;
+  AdjustSpec? cameraAdjust;
+
+  /// Cut the person out of the camera picture.
+  bool? cameraCutout;
+  DuckSpec? duck;
 }
 
 class MediaInfo {
@@ -176,6 +295,11 @@ abstract class ComposerHostApi {
   void previewSeek(int previewId, double positionSec);
 
   void disposePreview(int previewId);
+
+  /// Transcribes the speech in [path] on this device. [localeId] null means the device's
+  /// language. Errors: not_allowed, unsupported_language, no_sound, failed.
+  @async
+  List<CaptionWordSpec> transcribe(String path, String? localeId);
 
   /// Writes the image at [path] (JPEG, HEIC, PNG...) to [outputPath] as an upright JPEG whose
   /// longer side is at most [maxSide], and returns its size.
