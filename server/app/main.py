@@ -10,12 +10,13 @@ from typing import Literal
 
 import yt_dlp
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, Response, status
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 from pydantic import BaseModel
 
 from .cleanup import CleanupThread, wipe_orphans
 from .config import Settings, ensure_tool_path, load_settings
 from .jobs import DownloadFn, JobManager
+from .legal import HOME, PRIVACY, TERMS
 from .media import have_ffmpeg
 from .social import SocialError, app_redirect, meta_token, tiktok_refresh, tiktok_token
 from .ytdlp_service import BadURLError, ResolveError, Resolver, download_video, validate_url
@@ -154,6 +155,25 @@ def create_app(settings: Settings | None = None, *, resolver: Resolver | None = 
     @private.post("/social/tiktok/refresh")
     def tiktok_renew(body: RefreshRequest) -> dict:
         return social_call(tiktok_refresh, body.refresh_token)
+
+    # Public pages that platforms (TikTok, Meta, Google) ask apps to link to.
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    def home() -> str:
+        return HOME
+
+    @app.get("/tiktok{code}.txt", response_class=PlainTextResponse, include_in_schema=False)
+    def tiktok_site_verification(code: str) -> str:
+        if code not in social.tiktok_site_codes:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
+        return f"tiktok-developers-site-verification={code}"
+
+    @app.get("/privacy", response_class=HTMLResponse, include_in_schema=False)
+    def privacy() -> str:
+        return PRIVACY
+
+    @app.get("/terms", response_class=HTMLResponse, include_in_schema=False)
+    def terms() -> str:
+        return TERMS
 
     @app.get("/oauth/callback", include_in_schema=False)
     def oauth_callback(request: Request) -> RedirectResponse:

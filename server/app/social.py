@@ -35,6 +35,8 @@ class SocialSettings:
     tiktok_client_secret: str = ""
     x_client_id: str = ""
     google_ios_client_id: str = ""
+    # TikTok checks URL ownership with a file at /tiktok<code>.txt; the codes, comma-separated.
+    tiktok_site_codes: tuple[str, ...] = ()
 
     @property
     def redirect_uri(self) -> str:
@@ -69,6 +71,7 @@ def load_social(env: dict[str, str]) -> SocialSettings:
         tiktok_client_secret=get("RS_TIKTOK_CLIENT_SECRET"),
         x_client_id=get("RS_X_CLIENT_ID"),
         google_ios_client_id=get("RS_GOOGLE_IOS_CLIENT_ID"),
+        tiktok_site_codes=tuple(c.strip() for c in get("RS_TIKTOK_SITE_VERIFICATION").split(",") if c.strip()),
     )
 
 
