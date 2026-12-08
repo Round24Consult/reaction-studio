@@ -1,0 +1,267 @@
+// Drives the editor on a simulator or device: the live preview, play and scrub, split and
+// delete, background, zoom, undo, then an export with those edits.
+//
+//   flutter test integration_test/editor_flow_test.dart -d <simulator-id> \
+//     --dart-define=FIXTURE_DIR=/abs/path
+//
+// FIXTURE_DIR must hold source.mp4 (landscape, 20 s, with sound) and camera.mp4 (portrait,
+// 20 s, with sound). The test builds a library in FIXTURE_DIR/docs; the export lands there too.
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:reaction_composer/reaction_composer.dart';
+import 'package:reaction_studio/app/theme.dart';
+import 'package:reaction_studio/core/models/export_preset.dart';
+import 'package:reaction_studio/core/models/reaction_project.dart';
+import 'package:reaction_studio/core/models/source_item.dart';
+import 'package:reaction_studio/core/models/take_edit.dart';
+import 'package:reaction_studio/core/models/timeline_event.dart';
+import 'package:reaction_studio/core/providers.dart';
+import 'package:reaction_studio/core/services/app_paths.dart';
+import 'package:reaction_studio/core/services/library_store.dart';
+import 'package:reaction_studio/features/editor/editor_screen.dart';
+import 'package:reaction_studio/features/editor/editor_timeline.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const fixtureDir = String.fromEnvironment('FIXTURE_DIR');
+
+/// Pumps frames until [done] holds, or fails after [timeout].
+Future<void> pumpUntil(
+  WidgetTester tester,
+  bool Function() done, {
+  Duration timeout = const Duration(seconds: 20),
+  String reason = '',
+}) async {
+  final end = DateTime.now().add(timeout);
+  while (!done()) {
+    if (DateTime.now().isAfter(end)) fail('timed out waiting: $reason');
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+Future<void> pause(WidgetTester tester, int ms) async {
+  final end = DateTime.now().add(Duration(milliseconds: ms));
+  while (DateTime.now().isBefore(end)) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('edit a take and export it', (tester) async {
+    expect(fixtureDir, isNotEmpty, reason: 'pass --dart-define=FIXTURE_DIR=...');
+    final semantics = tester.ensureSemantics();
+    final docs = Directory('$fixtureDir/docs');
+    if (docs.existsSync()) docs.deleteSync(recursive: true);
+    final paths = AppPaths(docs.path);
+    Directory(paths.sourcesDir).createSync(recursive: true);
+    Directory(paths.projectDir('p1')).createSync(recursive: true);
+    File('$fixtureDir/source.mp4').copySync(paths.abs('sources/s1.mp4'));
+    File('$fixtureDir/camera.mp4').copySync(paths.abs('projects/p1/camera.mp4'));
+
+    final project = ReactionProject(
+      id: 'p1',
+      createdAt: DateTime.now(),
+      sourceId: 's1',
+      sourceFile: 'sources/s1.mp4',
+      sourceTitle: 'Editor test',
+      sourceDuration: 20,
+      sourceWidth: 1280,
+      sourceHeight: 720,
+      sourceFps: 30,
+      cameraFile: 'projects/p1/camera.mp4',
+      cameraDuration: 20,
+      events: const [
+        TimelineEvent(0, TimelineEventType.play, 0),
+        TimelineEvent(6, TimelineEventType.pause, 6),
+        TimelineEvent(9, TimelineEventType.play, 6),
+      ],
+      aspect: AspectPreset.portrait916,
+      layouts: const {},
+    );
+    final source = SourceItem(
+      id: 's1',
+      title: 'Editor test',
+      file: 'sources/s1.mp4',
+      thumbFile: 'sources/s1.mp4',
+      duration: 20,
+      width: 1280,
+      height: 720,
+      fps: 30,
+      origin: 'files',
+      createdAt: DateTime.now(),
+    );
+    final store = LibraryStore(paths);
+    await store.save(LibraryData(sources: [source], projects: [project]));
+    Future<ReactionProject> saved() async => (await store.load()).project('p1')!;
+
+    final prefs = await SharedPreferences.getInstance();
+    final router = GoRouter(
+      initialLocation: '/export/p1',
+      routes: [
+        GoRoute(
+          path: '/',
+          builder: (context, state) => const Scaffold(body: Text('library')),
+          routes: [
+            GoRoute(
+              path: 'export/:projectId',
+              builder: (context, state) => EditorScreen(projectId: state.pathParameters['projectId']!),
+            ),
+            GoRoute(
+              path: 'player',
+              builder: (context, state) => const Scaffold(body: Text('player')),
+            ),
+          ],
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appPathsProvider.overrideWithValue(paths),
+          prefsProvider.overrideWithValue(prefs),
+        ],
+        child: MaterialApp.router(theme: buildTheme(), routerConfig: router),
+      ),
+    );
+
+    // The preview starts and draws into a texture.
+    await pumpUntil(tester, () => find.byType(Texture).evaluate().isNotEmpty, reason: 'preview');
+    await pumpUntil(
+      tester,
+      () => find.textContaining('/ 0:20').evaluate().isNotEmpty,
+      reason: 'duration 0:20',
+    );
+    // ignore: avoid_print
+    print('STEP preview shown');
+    await pause(tester, 2500);
+
+    // Play for a moment, then pause: the clock moves.
+    await tester.tap(find.byTooltip('Play'));
+    await pause(tester, 1800);
+    await tester.tap(find.byTooltip('Pause'));
+    await pause(tester, 300);
+    expect(find.textContaining('0:00 /'), findsNothing, reason: 'playback moved the clock');
+    // ignore: avoid_print
+    print('STEP played');
+
+    // Scrub to about 8 s by dragging the timeline.
+    final timeline = find.byType(EditorTimeline);
+    final box = tester.getRect(timeline);
+    await tester.timedDragFrom(
+      Offset(box.center.dx + 100, box.top + 60),
+      const Offset(-200, 0),
+      const Duration(milliseconds: 600),
+    );
+    await pause(tester, 800);
+    // ignore: avoid_print
+    print('STEP scrubbed');
+
+    // Split at the playhead, select the part after it and delete it.
+    await tester.tap(find.text('Split'));
+    await pause(tester, 1200);
+    var p = await saved();
+    expect(p.edit.clips.length, 2, reason: 'split saved');
+    final splitAt = p.edit.clips.first.end;
+    expect(splitAt, greaterThan(2));
+    await tester.tapAt(Offset(box.center.dx + 30, box.top + 79));
+    await pause(tester, 300);
+    await tester.tap(find.text('Delete'));
+    await pause(tester, 1500);
+    p = await saved();
+    expect(p.edit.clips, [TakeClip(0, splitAt)], reason: 'second part deleted');
+    // ignore: avoid_print
+    print('STEP split and deleted, kept 0-${splitAt.toStringAsFixed(2)}');
+
+    // Trim: select the clip and drag its end (now under the playhead) back about 1 s (40 px/s).
+    await tester.tapAt(Offset(box.center.dx - 60, box.top + 79));
+    await pause(tester, 300);
+    expect(find.text('Delete'), findsOneWidget, reason: 'clip selected');
+    await tester.timedDragFrom(
+      tester.getCenter(find.bySemanticsLabel('Trim the end')),
+      const Offset(-40, 0),
+      const Duration(milliseconds: 500),
+    );
+    await pause(tester, 1500);
+    p = await saved();
+    final keptEnd = p.edit.clips.single.end;
+    expect(keptEnd, closeTo(splitAt - 1, 0.25), reason: 'trimmed about a second off the end');
+    await tester.tap(find.text('Done'));
+    await pause(tester, 300);
+    // ignore: avoid_print
+    print('STEP trimmed to 0-${keptEnd.toStringAsFixed(2)}');
+
+    // Background: orange, with spacing.
+    await tester.tap(find.text('Background'));
+    await pause(tester, 300);
+    await tester.tap(find.bySemanticsLabel('Colour').at(5));
+    await pause(tester, 300);
+    final slider = find.byType(Slider).first;
+    await tester.tapAt(tester.getCenter(slider));
+    await pause(tester, 1500);
+    p = await saved();
+    expect(p.edit.background.kind, BackgroundKind.color);
+    expect(p.layoutFor(AspectPreset.portrait916).spacing, greaterThan(0));
+    // ignore: avoid_print
+    print('STEP background set');
+    await pause(tester, 1500);
+    await tester.tap(find.byTooltip('Done'));
+    await pause(tester, 300);
+
+    // Zoom: pinch the video out.
+    await tester.tap(find.text('Zoom'));
+    await pause(tester, 300);
+    final preview = tester.getRect(find.byType(Texture));
+    final centre = Offset(preview.center.dx, preview.top + preview.height * 0.25);
+    final a = await tester.startGesture(centre - const Offset(20, 0));
+    final b = await tester.startGesture(centre + const Offset(20, 0), pointer: 7);
+    for (var i = 1; i <= 10; i++) {
+      await a.moveTo(centre - Offset(20.0 + i * 6, 0));
+      await b.moveTo(centre + Offset(20.0 + i * 6, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await a.up();
+    await b.up();
+    await pause(tester, 1500);
+    p = await saved();
+    expect(p.edit.sourceZoom.keys.single.value.scale, greaterThan(1.5), reason: 'pinch zoomed in');
+    // ignore: avoid_print
+    print('STEP zoomed ${p.edit.sourceZoom.keys.single.value}');
+    await pause(tester, 1500);
+
+    // Undo removes the zoom; redo brings it back.
+    await tester.tap(find.byTooltip('Undo'));
+    await pause(tester, 1200);
+    expect((await saved()).edit.sourceZoom.isEmpty, isTrue, reason: 'undo');
+    await tester.tap(find.byTooltip('Redo'));
+    await pause(tester, 1200);
+    expect((await saved()).edit.sourceZoom.isEmpty, isFalse, reason: 'redo');
+    await tester.tap(find.byTooltip('Done'));
+    await pause(tester, 300);
+
+    // Export with the edits.
+    await tester.tap(find.widgetWithText(FilledButton, 'Export'));
+    await pause(tester, 800);
+    await tester.tap(find.textContaining('Export 9:16'));
+    await pumpUntil(
+      tester,
+      () => find.text('player').evaluate().isNotEmpty,
+      timeout: const Duration(seconds: 120),
+      reason: 'export finished',
+    );
+    p = await saved();
+    final out = paths.abs(p.exports.single.file);
+    final info = await ReactionComposer.instance.probe(out);
+    // ignore: avoid_print
+    print('STEP exported ${info.width}x${info.height} ${info.durationSec.toStringAsFixed(2)}s to $out');
+    expect((info.width, info.height), (1080, 1920));
+    expect(info.durationSec, closeTo(keptEnd, 0.15), reason: 'the export has the cut and trim');
+    expect(info.hasAudio, isTrue);
+    semantics.dispose();
+  });
+}

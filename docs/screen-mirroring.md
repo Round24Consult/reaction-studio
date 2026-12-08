@@ -76,7 +76,7 @@ readable size. **Fill** in the studio crops the screen to the window instead of 
 - **"macOS has not allowed RV24 Mirror to record the screen yet."** Turn it on as above. If you
   rebuilt it with ad-hoc signing (no `mirror/Signing.mk`), macOS may ask again after a rebuild.
 - **The picture lags a little.** Expect about 0.1 to 0.3 seconds over Wi-Fi and less over USB. In
-  the export editor, **Sync** moves the screen earlier or later against your voice.
+  the editor's **Audio** tool, **Sync** moves the screen earlier or later against your voice.
 
 ## Limits
 

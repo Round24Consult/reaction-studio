@@ -5,20 +5,22 @@ import UIKit
 public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
   private let composer = ReactionComposer()
   private let flutterApi: ComposerFlutterApi
+  private let textures: FlutterTextureRegistry
+  private var previews: [Int64: PreviewPlayer] = [:]
 
-  init(messenger: FlutterBinaryMessenger) {
+  init(messenger: FlutterBinaryMessenger, textures: FlutterTextureRegistry) {
     flutterApi = ComposerFlutterApi(binaryMessenger: messenger)
+    self.textures = textures
   }
 
   public static func register(with registrar: FlutterPluginRegistrar) {
-    let instance = ReactionComposerPlugin(messenger: registrar.messenger())
+    let instance = ReactionComposerPlugin(messenger: registrar.messenger(), textures: registrar.textures())
     ComposerHostApiSetup.setUp(binaryMessenger: registrar.messenger(), api: instance)
   }
 
-  // MARK: Export
-
-  func exportVideo(jobId: String, request: ExportRequest) async throws -> String {
-    let core = ComposerExportRequest(
+  /// The engine's request for a request from Dart.
+  private static func core(_ request: ExportRequest) -> ComposerExportRequest {
+    ComposerExportRequest(
       sourceURL: URL(fileURLWithPath: request.sourcePath),
       cameraURL: URL(fileURLWithPath: request.cameraPath),
       outputURL: URL(fileURLWithPath: request.outputPath),
@@ -39,8 +41,23 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
       },
       sourceVolume: Float(request.sourceVolume),
       micVolume: Float(request.micVolume),
-      sourceIsImage: request.sourceIsImage ?? false)
+      sourceIsImage: request.sourceIsImage ?? false,
+      clips: (request.clips ?? []).map { ComposerClip(camStart: $0.camStart, camEnd: $0.camEnd) },
+      background: request.background.map {
+        ComposerBackground(red: $0.red, green: $0.green, blue: $0.blue, blur: $0.blur)
+      } ?? .blurred,
+      sourceZoom: (request.sourceZoom ?? []).map {
+        ComposerZoomKey(t: $0.t, scale: $0.scale, cx: $0.cx, cy: $0.cy)
+      },
+      cameraZoom: (request.cameraZoom ?? []).map {
+        ComposerZoomKey(t: $0.t, scale: $0.scale, cx: $0.cx, cy: $0.cy)
+      })
+  }
 
+  // MARK: Export
+
+  func exportVideo(jobId: String, request: ExportRequest) async throws -> String {
+    let core = Self.core(request)
     let api = flutterApi
     var lastSent = -1.0
     return try await withCheckedThrowingContinuation { continuation in
@@ -93,6 +110,65 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
     } catch {
       throw PigeonError(code: "thumbnail_failed", message: error.localizedDescription, details: nil)
     }
+  }
+
+  func thumbnails(path: String, times: [Double], outputDir: String, maxSide: Int64) async throws -> [String] {
+    do {
+      return try await ReactionComposer.thumbnails(
+        url: URL(fileURLWithPath: path), times: times, outputDir: URL(fileURLWithPath: outputDir),
+        maxSide: Int(maxSide))
+    } catch {
+      throw PigeonError(code: "thumbnail_failed", message: error.localizedDescription, details: nil)
+    }
+  }
+
+  // MARK: Preview
+
+  func createPreview(request: ExportRequest) async throws -> Int64 {
+    let api = flutterApi
+    let preview = PreviewPlayer(registry: textures) { id, position, duration, playing in
+      Task { @MainActor in
+        try? await api.onPreviewState(
+          previewId: id, positionSec: position, durationSec: duration, playing: playing)
+      }
+    }
+    let id = preview.textureId
+    previews[id] = preview
+    do {
+      try await preview.load(Self.core(request), at: 0)
+    } catch {
+      preview.dispose()
+      previews.removeValue(forKey: id)
+      throw PigeonError(code: "preview_failed", message: error.localizedDescription, details: nil)
+    }
+    return id
+  }
+
+  func updatePreview(previewId: Int64, request: ExportRequest, rebuild: Bool, positionSec: Double) async throws {
+    guard let preview = previews[previewId] else { return }
+    let core = Self.core(request)
+    if !rebuild && preview.apply(core) { return }
+    do {
+      try await preview.load(core, at: positionSec)
+    } catch {
+      throw PigeonError(code: "preview_failed", message: error.localizedDescription, details: nil)
+    }
+  }
+
+  func previewPlay(previewId: Int64) throws {
+    previews[previewId]?.play()
+  }
+
+  func previewPause(previewId: Int64) throws {
+    previews[previewId]?.pause()
+  }
+
+  func previewSeek(previewId: Int64, positionSec: Double) throws {
+    previews[previewId]?.seek(to: positionSec)
+  }
+
+  func disposePreview(previewId: Int64) throws {
+    previews.removeValue(forKey: previewId)?.dispose()
   }
 
   func importImage(path: String, outputPath: String, maxSide: Int64) async throws -> MediaInfo {

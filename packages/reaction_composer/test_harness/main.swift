@@ -13,6 +13,15 @@ struct JobPane: Decodable {
 struct JobSegment: Decodable {
   let camStart: Double, camEnd: Double, sourceStart: Double, freeze: Bool
 }
+struct JobClip: Decodable {
+  let camStart: Double, camEnd: Double
+}
+struct JobBackground: Decodable {
+  let red: Double, green: Double, blue: Double, blur: Bool
+}
+struct JobZoom: Decodable {
+  let t: Double, scale: Double, cx: Double, cy: Double
+}
 struct Job: Decodable {
   let sourcePath: String, cameraPath: String, outputPath: String
   let width: Int, height: Int, fps: Int
@@ -20,6 +29,10 @@ struct Job: Decodable {
   let segments: [JobSegment]
   let sourceVolume: Float, micVolume: Float
   let sourceIsImage: Bool?
+  let clips: [JobClip]?
+  let background: JobBackground?
+  let sourceZoom: [JobZoom]?
+  let cameraZoom: [JobZoom]?
 }
 
 let args = CommandLine.arguments
@@ -50,7 +63,13 @@ let request = ComposerExportRequest(
   segments: job.segments.map {
     ComposerSegment(camStart: $0.camStart, camEnd: $0.camEnd, sourceStart: $0.sourceStart, freeze: $0.freeze)
   },
-  sourceVolume: job.sourceVolume, micVolume: job.micVolume, sourceIsImage: job.sourceIsImage ?? false)
+  sourceVolume: job.sourceVolume, micVolume: job.micVolume, sourceIsImage: job.sourceIsImage ?? false,
+  clips: (job.clips ?? []).map { ComposerClip(camStart: $0.camStart, camEnd: $0.camEnd) },
+  background: job.background.map {
+    ComposerBackground(red: $0.red, green: $0.green, blue: $0.blue, blur: $0.blur)
+  } ?? .blurred,
+  sourceZoom: (job.sourceZoom ?? []).map { ComposerZoomKey(t: $0.t, scale: $0.scale, cx: $0.cx, cy: $0.cy) },
+  cameraZoom: (job.cameraZoom ?? []).map { ComposerZoomKey(t: $0.t, scale: $0.scale, cx: $0.cx, cy: $0.cy) })
 
 let composer = ReactionComposer()
 let done = DispatchSemaphore(value: 0)

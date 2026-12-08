@@ -23,6 +23,8 @@ class ReactionCanvas extends StatefulWidget {
     this.onSourceTap,
     this.sourceOverlay,
     this.editable = true,
+    this.background = Colors.black,
+    this.onGestureEnd,
   });
 
   final LayoutSpec spec;
@@ -36,6 +38,12 @@ class ReactionCanvas extends StatefulWidget {
   /// Drawn on top of the source window (e.g. its side buttons).
   final Widget? sourceOverlay;
   final bool editable;
+
+  /// Behind the windows. Transparent lets the canvas sit over a preview as a gesture layer.
+  final Color background;
+
+  /// A divider drag or bubble move/pinch finished.
+  final VoidCallback? onGestureEnd;
 
   @override
   State<ReactionCanvas> createState() => _ReactionCanvasState();
@@ -58,7 +66,7 @@ class _ReactionCanvasState extends State<ReactionCanvas> {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(14),
         child: ColoredBox(
-          color: Colors.black,
+          color: widget.background,
           child: LayoutBuilder(
             builder: (context, box) {
               final size = box.biggest;
@@ -133,6 +141,7 @@ class _ReactionCanvasState extends State<ReactionCanvas> {
           _emit(
             snapBubble(widget.spec, canvasAspect: _canvasAspect, sourceAspect: widget.sourceAspect),
           );
+          widget.onGestureEnd?.call();
         },
         child: DecoratedBox(
           position: DecorationPosition.foreground,
@@ -195,6 +204,8 @@ class _ReactionCanvasState extends State<ReactionCanvas> {
                   splitRatio: clampSplit(_ratioStart + (d.globalPosition.dx - _dragStart) / size.width),
                 ),
               ),
+        onVerticalDragEnd: vertical ? (_) => widget.onGestureEnd?.call() : null,
+        onHorizontalDragEnd: vertical ? null : (_) => widget.onGestureEnd?.call(),
         child: Center(child: handle),
       ),
     );

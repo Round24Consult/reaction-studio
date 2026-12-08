@@ -250,6 +250,87 @@ def main():
                      panes=[pane("camera", 0, 0, 1, 1), pane("source", 0.05, 0.05, 0.3, 0.3)], segments=[])
         expect_colors("photo bubble", out, 2.0, 640, 360, [((0.10, 0.20), "red"), ((0.30, 0.20), "blue")])
 
+        print("cuts: keep 0-2 and 4-6 of the take (camera clock), source plays throughout")
+        out = export(d, "cuts", sourcePath=src, cameraPath=cam, width=360, height=640,
+                     panes=[pane("source", 0, 0, 1, 0.5), pane("camera", 0, 0.5, 1, 0.5)],
+                     segments=[{"camStart": 0, "camEnd": 6, "sourceStart": 0, "freeze": False}],
+                     clips=[{"camStart": 0, "camEnd": 2}, {"camStart": 4, "camEnd": 6}])
+        dur = float(probe(out)["format"]["duration"])
+        check("cut export lasts the kept 4 s", abs(dur - 4.0) < 0.15, f"{dur}")
+        expect_colors("before the cut", out, 1.0, 360, 640, [((0.2, 0.25), "red"), ((0.8, 0.25), "blue")])
+        expect_colors("after the cut jumps to take 4-6", out, 3.0, 360, 640,
+                      [((0.2, 0.25), "cyan"), ((0.8, 0.25), "yellow")])
+        loud = mean_volume(out, 2.3, 3.7)
+        check("audio continues after the cut", loud > -30, f"{loud} dB")
+
+        print("cuts with a freeze: the frozen frame survives the cut")
+        out = export(d, "cut_freeze", sourcePath=src, cameraPath=cam, width=360, height=640, micVolume=0.0,
+                     panes=[pane("source", 0, 0, 1, 0.5), pane("camera", 0, 0.5, 1, 0.5)],
+                     segments=[{"camStart": 0, "camEnd": 1, "sourceStart": 0, "freeze": False},
+                               {"camStart": 1, "camEnd": 5, "sourceStart": 1.0, "freeze": True},
+                               {"camStart": 5, "camEnd": 6, "sourceStart": 1.0, "freeze": False}],
+                     clips=[{"camStart": 0.5, "camEnd": 1.5}, {"camStart": 4.5, "camEnd": 6}])
+        dur = float(probe(out)["format"]["duration"])
+        check("cut+freeze export lasts 2.5 s", abs(dur - 2.5) < 0.15, f"{dur}")
+        expect_colors("frozen frame after the cut", out, 1.2, 360, 640, [((0.2, 0.25), "red")])
+        expect_colors("play resumes from 1.0 after the freeze", out, 2.3, 360, 640, [((0.2, 0.25), "red")])
+        quiet = mean_volume(out, 1.05, 1.45)
+        check("source stays silent in the frozen part", quiet < -50, f"{quiet} dB")
+
+        print("zoom: 2x on the source's left half")
+        out = export(d, "zoom", sourcePath=src, cameraPath=cam, width=640, height=360,
+                     panes=[pane("source", 0, 0, 1, 1)],
+                     segments=[{"camStart": 0, "camEnd": 6, "sourceStart": 0, "freeze": False}],
+                     sourceZoom=[{"t": 0, "scale": 2, "cx": 0.25, "cy": 0.5}])
+        expect_colors("zoomed into the red half", out, 0.5, 640, 360,
+                      [((0.1, 0.5), "red"), ((0.9, 0.5), "red"), ((0.5, 0.1), "red")])
+
+        print("zoom keyframes: whole picture at 0 s, 2x on the right half from 4 s")
+        out = export(d, "zoomkeys", sourcePath=src, cameraPath=cam, width=640, height=360,
+                     panes=[pane("source", 0, 0, 1, 1)],
+                     segments=[{"camStart": 0, "camEnd": 6, "sourceStart": 0, "freeze": False}],
+                     sourceZoom=[{"t": 0, "scale": 1, "cx": 0.5, "cy": 0.5},
+                                 {"t": 4, "scale": 2, "cx": 0.75, "cy": 0.5}])
+        expect_colors("start shows both halves", out, 0.05, 640, 360, [((0.2, 0.5), "red"), ((0.8, 0.5), "blue")])
+        expect_colors("after the last key it holds on the right half", out, 5.0, 640, 360,
+                      [((0.1, 0.5), "yellow"), ((0.9, 0.5), "yellow")])
+
+        print("zoom keys follow the take clock across a cut")
+        out = export(d, "zoomcut", sourcePath=src, cameraPath=cam, width=640, height=360,
+                     panes=[pane("source", 0, 0, 1, 1)],
+                     segments=[{"camStart": 0, "camEnd": 6, "sourceStart": 0, "freeze": False}],
+                     clips=[{"camStart": 0, "camEnd": 1}, {"camStart": 5, "camEnd": 6}],
+                     sourceZoom=[{"t": 4.9, "scale": 1, "cx": 0.5, "cy": 0.5},
+                                 {"t": 5.0, "scale": 2, "cx": 0.25, "cy": 0.5}])
+        expect_colors("before the cut: no zoom yet", out, 0.5, 640, 360, [((0.2, 0.5), "red"), ((0.8, 0.5), "blue")])
+        expect_colors("after the cut: take 5+ is zoomed on the left (cyan)", out, 1.5, 640, 360,
+                      [((0.1, 0.5), "cyan"), ((0.9, 0.5), "cyan")])
+
+        print("background colour with inset windows, and fit over the colour")
+        out = export(d, "bgcolor", sourcePath=src, cameraPath=cam, width=360, height=640,
+                     panes=[pane("source", 0.05, 0.05, 0.9, 0.4, radius=0.03),
+                            pane("camera", 0.05, 0.5, 0.9, 0.45, radius=0.03)],
+                     segments=[{"camStart": 0, "camEnd": 6, "sourceStart": 0, "freeze": False}],
+                     background={"red": 1, "green": 0, "blue": 1, "blur": False})
+        expect_colors("inset windows over magenta", out, 0.5, 360, 640, [
+            ((0.01, 0.01), "magenta"), ((0.5, 0.475), "magenta"), ((0.99, 0.99), "magenta"),
+            ((0.2, 0.25), "red"), ((0.5, 0.9), "yellow")])
+        out = export(d, "fitcolor", sourcePath=src, cameraPath=cam, width=360, height=640,
+                     panes=[pane("source", 0, 0, 1, 1, fill=False)],
+                     segments=[{"camStart": 0, "camEnd": 6, "sourceStart": 0, "freeze": False}],
+                     background={"red": 0, "green": 1, "blue": 1, "blur": False})
+        expect_colors("fit band shows the colour, not a blur", out, 0.5, 360, 640,
+                      [((0.5, 0.1), "cyan"), ((0.2, 0.5), "red"), ((0.5, 0.9), "cyan")])
+
+        print("blurred background behind inset windows")
+        out = export(d, "bgblur", sourcePath=src, cameraPath=cam, width=360, height=640,
+                     panes=[pane("source", 0.1, 0.1, 0.8, 0.35, radius=0.03),
+                            pane("camera", 0.1, 0.55, 0.8, 0.35, radius=0.03)],
+                     segments=[{"camStart": 0, "camEnd": 6, "sourceStart": 0, "freeze": False}],
+                     background={"red": 0, "green": 0, "blue": 0, "blur": True})
+        corner = pixel(frame_rgb(out, 0.5, 360, 640), 360, 640, 0.03, 0.5)
+        check("blurred background is not black", sum(corner) > 60, f"{corner}")
+
         print("importImage: rotated iPhone JPEG comes out upright and capped")
         jpg = os.path.join(d, "landscape.jpg")
         ffmpeg("-i", png, "-q:v", "2", jpg)

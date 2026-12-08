@@ -1,3 +1,4 @@
+import 'models/take_edit.dart';
 import 'models/timeline_event.dart';
 
 /// A stretch of the camera timeline (seconds). In a play segment the source runs from
@@ -134,17 +135,29 @@ List<Segment> buildSegments(
   return out;
 }
 
-/// Source position and play state at camera time [t] (for the export preview).
-({double position, bool playing}) sourceStateAt(List<Segment> segments, double t) {
-  if (segments.isEmpty) return (position: 0, playing: false);
-  for (final s in segments) {
-    if (t < s.camEnd) {
-      if (t < s.camStart) return (position: s.sourceStart, playing: false);
-      return s.freeze
-          ? (position: s.sourceStart, playing: false)
-          : (position: s.sourceStart + (t - s.camStart), playing: true);
+/// A stretch of the finished video where the source plays or holds still (for drawing the
+/// timeline). Output-clock seconds.
+class OutputPiece {
+  const OutputPiece(this.start, this.end, {required this.freeze});
+
+  final double start;
+  final double end;
+  final bool freeze;
+}
+
+/// The source's play and freeze stretches on the output clock, after cuts.
+List<OutputPiece> outputPieces(List<Segment> segments, List<TakeClip> clips) {
+  final out = <OutputPiece>[];
+  var at = 0.0;
+  for (final c in clips) {
+    for (final s in segments) {
+      final start = s.camStart > c.start ? s.camStart : c.start;
+      final end = s.camEnd < c.end ? s.camEnd : c.end;
+      if (end - start > 1e-6) {
+        out.add(OutputPiece(at + start - c.start, at + end - c.start, freeze: s.freeze));
+      }
     }
+    at += c.duration;
   }
-  final last = segments.last;
-  return (position: last.freeze ? last.sourceStart : last.sourceStart + last.duration, playing: false);
+  return out;
 }

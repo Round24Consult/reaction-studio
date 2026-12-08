@@ -5,6 +5,7 @@ import 'package:reaction_studio/core/models/export_preset.dart';
 import 'package:reaction_studio/core/models/layout_spec.dart';
 import 'package:reaction_studio/core/models/reaction_project.dart';
 import 'package:reaction_studio/core/models/source_item.dart';
+import 'package:reaction_studio/core/models/take_edit.dart';
 import 'package:reaction_studio/core/models/timeline_event.dart';
 import 'package:reaction_studio/core/services/library_store.dart';
 import 'package:reaction_studio/core/services/media_import.dart';
@@ -156,5 +157,60 @@ void main() {
     expect(exportFps(120), 60);
     expect(exportFps(0), 30);
     expect(exportFps(double.nan), 30);
+  });
+
+  test('the export request carries the cuts, zooms and background', () {
+    final project = sampleProject().copyWith(
+      edit: const TakeEdit(
+        clips: [TakeClip(0, 3), TakeClip(6, 12)],
+        sourceZoom: ZoomTrack([ZoomKey(1, ZoomValue(scale: 2, cx: 0.3, cy: 0.4))]),
+        background: BackgroundStyle(kind: BackgroundKind.color, color: 0xFF0A84FF),
+      ),
+    );
+    final req = buildExportRequest(
+      project: project,
+      aspect: AspectPreset.portrait916,
+      spec: project.layoutFor(AspectPreset.portrait916),
+      sourcePath: '/s.mp4',
+      cameraPath: '/c.mov',
+      outputPath: '/o.mp4',
+    );
+    expect([for (final c in req.clips!) (c.camStart, c.camEnd)], [(0.0, 3.0), (6.0, 12.0)]);
+    expect(req.sourceZoom!.single.scale, 2);
+    expect(req.sourceZoom!.single.cx, 0.3);
+    expect(req.cameraZoom, isEmpty);
+    expect(req.background!.blur, isFalse);
+    expect(req.background!.blue, 1);
+    expect(req.segments.last.camEnd, 12, reason: 'segments stay on the take clock');
+
+    final plain = buildExportRequest(
+      project: sampleProject(),
+      aspect: AspectPreset.portrait916,
+      spec: sampleProject().layoutFor(AspectPreset.portrait916),
+      sourcePath: '/s.mp4',
+      cameraPath: '/c.mov',
+      outputPath: '/o.mp4',
+    );
+    expect([for (final c in plain.clips!) (c.camStart, c.camEnd)], [(0.0, 12.0)]);
+    expect(plain.background!.blur, isTrue, reason: 'old projects keep the blurred look');
+  });
+
+  test('projects saved before editing load with an empty edit, and edits round-trip', () {
+    final old = ReactionProject.fromJson(sampleProject().toJson()..remove('edit'));
+    expect(old.edit, const TakeEdit());
+    final edited = sampleProject().copyWith(edit: const TakeEdit(clips: [TakeClip(1, 4)]));
+    expect(ReactionProject.fromJson(edited.toJson()).edit, edited.edit);
+    final spaced = const LayoutSpec(spacing: 0.05);
+    expect(LayoutSpec.fromJson(spaced.toJson()), spaced);
+    expect(LayoutSpec.fromJson(spaced.toJson()..remove('spacing')).spacing, 0);
+  });
+
+  test('the preview draws smaller frames of the same shape', () {
+    expect(previewSize(AspectPreset.portrait916), (720, 1280));
+    expect(previewSize(AspectPreset.landscape169), (1280, 720));
+    expect(previewSize(AspectPreset.square11), (1080, 1080));
+    final (w, h) = previewSize(AspectPreset.portrait45);
+    expect(w / h, closeTo(AspectPreset.portrait45.ratio, 0.01));
+    expect(w.isEven && h.isEven, isTrue);
   });
 }

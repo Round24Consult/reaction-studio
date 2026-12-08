@@ -255,6 +255,182 @@ class SegmentSpec {
   }
 }
 
+/// A stretch of the take kept in the output (camera clock, seconds).
+class ClipSpec {
+  ClipSpec({
+    required this.camStart,
+    required this.camEnd,
+  });
+
+  double camStart;
+
+  double camEnd;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      camStart,
+      camEnd,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static ClipSpec decode(Object result) {
+    result as List<Object?>;
+    return ClipSpec(
+      camStart: result[0]! as double,
+      camEnd: result[1]! as double,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! ClipSpec || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(camStart, other.camStart) && _deepEquals(camEnd, other.camEnd);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'ClipSpec(camStart: $camStart, camEnd: $camEnd)';
+  }
+}
+
+/// What shows where no window covers the frame, and around fitted pictures.
+class BackgroundSpec {
+  BackgroundSpec({
+    required this.red,
+    required this.green,
+    required this.blue,
+    required this.blur,
+  });
+
+  /// 0..1 each.
+  double red;
+
+  double green;
+
+  double blue;
+
+  /// A blurred copy of the picture instead of the colour.
+  bool blur;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      red,
+      green,
+      blue,
+      blur,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static BackgroundSpec decode(Object result) {
+    result as List<Object?>;
+    return BackgroundSpec(
+      red: result[0]! as double,
+      green: result[1]! as double,
+      blue: result[2]! as double,
+      blur: result[3]! as bool,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! BackgroundSpec || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(red, other.red) && _deepEquals(green, other.green) && _deepEquals(blue, other.blue) && _deepEquals(blur, other.blur);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'BackgroundSpec(red: $red, green: $green, blue: $blue, blur: $blur)';
+  }
+}
+
+/// Zoom keyframe at take time [t]: magnified [scale] times around ([cx], [cy]), normalized
+/// with the origin top-left.
+class ZoomKeySpec {
+  ZoomKeySpec({
+    required this.t,
+    required this.scale,
+    required this.cx,
+    required this.cy,
+  });
+
+  double t;
+
+  double scale;
+
+  double cx;
+
+  double cy;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      t,
+      scale,
+      cx,
+      cy,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static ZoomKeySpec decode(Object result) {
+    result as List<Object?>;
+    return ZoomKeySpec(
+      t: result[0]! as double,
+      scale: result[1]! as double,
+      cx: result[2]! as double,
+      cy: result[3]! as double,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! ZoomKeySpec || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(t, other.t) && _deepEquals(scale, other.scale) && _deepEquals(cx, other.cx) && _deepEquals(cy, other.cy);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'ZoomKeySpec(t: $t, scale: $scale, cx: $cx, cy: $cy)';
+  }
+}
+
 class ExportRequest {
   ExportRequest({
     required this.sourcePath,
@@ -268,6 +444,10 @@ class ExportRequest {
     required this.sourceVolume,
     required this.micVolume,
     this.sourceIsImage,
+    this.clips,
+    this.background,
+    this.sourceZoom,
+    this.cameraZoom,
   });
 
   String sourcePath;
@@ -293,6 +473,17 @@ class ExportRequest {
   /// The source is a still image (a photo) shown for the whole take, with no sound.
   bool? sourceIsImage;
 
+  /// Stretches of the take to keep, in order. Null or empty keeps the whole take.
+  List<ClipSpec>? clips;
+
+  /// Null: a blurred copy of the picture.
+  BackgroundSpec? background;
+
+  /// Zoom keyframes for each picture, on the take clock. Null or empty: no zoom.
+  List<ZoomKeySpec>? sourceZoom;
+
+  List<ZoomKeySpec>? cameraZoom;
+
   List<Object?> _toList() {
     return <Object?>[
       sourcePath,
@@ -306,6 +497,10 @@ class ExportRequest {
       sourceVolume,
       micVolume,
       sourceIsImage,
+      clips,
+      background,
+      sourceZoom,
+      cameraZoom,
     ];
   }
 
@@ -326,6 +521,10 @@ class ExportRequest {
       sourceVolume: result[8]! as double,
       micVolume: result[9]! as double,
       sourceIsImage: result[10] as bool?,
+      clips: (result[11] as List<Object?>?)?.cast<ClipSpec>(),
+      background: result[12] as BackgroundSpec?,
+      sourceZoom: (result[13] as List<Object?>?)?.cast<ZoomKeySpec>(),
+      cameraZoom: (result[14] as List<Object?>?)?.cast<ZoomKeySpec>(),
     );
   }
 
@@ -338,7 +537,7 @@ class ExportRequest {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(sourcePath, other.sourcePath) && _deepEquals(cameraPath, other.cameraPath) && _deepEquals(outputPath, other.outputPath) && _deepEquals(width, other.width) && _deepEquals(height, other.height) && _deepEquals(fps, other.fps) && _deepEquals(panes, other.panes) && _deepEquals(segments, other.segments) && _deepEquals(sourceVolume, other.sourceVolume) && _deepEquals(micVolume, other.micVolume) && _deepEquals(sourceIsImage, other.sourceIsImage);
+    return _deepEquals(sourcePath, other.sourcePath) && _deepEquals(cameraPath, other.cameraPath) && _deepEquals(outputPath, other.outputPath) && _deepEquals(width, other.width) && _deepEquals(height, other.height) && _deepEquals(fps, other.fps) && _deepEquals(panes, other.panes) && _deepEquals(segments, other.segments) && _deepEquals(sourceVolume, other.sourceVolume) && _deepEquals(micVolume, other.micVolume) && _deepEquals(sourceIsImage, other.sourceIsImage) && _deepEquals(clips, other.clips) && _deepEquals(background, other.background) && _deepEquals(sourceZoom, other.sourceZoom) && _deepEquals(cameraZoom, other.cameraZoom);
   }
 
   @override
@@ -347,7 +546,7 @@ class ExportRequest {
 
   @override
   String toString() {
-    return 'ExportRequest(sourcePath: $sourcePath, cameraPath: $cameraPath, outputPath: $outputPath, width: $width, height: $height, fps: $fps, panes: $panes, segments: $segments, sourceVolume: $sourceVolume, micVolume: $micVolume, sourceIsImage: $sourceIsImage)';
+    return 'ExportRequest(sourcePath: $sourcePath, cameraPath: $cameraPath, outputPath: $outputPath, width: $width, height: $height, fps: $fps, panes: $panes, segments: $segments, sourceVolume: $sourceVolume, micVolume: $micVolume, sourceIsImage: $sourceIsImage, clips: $clips, background: $background, sourceZoom: $sourceZoom, cameraZoom: $cameraZoom)';
   }
 }
 
@@ -433,11 +632,20 @@ class _PigeonCodec extends StandardMessageCodec {
     }    else if (value is SegmentSpec) {
       buffer.putUint8(131);
       writeValue(buffer, value.encode());
-    }    else if (value is ExportRequest) {
+    }    else if (value is ClipSpec) {
       buffer.putUint8(132);
       writeValue(buffer, value.encode());
-    }    else if (value is MediaInfo) {
+    }    else if (value is BackgroundSpec) {
       buffer.putUint8(133);
+      writeValue(buffer, value.encode());
+    }    else if (value is ZoomKeySpec) {
+      buffer.putUint8(134);
+      writeValue(buffer, value.encode());
+    }    else if (value is ExportRequest) {
+      buffer.putUint8(135);
+      writeValue(buffer, value.encode());
+    }    else if (value is MediaInfo) {
+      buffer.putUint8(136);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -455,8 +663,14 @@ class _PigeonCodec extends StandardMessageCodec {
       case 131:
         return SegmentSpec.decode(readValue(buffer)!);
       case 132:
-        return ExportRequest.decode(readValue(buffer)!);
+        return ClipSpec.decode(readValue(buffer)!);
       case 133:
+        return BackgroundSpec.decode(readValue(buffer)!);
+      case 134:
+        return ZoomKeySpec.decode(readValue(buffer)!);
+      case 135:
+        return ExportRequest.decode(readValue(buffer)!);
+      case 136:
         return MediaInfo.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
@@ -554,6 +768,134 @@ class ComposerHostApi {
     return pigeonVar_replyValue! as String;
   }
 
+  /// Writes small JPEG frames at [times] into [outputDir] (`thumb_<ms>.jpg`, longer side at most
+  /// [maxSide]) and returns their paths, in the same order.
+  Future<List<String>> thumbnails(String path, List<double> times, String outputDir, int maxSide) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.thumbnails$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[path, times, outputDir, maxSide]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return (pigeonVar_replyValue! as List<Object?>).cast<String>();
+  }
+
+  /// Starts a paused preview of [request] (its outputPath is ignored) and returns its texture id.
+  Future<int> createPreview(ExportRequest request) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.createPreview$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[request]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as int;
+  }
+
+  /// Applies [request]. Layout, zoom, background and volume changes apply at once; set
+  /// [rebuild] when the timing changed (cuts, sync, output shape), then the preview reloads
+  /// and moves to [positionSec] on the output clock.
+  Future<void> updatePreview(int previewId, ExportRequest request, bool rebuild, double positionSec) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.updatePreview$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[previewId, request, rebuild, positionSec]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Future<void> previewPlay(int previewId) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.previewPlay$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[previewId]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Future<void> previewPause(int previewId) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.previewPause$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[previewId]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  /// Output-clock seconds. Rapid calls are merged, so scrubbing stays smooth.
+  Future<void> previewSeek(int previewId, double positionSec) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.previewSeek$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[previewId, positionSec]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Future<void> disposePreview(int previewId) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.disposePreview$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[previewId]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
   /// Writes the image at [path] (JPEG, HEIC, PNG...) to [outputPath] as an upright JPEG whose
   /// longer side is at most [maxSide], and returns its size.
   Future<MediaInfo> importImage(String path, String outputPath, int maxSide) async {
@@ -617,6 +959,9 @@ abstract class ComposerFlutterApi {
 
   void onExportProgress(String jobId, double progress);
 
+  /// About 30 times a second while playing, and after every seek.
+  void onPreviewState(int previewId, double positionSec, double durationSec, bool playing);
+
   static void setUp(ComposerFlutterApi? api, {
     BinaryMessenger? binaryMessenger,
     String messageChannelSuffix = '',
@@ -636,6 +981,30 @@ abstract class ComposerFlutterApi {
           final double arg_progress = args[1]! as double;
           try {
             api.onExportProgress(arg_jobId, arg_progress);
+            return wrapResponse(empty: true);
+          } on PlatformException catch (e) {
+            return wrapResponse(error: e);
+          }          catch (e) {
+            return wrapResponse(error: PlatformException(code: 'error', message: e.toString()));
+          }
+        });
+      }
+    }
+    {
+      final pigeonVar_channel = BasicMessageChannel<Object?>(
+          'dev.flutter.pigeon.reaction_composer.ComposerFlutterApi.onPreviewState$messageChannelSuffix', pigeonChannelCodec,
+          binaryMessenger: binaryMessenger);
+      if (api == null) {
+        pigeonVar_channel.setMessageHandler(null);
+      } else {
+        pigeonVar_channel.setMessageHandler((Object? message) async {
+          final List<Object?> args = message! as List<Object?>;
+          final int arg_previewId = args[0]! as int;
+          final double arg_positionSec = args[1]! as double;
+          final double arg_durationSec = args[2]! as double;
+          final bool arg_playing = args[3]! as bool;
+          try {
+            api.onPreviewState(arg_previewId, arg_positionSec, arg_durationSec, arg_playing);
             return wrapResponse(empty: true);
           } on PlatformException catch (e) {
             return wrapResponse(error: e);
