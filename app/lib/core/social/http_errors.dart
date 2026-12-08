@@ -60,8 +60,9 @@ String failureDetail(DioException e) {
   final status = e.response?.statusCode;
   if (status != null) {
     final body = e.response?.data;
-    final raw = body is String ? body.trim() : '';
-    final text = raw.isEmpty ? '' : ': ${raw.substring(0, min(200, raw.length))}';
+    // Text as sent, or JSON in a shape [platformMessage] doesn't know, so the reason isn't lost.
+    final raw = body is String ? body.trim() : (body is Map || body is List ? jsonEncode(body) : '');
+    final text = raw.isEmpty || raw == '{}' ? '' : ': ${raw.substring(0, min(200, raw.length))}';
     return 'request failed ($status$text)';
   }
   final cause = e.error ?? e.message;
@@ -75,6 +76,12 @@ String? platformMessage(Object? data) {
   final error = data['error'];
   if (error is Map) {
     final m = error['error_user_msg'] ?? error['message'];
+    if (m is String && m.isNotEmpty) return m;
+  }
+  // Meta's upload host (rupload.facebook.com) puts its reason in debug_info.
+  final debug = data['debug_info'];
+  if (debug is Map) {
+    final m = debug['message'];
     if (m is String && m.isNotEmpty) return m;
   }
   if (error is String && data['error_description'] is String) return data['error_description'] as String;

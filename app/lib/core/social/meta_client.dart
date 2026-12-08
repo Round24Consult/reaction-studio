@@ -123,8 +123,8 @@ class MetaClient extends SocialClient {
     );
     final containerId = container.data!['id'] as String;
     final uploadUri = container.data!['uri'] as String? ?? 'https://rupload.facebook.com/ig-api-upload/v23.0/$containerId';
-    // 2. The video bytes.
-    await _rupload(uploadUri, token, request, onProgress);
+    // 2. The video bytes. Named, so a refused upload says it was the upload.
+    await platformCall('Instagram upload', () => _rupload(uploadUri, token, request, onProgress));
     // 3. Instagram processes the video.
     await SocialClient.poll(
       () async {
@@ -142,9 +142,12 @@ class MetaClient extends SocialClient {
       what: 'Instagram',
     );
     // 4. Publish it.
-    final published = await http.post<Map<String, dynamic>>(
-      '$graph/$igId/media_publish',
-      queryParameters: {'creation_id': containerId, 'access_token': token},
+    final published = await platformCall(
+      'Instagram publish',
+      () => http.post<Map<String, dynamic>>(
+        '$graph/$igId/media_publish',
+        queryParameters: {'creation_id': containerId, 'access_token': token},
+      ),
     );
     final mediaId = published.data!['id'] as String;
     final link = await http.get<Map<String, dynamic>>(
@@ -169,7 +172,7 @@ class MetaClient extends SocialClient {
       );
       final videoId = start.data!['video_id'] as String;
       final uploadUrl = start.data!['upload_url'] as String? ?? 'https://rupload.facebook.com/video-upload/v23.0/$videoId';
-      await _rupload(uploadUrl, token, request, onProgress);
+      await platformCall('Facebook upload', () => _rupload(uploadUrl, token, request, onProgress));
       await http.post<Map<String, dynamic>>(
         '$graph/$pageId/video_reels',
         queryParameters: {

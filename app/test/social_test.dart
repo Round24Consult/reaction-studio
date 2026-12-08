@@ -259,6 +259,39 @@ void main() {
     expect(progress.last, closeTo(1, 0.01));
   });
 
+  test("a refused Instagram upload says it was the upload, and Meta's reason", () async {
+    final (path, bytes) = await videoFile(1000);
+    final platforms = FakePlatforms([
+      ('POST', '/ig1/media', (o) => json(200, {'id': 'c1', 'uri': 'https://rupload.facebook.com/ig-api-upload/v23.0/c1'})),
+      (
+        'POST',
+        'rupload.facebook.com',
+        (o) => json(400, {
+          'debug_info': {'retriable': false, 'type': 'ProcessingFailedError', 'message': 'Request processing failed'},
+        }),
+      ),
+    ]);
+    final client = MetaClient(http: Dio()..httpClientAdapter = platforms, webAuth: FakeWebAuth(), server: fakeServer([]));
+    final account = SocialAccount(service: SocialService.meta, name: 'p', data: {'pageId': 'p1', 'pageToken': 'pt', 'igId': 'ig1'});
+    await expectLater(
+      client.publish(
+        SocialPlatform.instagram,
+        account,
+        PublishRequest(path: path, facts: VideoFacts(width: 1080, height: 1920, durationSec: 30, bytes: bytes), caption: ''),
+        (_) {},
+      ),
+      throwsA(isA<SocialException>().having((e) => e.message, 'message', 'Instagram upload: Request processing failed')),
+    );
+  });
+
+  test('a reply in an unknown shape is shown rather than dropped', () async {
+    final dio = Dio()..httpClientAdapter = FakePlatforms([('GET', 'odd', (o) => json(400, {'code': 2207026, 'why': 'odd'}))]);
+    await expectLater(
+      platformCall('Instagram', () => dio.get<dynamic>('https://graph.facebook.com/odd')),
+      throwsA(isA<SocialException>().having((e) => e.message, 'message', contains('2207026'))),
+    );
+  });
+
   test('a vertical clip goes to the Facebook Page as a Reel', () async {
     final (path, bytes) = await videoFile(1000);
     final platforms = FakePlatforms([
