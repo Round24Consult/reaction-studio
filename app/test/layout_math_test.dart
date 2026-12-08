@@ -147,4 +147,47 @@ void main() {
     expect(src.cornerRadius, 0.05);
     expect(cam.cornerRadius, 0);
   });
+
+  test('spacing insets the windows, leaves an even gap and rounds their corners', () {
+    const spec = LayoutSpec(type: LayoutType.splitVertical, splitRatio: 0.5, spacing: 0.04);
+    final panes = computePanes(spec, canvasAspect: 9 / 16, sourceAspect: wideSource);
+    final top = panes[0].rect;
+    final bottom = panes[1].rect;
+    // Portrait: the shorter side is the width, so the gap is 0.04 of the width.
+    const gx = 0.04;
+    const gy = 0.04 * 9 / 16;
+    expect(top.x, closeTo(gx, 1e-9));
+    expect(top.y, closeTo(gy, 1e-9));
+    expect(top.w, closeTo(1 - 2 * gx, 1e-9));
+    expect(bottom.y - top.bottom, closeTo(gy, 1e-9));
+    expect(1 - bottom.bottom, closeTo(gy, 1e-9));
+    expect(panes.every((p) => p.cornerRadius == kSpacedCornerRadius), isTrue);
+
+    final pip = computePanes(
+      const LayoutSpec(type: LayoutType.pip, spacing: 0.04),
+      canvasAspect: 16 / 9,
+      sourceAspect: wideSource,
+    );
+    expect(pip.first.rect.x, closeTo(0.04 * 9 / 16, 1e-9));
+    expect(pip.first.rect.y, closeTo(0.04, 1e-9));
+    for (final aspect in AspectPreset.values) {
+      for (final type in LayoutType.values) {
+        final spaced = LayoutSpec(type: type, spacing: LayoutSpec.kMaxSpacing);
+        for (final p in computePanes(spaced, canvasAspect: aspect.ratio, sourceAspect: tallSource)) {
+          expectInside(p.rect);
+        }
+      }
+    }
+  });
+
+  test('no spacing keeps the windows edge to edge with square corners', () {
+    final panes = computePanes(
+      const LayoutSpec(type: LayoutType.splitHorizontal),
+      canvasAspect: 16 / 9,
+      sourceAspect: wideSource,
+    );
+    expect(panes[0].rect, const NRect(0, 0, 0.5, 1));
+    expect(panes[1].rect, const NRect(0.5, 0, 0.5, 1));
+    expect(panes.every((p) => p.cornerRadius == 0), isTrue);
+  });
 }

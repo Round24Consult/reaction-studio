@@ -6,7 +6,24 @@ import 'dart:async';
 import 'src/messages.g.dart';
 
 export 'src/messages.g.dart'
-    show ExportRequest, MediaInfo, PaneContent, PaneSpec, SegmentSpec;
+    show
+        BackgroundSpec,
+        ClipSpec,
+        ExportRequest,
+        MediaInfo,
+        PaneContent,
+        PaneSpec,
+        SegmentSpec,
+        ZoomKeySpec;
+
+/// Where a live preview is: output-clock seconds.
+class PreviewState {
+  const PreviewState({required this.position, required this.duration, required this.playing});
+
+  final double position;
+  final double duration;
+  final bool playing;
+}
 
 class ReactionComposer implements ComposerFlutterApi {
   ReactionComposer._() {
@@ -18,6 +35,8 @@ class ReactionComposer implements ComposerFlutterApi {
   final ComposerHostApi _host = ComposerHostApi();
   final StreamController<(String, double)> _progress =
       StreamController<(String, double)>.broadcast();
+  final StreamController<(int, PreviewState)> _previewStates =
+      StreamController<(int, PreviewState)>.broadcast();
 
   /// Export progress (0..1) for one job.
   Stream<double> progressFor(String jobId) =>
@@ -26,6 +45,13 @@ class ReactionComposer implements ComposerFlutterApi {
   @override
   void onExportProgress(String jobId, double progress) =>
       _progress.add((jobId, progress));
+
+  @override
+  void onPreviewState(int previewId, double positionSec, double durationSec, bool playing) =>
+      _previewStates.add((
+        previewId,
+        PreviewState(position: positionSec, duration: durationSec, playing: playing),
+      ));
 
   /// Exports the reaction and returns the output path. Throws a PlatformException with
   /// code 'cancelled' if [cancelExport] was called.
@@ -38,6 +64,41 @@ class ReactionComposer implements ComposerFlutterApi {
 
   Future<String> thumbnail(String path, double atSec, String outputPath) =>
       _host.thumbnail(path, atSec, outputPath);
+
+  /// Small JPEG frames at [times] (seconds) in [outputDir]; reuses ones already there. A frame
+  /// that couldn't be made is an empty string.
+  Future<List<String>> thumbnails(
+    String path,
+    List<double> times,
+    String outputDir, {
+    int maxSide = 160,
+  }) => _host.thumbnails(path, times, outputDir, maxSide);
+
+  // Live preview: the export's own compositor, drawn into a texture (show it with Texture).
+
+  /// Starts a paused preview and returns its texture id.
+  Future<int> createPreview(ExportRequest request) => _host.createPreview(request);
+
+  /// Layout, zoom, background and volume changes apply at once. Set [rebuild] when the
+  /// timing changed (cuts, sync, output shape); the preview then reloads at [position].
+  Future<void> updatePreview(
+    int previewId,
+    ExportRequest request, {
+    bool rebuild = false,
+    double position = 0,
+  }) => _host.updatePreview(previewId, request, rebuild, position);
+
+  Future<void> previewPlay(int previewId) => _host.previewPlay(previewId);
+
+  Future<void> previewPause(int previewId) => _host.previewPause(previewId);
+
+  Future<void> previewSeek(int previewId, double position) =>
+      _host.previewSeek(previewId, position);
+
+  Future<void> disposePreview(int previewId) => _host.disposePreview(previewId);
+
+  Stream<PreviewState> previewStates(int previewId) =>
+      _previewStates.stream.where((e) => e.$1 == previewId).map((e) => e.$2);
 
   /// Writes the image at [path] to [outputPath] as an upright JPEG (longer side at most
   /// [maxSide]) and returns its size.

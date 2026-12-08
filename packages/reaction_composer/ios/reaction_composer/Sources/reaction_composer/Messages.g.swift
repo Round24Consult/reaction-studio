@@ -318,6 +318,155 @@ struct SegmentSpec: Hashable, CustomStringConvertible {
   }
 }
 
+/// A stretch of the take kept in the output (camera clock, seconds).
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct ClipSpec: Hashable, CustomStringConvertible {
+  var camStart: Double
+  var camEnd: Double
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> ClipSpec? {
+    let camStart = pigeonVar_list[0] as! Double
+    let camEnd = pigeonVar_list[1] as! Double
+
+    return ClipSpec(
+      camStart: camStart,
+      camEnd: camEnd
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      camStart,
+      camEnd,
+    ]
+  }
+  static func == (lhs: ClipSpec, rhs: ClipSpec) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.camStart, rhs.camStart) && MessagesPigeonInternal.deepEquals(lhs.camEnd, rhs.camEnd)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("ClipSpec")
+    MessagesPigeonInternal.deepHash(value: camStart, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: camEnd, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "ClipSpec(camStart: \(String(describing: camStart)), camEnd: \(String(describing: camEnd)))"
+  }
+}
+
+/// What shows where no window covers the frame, and around fitted pictures.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct BackgroundSpec: Hashable, CustomStringConvertible {
+  /// 0..1 each.
+  var red: Double
+  var green: Double
+  var blue: Double
+  /// A blurred copy of the picture instead of the colour.
+  var blur: Bool
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> BackgroundSpec? {
+    let red = pigeonVar_list[0] as! Double
+    let green = pigeonVar_list[1] as! Double
+    let blue = pigeonVar_list[2] as! Double
+    let blur = pigeonVar_list[3] as! Bool
+
+    return BackgroundSpec(
+      red: red,
+      green: green,
+      blue: blue,
+      blur: blur
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      red,
+      green,
+      blue,
+      blur,
+    ]
+  }
+  static func == (lhs: BackgroundSpec, rhs: BackgroundSpec) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.red, rhs.red) && MessagesPigeonInternal.deepEquals(lhs.green, rhs.green) && MessagesPigeonInternal.deepEquals(lhs.blue, rhs.blue) && MessagesPigeonInternal.deepEquals(lhs.blur, rhs.blur)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("BackgroundSpec")
+    MessagesPigeonInternal.deepHash(value: red, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: green, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: blue, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: blur, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "BackgroundSpec(red: \(String(describing: red)), green: \(String(describing: green)), blue: \(String(describing: blue)), blur: \(String(describing: blur)))"
+  }
+}
+
+/// Zoom keyframe at take time [t]: magnified [scale] times around ([cx], [cy]), normalized
+/// with the origin top-left.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct ZoomKeySpec: Hashable, CustomStringConvertible {
+  var t: Double
+  var scale: Double
+  var cx: Double
+  var cy: Double
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> ZoomKeySpec? {
+    let t = pigeonVar_list[0] as! Double
+    let scale = pigeonVar_list[1] as! Double
+    let cx = pigeonVar_list[2] as! Double
+    let cy = pigeonVar_list[3] as! Double
+
+    return ZoomKeySpec(
+      t: t,
+      scale: scale,
+      cx: cx,
+      cy: cy
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      t,
+      scale,
+      cx,
+      cy,
+    ]
+  }
+  static func == (lhs: ZoomKeySpec, rhs: ZoomKeySpec) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.t, rhs.t) && MessagesPigeonInternal.deepEquals(lhs.scale, rhs.scale) && MessagesPigeonInternal.deepEquals(lhs.cx, rhs.cx) && MessagesPigeonInternal.deepEquals(lhs.cy, rhs.cy)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("ZoomKeySpec")
+    MessagesPigeonInternal.deepHash(value: t, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: scale, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: cx, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: cy, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "ZoomKeySpec(t: \(String(describing: t)), scale: \(String(describing: scale)), cx: \(String(describing: cx)), cy: \(String(describing: cy)))"
+  }
+}
+
 /// Generated class from Pigeon that represents data sent in messages.
 struct ExportRequest: Hashable, CustomStringConvertible {
   var sourcePath: String
@@ -332,6 +481,13 @@ struct ExportRequest: Hashable, CustomStringConvertible {
   var micVolume: Double
   /// The source is a still image (a photo) shown for the whole take, with no sound.
   var sourceIsImage: Bool? = nil
+  /// Stretches of the take to keep, in order. Null or empty keeps the whole take.
+  var clips: [ClipSpec]? = nil
+  /// Null: a blurred copy of the picture.
+  var background: BackgroundSpec? = nil
+  /// Zoom keyframes for each picture, on the take clock. Null or empty: no zoom.
+  var sourceZoom: [ZoomKeySpec]? = nil
+  var cameraZoom: [ZoomKeySpec]? = nil
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -347,6 +503,10 @@ struct ExportRequest: Hashable, CustomStringConvertible {
     let sourceVolume = pigeonVar_list[8] as! Double
     let micVolume = pigeonVar_list[9] as! Double
     let sourceIsImage: Bool? = nilOrValue(pigeonVar_list[10])
+    let clips: [ClipSpec]? = nilOrValue(pigeonVar_list[11])
+    let background: BackgroundSpec? = nilOrValue(pigeonVar_list[12])
+    let sourceZoom: [ZoomKeySpec]? = nilOrValue(pigeonVar_list[13])
+    let cameraZoom: [ZoomKeySpec]? = nilOrValue(pigeonVar_list[14])
 
     return ExportRequest(
       sourcePath: sourcePath,
@@ -359,7 +519,11 @@ struct ExportRequest: Hashable, CustomStringConvertible {
       segments: segments,
       sourceVolume: sourceVolume,
       micVolume: micVolume,
-      sourceIsImage: sourceIsImage
+      sourceIsImage: sourceIsImage,
+      clips: clips,
+      background: background,
+      sourceZoom: sourceZoom,
+      cameraZoom: cameraZoom
     )
   }
   func toList() -> [Any?] {
@@ -375,13 +539,17 @@ struct ExportRequest: Hashable, CustomStringConvertible {
       sourceVolume,
       micVolume,
       sourceIsImage,
+      clips,
+      background,
+      sourceZoom,
+      cameraZoom,
     ]
   }
   static func == (lhs: ExportRequest, rhs: ExportRequest) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return MessagesPigeonInternal.deepEquals(lhs.sourcePath, rhs.sourcePath) && MessagesPigeonInternal.deepEquals(lhs.cameraPath, rhs.cameraPath) && MessagesPigeonInternal.deepEquals(lhs.outputPath, rhs.outputPath) && MessagesPigeonInternal.deepEquals(lhs.width, rhs.width) && MessagesPigeonInternal.deepEquals(lhs.height, rhs.height) && MessagesPigeonInternal.deepEquals(lhs.fps, rhs.fps) && MessagesPigeonInternal.deepEquals(lhs.panes, rhs.panes) && MessagesPigeonInternal.deepEquals(lhs.segments, rhs.segments) && MessagesPigeonInternal.deepEquals(lhs.sourceVolume, rhs.sourceVolume) && MessagesPigeonInternal.deepEquals(lhs.micVolume, rhs.micVolume) && MessagesPigeonInternal.deepEquals(lhs.sourceIsImage, rhs.sourceIsImage)
+    return MessagesPigeonInternal.deepEquals(lhs.sourcePath, rhs.sourcePath) && MessagesPigeonInternal.deepEquals(lhs.cameraPath, rhs.cameraPath) && MessagesPigeonInternal.deepEquals(lhs.outputPath, rhs.outputPath) && MessagesPigeonInternal.deepEquals(lhs.width, rhs.width) && MessagesPigeonInternal.deepEquals(lhs.height, rhs.height) && MessagesPigeonInternal.deepEquals(lhs.fps, rhs.fps) && MessagesPigeonInternal.deepEquals(lhs.panes, rhs.panes) && MessagesPigeonInternal.deepEquals(lhs.segments, rhs.segments) && MessagesPigeonInternal.deepEquals(lhs.sourceVolume, rhs.sourceVolume) && MessagesPigeonInternal.deepEquals(lhs.micVolume, rhs.micVolume) && MessagesPigeonInternal.deepEquals(lhs.sourceIsImage, rhs.sourceIsImage) && MessagesPigeonInternal.deepEquals(lhs.clips, rhs.clips) && MessagesPigeonInternal.deepEquals(lhs.background, rhs.background) && MessagesPigeonInternal.deepEquals(lhs.sourceZoom, rhs.sourceZoom) && MessagesPigeonInternal.deepEquals(lhs.cameraZoom, rhs.cameraZoom)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -397,10 +565,14 @@ struct ExportRequest: Hashable, CustomStringConvertible {
     MessagesPigeonInternal.deepHash(value: sourceVolume, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: micVolume, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: sourceIsImage, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: clips, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: background, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: sourceZoom, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: cameraZoom, hasher: &hasher)
   }
 
   public var description: String {
-    return "ExportRequest(sourcePath: \(String(describing: sourcePath)), cameraPath: \(String(describing: cameraPath)), outputPath: \(String(describing: outputPath)), width: \(String(describing: width)), height: \(String(describing: height)), fps: \(String(describing: fps)), panes: \(String(describing: panes)), segments: \(String(describing: segments)), sourceVolume: \(String(describing: sourceVolume)), micVolume: \(String(describing: micVolume)), sourceIsImage: \(String(describing: sourceIsImage)))"
+    return "ExportRequest(sourcePath: \(String(describing: sourcePath)), cameraPath: \(String(describing: cameraPath)), outputPath: \(String(describing: outputPath)), width: \(String(describing: width)), height: \(String(describing: height)), fps: \(String(describing: fps)), panes: \(String(describing: panes)), segments: \(String(describing: segments)), sourceVolume: \(String(describing: sourceVolume)), micVolume: \(String(describing: micVolume)), sourceIsImage: \(String(describing: sourceIsImage)), clips: \(String(describing: clips)), background: \(String(describing: background)), sourceZoom: \(String(describing: sourceZoom)), cameraZoom: \(String(describing: cameraZoom)))"
   }
 }
 
@@ -473,8 +645,14 @@ private class MessagesPigeonCodecReader: FlutterStandardReader {
     case 131:
       return SegmentSpec.fromList(self.readValue() as! [Any?])
     case 132:
-      return ExportRequest.fromList(self.readValue() as! [Any?])
+      return ClipSpec.fromList(self.readValue() as! [Any?])
     case 133:
+      return BackgroundSpec.fromList(self.readValue() as! [Any?])
+    case 134:
+      return ZoomKeySpec.fromList(self.readValue() as! [Any?])
+    case 135:
+      return ExportRequest.fromList(self.readValue() as! [Any?])
+    case 136:
       return MediaInfo.fromList(self.readValue() as! [Any?])
     default:
       return super.readValue(ofType: type)
@@ -493,11 +671,20 @@ private class MessagesPigeonCodecWriter: FlutterStandardWriter {
     } else if let value = value as? SegmentSpec {
       super.writeByte(131)
       super.writeValue(value.toList())
-    } else if let value = value as? ExportRequest {
+    } else if let value = value as? ClipSpec {
       super.writeByte(132)
       super.writeValue(value.toList())
-    } else if let value = value as? MediaInfo {
+    } else if let value = value as? BackgroundSpec {
       super.writeByte(133)
+      super.writeValue(value.toList())
+    } else if let value = value as? ZoomKeySpec {
+      super.writeByte(134)
+      super.writeValue(value.toList())
+    } else if let value = value as? ExportRequest {
+      super.writeByte(135)
+      super.writeValue(value.toList())
+    } else if let value = value as? MediaInfo {
+      super.writeByte(136)
       super.writeValue(value.toList())
     } else {
       super.writeValue(value)
@@ -528,6 +715,20 @@ protocol ComposerHostApi {
   func probe(path: String) async throws -> MediaInfo
   /// Writes a JPEG frame at [atSec] to [outputPath] and returns it.
   func thumbnail(path: String, atSec: Double, outputPath: String) async throws -> String
+  /// Writes small JPEG frames at [times] into [outputDir] (`thumb_<ms>.jpg`, longer side at most
+  /// [maxSide]) and returns their paths, in the same order.
+  func thumbnails(path: String, times: [Double], outputDir: String, maxSide: Int64) async throws -> [String]
+  /// Starts a paused preview of [request] (its outputPath is ignored) and returns its texture id.
+  func createPreview(request: ExportRequest) async throws -> Int64
+  /// Applies [request]. Layout, zoom, background and volume changes apply at once; set
+  /// [rebuild] when the timing changed (cuts, sync, output shape), then the preview reloads
+  /// and moves to [positionSec] on the output clock.
+  func updatePreview(previewId: Int64, request: ExportRequest, rebuild: Bool, positionSec: Double) async throws
+  func previewPlay(previewId: Int64) throws
+  func previewPause(previewId: Int64) throws
+  /// Output-clock seconds. Rapid calls are merged, so scrubbing stays smooth.
+  func previewSeek(previewId: Int64, positionSec: Double) throws
+  func disposePreview(previewId: Int64) throws
   /// Writes the image at [path] (JPEG, HEIC, PNG...) to [outputPath] as an upright JPEG whose
   /// longer side is at most [maxSide], and returns its size.
   func importImage(path: String, outputPath: String, maxSide: Int64) async throws -> MediaInfo
@@ -614,6 +815,131 @@ class ComposerHostApiSetup {
     } else {
       thumbnailChannel.setMessageHandler(nil)
     }
+    /// Writes small JPEG frames at [times] into [outputDir] (`thumb_<ms>.jpg`, longer side at most
+    /// [maxSide]) and returns their paths, in the same order.
+    let thumbnailsChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.thumbnails\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      thumbnailsChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let pathArg = args[0] as! String
+        let timesArg = args[1] as! [Double]
+        let outputDirArg = args[2] as! String
+        let maxSideArg = args[3] as! Int64
+        Task { @MainActor in
+          do {
+            let result = try await api.thumbnails(path: pathArg, times: timesArg, outputDir: outputDirArg, maxSide: maxSideArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      thumbnailsChannel.setMessageHandler(nil)
+    }
+    /// Starts a paused preview of [request] (its outputPath is ignored) and returns its texture id.
+    let createPreviewChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.createPreview\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      createPreviewChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let requestArg = args[0] as! ExportRequest
+        Task { @MainActor in
+          do {
+            let result = try await api.createPreview(request: requestArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      createPreviewChannel.setMessageHandler(nil)
+    }
+    /// Applies [request]. Layout, zoom, background and volume changes apply at once; set
+    /// [rebuild] when the timing changed (cuts, sync, output shape), then the preview reloads
+    /// and moves to [positionSec] on the output clock.
+    let updatePreviewChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.updatePreview\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      updatePreviewChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let previewIdArg = args[0] as! Int64
+        let requestArg = args[1] as! ExportRequest
+        let rebuildArg = args[2] as! Bool
+        let positionSecArg = args[3] as! Double
+        Task { @MainActor in
+          do {
+            try await api.updatePreview(previewId: previewIdArg, request: requestArg, rebuild: rebuildArg, positionSec: positionSecArg)
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      updatePreviewChannel.setMessageHandler(nil)
+    }
+    let previewPlayChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.previewPlay\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      previewPlayChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let previewIdArg = args[0] as! Int64
+        do {
+          try api.previewPlay(previewId: previewIdArg)
+          reply(wrapResult(nil))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      previewPlayChannel.setMessageHandler(nil)
+    }
+    let previewPauseChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.previewPause\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      previewPauseChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let previewIdArg = args[0] as! Int64
+        do {
+          try api.previewPause(previewId: previewIdArg)
+          reply(wrapResult(nil))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      previewPauseChannel.setMessageHandler(nil)
+    }
+    /// Output-clock seconds. Rapid calls are merged, so scrubbing stays smooth.
+    let previewSeekChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.previewSeek\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      previewSeekChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let previewIdArg = args[0] as! Int64
+        let positionSecArg = args[1] as! Double
+        do {
+          try api.previewSeek(previewId: previewIdArg, positionSec: positionSecArg)
+          reply(wrapResult(nil))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      previewSeekChannel.setMessageHandler(nil)
+    }
+    let disposePreviewChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.disposePreview\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      disposePreviewChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let previewIdArg = args[0] as! Int64
+        do {
+          try api.disposePreview(previewId: previewIdArg)
+          reply(wrapResult(nil))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      disposePreviewChannel.setMessageHandler(nil)
+    }
     /// Writes the image at [path] (JPEG, HEIC, PNG...) to [outputPath] as an upright JPEG whose
     /// longer side is at most [maxSide], and returns its size.
     let importImageChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.importImage\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
@@ -669,6 +995,8 @@ class ComposerHostApiSetup {
 /// Generated protocol from Pigeon that represents Flutter messages that can be called from Swift.
 protocol ComposerFlutterApiProtocol {
   @MainActor func onExportProgress(jobId jobIdArg: String, progress progressArg: Double) async throws
+  /// About 30 times a second while playing, and after every seek.
+  @MainActor func onPreviewState(previewId previewIdArg: Int64, positionSec positionSecArg: Double, durationSec durationSecArg: Double, playing playingArg: Bool) async throws
 }
 class ComposerFlutterApi: ComposerFlutterApiProtocol {
   private let binaryMessenger: FlutterBinaryMessenger
@@ -685,6 +1013,27 @@ class ComposerFlutterApi: ComposerFlutterApiProtocol {
       let channelName: String = "dev.flutter.pigeon.reaction_composer.ComposerFlutterApi.onExportProgress\(messageChannelSuffix)"
       let channel = FlutterBasicMessageChannel(name: channelName, binaryMessenger: binaryMessenger, codec: codec)
       channel.sendMessage([jobIdArg, progressArg] as [Any?]) { response in
+        guard let listResponse = response as? [Any?] else {
+          continuation.resume(throwing: createConnectionError(withChannelName: channelName))
+          return
+        }
+        if listResponse.count > 1 {
+          let code: String = listResponse[0] as! String
+          let message: String? = nilOrValue(listResponse[1])
+          let details: String? = nilOrValue(listResponse[2])
+          continuation.resume(throwing: PigeonError(code: code, message: message, details: details))
+        } else {
+          continuation.resume()
+        }
+      }
+    }
+  }
+  /// About 30 times a second while playing, and after every seek.
+  @MainActor func onPreviewState(previewId previewIdArg: Int64, positionSec positionSecArg: Double, durationSec durationSecArg: Double, playing playingArg: Bool) async throws {
+    return try await withCheckedThrowingContinuation { continuation in
+      let channelName: String = "dev.flutter.pigeon.reaction_composer.ComposerFlutterApi.onPreviewState\(messageChannelSuffix)"
+      let channel = FlutterBasicMessageChannel(name: channelName, binaryMessenger: binaryMessenger, codec: codec)
+      channel.sendMessage([previewIdArg, positionSecArg, durationSecArg, playingArg] as [Any?]) { response in
         guard let listResponse = response as? [Any?] else {
           continuation.resume(throwing: createConnectionError(withChannelName: channelName))
           return

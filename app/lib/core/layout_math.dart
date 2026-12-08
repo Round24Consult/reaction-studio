@@ -58,6 +58,9 @@ const double kCameraBubbleAspect = 3 / 4;
 /// Bubble margin used when snapping to an edge.
 const double kBubbleMargin = 0.03;
 
+/// Corner radius of the windows when there is a gap between them (share of the shorter side).
+const double kSpacedCornerRadius = 0.035;
+
 double clampSplit(double r) => r.clamp(kMinSplit, kMaxSplit).toDouble();
 
 /// Width / height of the bubble's content.
@@ -89,30 +92,43 @@ List<Pane> computePanes(
   required double canvasAspect,
   required double sourceAspect,
 }) {
+  // The gap in each direction: spacing is a share of the shorter side.
+  final gap = spec.spacing.clamp(0.0, LayoutSpec.kMaxSpacing).toDouble();
+  final gx = canvasAspect >= 1 ? gap / canvasAspect : gap;
+  final gy = canvasAspect >= 1 ? gap : gap * canvasAspect;
+  final windowRadius = gap > 0 ? kSpacedCornerRadius : 0.0;
+
   Pane pane(PaneKind kind, NRect rect, {bool bubble = false}) => Pane(
     kind: kind,
     rect: rect,
     fill: kind == PaneKind.source ? spec.sourceFill : spec.cameraFill,
-    cornerRadius: bubble ? spec.pipCornerRadius : 0,
+    cornerRadius: bubble ? spec.pipCornerRadius : windowRadius,
     mirror: kind == PaneKind.camera && spec.mirrorCamera,
     isBubble: bubble,
   );
   final first = spec.swap ? PaneKind.camera : PaneKind.source;
   final second = spec.swap ? PaneKind.source : PaneKind.camera;
   final r = clampSplit(spec.splitRatio);
+  final whole = NRect(gx, gy, 1 - 2 * gx, 1 - 2 * gy);
 
   switch (spec.type) {
     case LayoutType.cameraOnly:
-      return [pane(PaneKind.camera, const NRect(0, 0, 1, 1))];
+      return [pane(PaneKind.camera, whole)];
     case LayoutType.splitVertical:
-      return [pane(first, NRect(0, 0, 1, r)), pane(second, NRect(0, r, 1, 1 - r))];
+      return [
+        pane(first, NRect(gx, gy, 1 - 2 * gx, r - gy * 1.5)),
+        pane(second, NRect(gx, r + gy / 2, 1 - 2 * gx, 1 - r - gy * 1.5)),
+      ];
     case LayoutType.splitHorizontal:
-      return [pane(first, NRect(0, 0, r, 1)), pane(second, NRect(r, 0, 1 - r, 1))];
+      return [
+        pane(first, NRect(gx, gy, r - gx * 1.5, 1 - 2 * gy)),
+        pane(second, NRect(r + gx / 2, gy, 1 - r - gx * 1.5, 1 - 2 * gy)),
+      ];
     case LayoutType.pip:
       final main = spec.swap ? PaneKind.source : PaneKind.camera;
       final bubble = spec.swap ? PaneKind.camera : PaneKind.source;
       return [
-        pane(main, const NRect(0, 0, 1, 1)),
+        pane(main, whole),
         pane(
           bubble,
           bubbleRect(spec, canvasAspect: canvasAspect, sourceAspect: sourceAspect),

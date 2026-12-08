@@ -28,6 +28,13 @@ Export the result for TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook
   and mutes the video for the pause. *Pause all* stops both.
 - **Change your mind after recording.** The take is saved raw, so you can still change the layout,
   window sizes, fit or fill, mirroring, both volumes and the sync, then export.
+- **Edit on a timeline.** Split the take, trim either end of a clip and delete the parts you don't
+  want; the video and your camera stay in step. The preview is drawn by the export engine
+  itself, so it looks exactly like the finished video. Undo and redo everything.
+- **Zoom and pan** into the video or the camera, for the whole take or animated between
+  keyframes (handy for pointing at part of a screen recording).
+- **Background and spacing.** Put a gap around the windows with rounded corners, over a colour or
+  a blurred copy of the video.
 - **One take, every platform.** Export the same take as 9:16, 16:9, 1:1 and 4:5 in 1080p H.264.
 - **React to photos too.** Import a picture (JPEG, HEIC, PNG and more) from Photos or Files. It
   stays on screen for the whole take, and the sound is just your mic.
@@ -64,7 +71,7 @@ These frames came straight out of the app's export engine. The examples use Blen
 flowchart LR
     subgraph iPhone
         A[Studio<br/>camera + video player] -->|camera.mov + play/pause timeline| B[(Library on the phone)]
-        B --> C[Export editor<br/>layout, sizes, volumes, sync]
+        B --> C[Editor<br/>timeline, layout, zoom, background, sound]
         C --> D[Export engine<br/>AVFoundation + Core Image]
         D --> E[Photos / Share sheet]
         F[Downloader] --> B
@@ -159,7 +166,8 @@ To run it on a server with Docker and HTTPS instead, see [docs/self-hosting.md](
 3. Wear headphones (AirPods work) so the video's sound doesn't get into your mic.
 4. Tap the red button. After 3-2-1 the video starts. Tap the video to pause it and talk. (A photo
    just stays on screen.)
-5. Tap stop. Adjust the layout, sizes, volumes and sync in the export editor, then **Export**.
+5. Tap stop. In the editor, split, trim and delete parts on the timeline, and use **Layout**,
+   **Zoom**, **Background** and **Audio** to finish it. Then tap **Export**.
 6. **Save to Photos** or **Share** it to the app you post with.
 
 ## Project layout
@@ -169,8 +177,8 @@ app/                          Flutter app
   lib/core/                   models, timeline and layout math, storage, download clients
   ios/python/                 on-device download engine (rs_engine.py) and its tests
   ios/scripts/                setup_python.sh (fetches Python for iOS), Xcode project patch
-  lib/features/               library, studio, export, downloader, settings screens
-  integration_test/           native export and real download tests (simulator)
+  lib/features/               library, studio, editor, downloader, settings screens
+  integration_test/           native export, editor and real download tests (simulator)
 packages/reaction_composer/   native export engine (Swift) + macOS test harness
 packages/screen_mirror/       receives, shows and records a mirrored Mac screen (Swift)
 mirror/                       RV24 Mirror, the Mac app that sends the screen, + its test harness
@@ -199,14 +207,24 @@ Integration tests run on an iOS simulator:
 ```sh
 cd app
 flutter test integration_test/export_pipeline_test.dart -d <simulator> --dart-define=FIXTURE_DIR=<dir>
+# the editor: preview, play, scrub, split, delete, trim, background, zoom, undo, export
+flutter test integration_test/editor_flow_test.dart -d <simulator> --dart-define=FIXTURE_DIR=<dir2>
 flutter test integration_test/download_flow_test.dart -d <simulator> \
   --dart-define=SERVER_URL=http://127.0.0.1:8787 --dart-define=TOKEN=<token>
 # the embedded Python engine, downloading from YouTube and X:
 flutter test integration_test/device_engine_test.dart -d <simulator>
 ```
 
-`FIXTURE_DIR` needs `source.mp4` and `cam_rotated.mp4`; `test_harness/run_tests.py` shows how they
-are made.
+`FIXTURE_DIR` needs `source.mp4`, `cam_rotated.mp4` and `photo.png`; `test_harness/run_tests.py`
+shows how they are made. The editor test's folder needs a 20-second landscape `source.mp4` and a
+20-second portrait `camera.mp4`, both with sound, for example:
+
+```sh
+ffmpeg -f lavfi -i testsrc=size=1280x720:rate=30:duration=20 -f lavfi -i sine=frequency=440:duration=20 \
+  -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest source.mp4
+ffmpeg -f lavfi -i testsrc2=size=720x1280:rate=30:duration=20 -f lavfi -i sine=frequency=880:duration=20 \
+  -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest camera.mp4
+```
 
 ### CI/CD
 

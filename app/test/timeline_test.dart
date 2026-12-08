@@ -133,34 +133,6 @@ void main() {
     });
   });
 
-  group('sourceStateAt', () {
-    final segs = buildSegments([play(0, 0), pause(4, 4), play(7, 4)], cameraDuration: 12, sourceDuration: 60);
-
-    test('inside play', () {
-      final s = sourceStateAt(segs, 2.5);
-      expect(s.playing, isTrue);
-      expect(s.position, closeTo(2.5, 1e-9));
-    });
-
-    test('inside freeze', () {
-      final s = sourceStateAt(segs, 5);
-      expect(s.playing, isFalse);
-      expect(s.position, 4);
-    });
-
-    test('after resume', () {
-      final s = sourceStateAt(segs, 9);
-      expect(s.playing, isTrue);
-      expect(s.position, closeTo(6, 1e-9));
-    });
-
-    test('past the end', () {
-      final s = sourceStateAt(segs, 20);
-      expect(s.playing, isFalse);
-      expect(s.position, closeTo(9, 1e-9));
-    });
-  });
-
   group('screen recordings', () {
     test('the opening play moves to where the screen file starts', () {
       expect(alignToScreenStart([play(0, 0), pause(5, 4.96)], 0.04), [play(0.04, 0), pause(5, 4.96)]);

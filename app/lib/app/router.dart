@@ -1,7 +1,7 @@
 import 'package:go_router/go_router.dart';
 
 import '../features/downloader/downloader_screen.dart';
-import '../features/export/export_screen.dart';
+import '../features/editor/editor_screen.dart';
 import '../features/export/result_screen.dart';
 import '../features/library/library_screen.dart';
 import '../features/settings/settings_screen.dart';
@@ -24,7 +24,7 @@ GoRouter buildRouter() => GoRouter(
         ),
         GoRoute(
           path: 'export/:projectId',
-          builder: (context, state) => ExportScreen(projectId: state.pathParameters['projectId']!),
+          builder: (context, state) => EditorScreen(projectId: state.pathParameters['projectId']!),
         ),
         GoRoute(
           path: 'download',

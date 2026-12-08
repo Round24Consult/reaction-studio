@@ -30,6 +30,7 @@ class LayoutSpec {
     this.cameraFill = true,
     this.pipCornerRadius = 0.04,
     this.mirrorCamera = false,
+    this.spacing = 0,
   });
 
   final LayoutType type;
@@ -56,6 +57,12 @@ class LayoutSpec {
 
   /// Flip the camera picture horizontally in the export and preview.
   final bool mirrorCamera;
+
+  /// Gap around and between the windows, as a share of the frame's shorter side (0 = none,
+  /// up to [kMaxSpacing]). With a gap the windows get rounded corners and the background shows.
+  final double spacing;
+
+  static const double kMaxSpacing = 0.08;
 
   /// Sensible starting layout for each output shape.
   static LayoutSpec defaultFor(AspectPreset aspect) {
@@ -88,6 +95,7 @@ class LayoutSpec {
     bool? cameraFill,
     double? pipCornerRadius,
     bool? mirrorCamera,
+    double? spacing,
   }) => LayoutSpec(
     type: type ?? this.type,
     splitRatio: splitRatio ?? this.splitRatio,
@@ -99,6 +107,7 @@ class LayoutSpec {
     cameraFill: cameraFill ?? this.cameraFill,
     pipCornerRadius: pipCornerRadius ?? this.pipCornerRadius,
     mirrorCamera: mirrorCamera ?? this.mirrorCamera,
+    spacing: spacing ?? this.spacing,
   );
 
   Map<String, dynamic> toJson() => {
@@ -112,6 +121,7 @@ class LayoutSpec {
     'cameraFill': cameraFill,
     'pipCornerRadius': pipCornerRadius,
     'mirrorCamera': mirrorCamera,
+    'spacing': spacing,
   };
 
   factory LayoutSpec.fromJson(Map<String, dynamic> j) => LayoutSpec(
@@ -128,6 +138,7 @@ class LayoutSpec {
     cameraFill: j['cameraFill'] as bool? ?? true,
     pipCornerRadius: (j['pipCornerRadius'] as num?)?.toDouble() ?? 0.04,
     mirrorCamera: j['mirrorCamera'] as bool? ?? false,
+    spacing: (j['spacing'] as num?)?.toDouble() ?? 0,
   );
 
   @override
@@ -142,7 +153,8 @@ class LayoutSpec {
       other.sourceFill == sourceFill &&
       other.cameraFill == cameraFill &&
       other.pipCornerRadius == pipCornerRadius &&
-      other.mirrorCamera == mirrorCamera;
+      other.mirrorCamera == mirrorCamera &&
+      other.spacing == spacing;
 
   @override
   int get hashCode => Object.hash(
@@ -156,5 +168,6 @@ class LayoutSpec {
     cameraFill,
     pipCornerRadius,
     mirrorCamera,
+    spacing,
   );
 }

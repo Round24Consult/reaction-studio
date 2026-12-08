@@ -1,5 +1,6 @@
 import 'export_preset.dart';
 import 'layout_spec.dart';
+import 'take_edit.dart';
 import 'timeline_event.dart';
 
 class ExportRecord {
@@ -51,6 +52,7 @@ class ReactionProject {
     this.exports = const [],
     this.thumbFile,
     this.sourceIsImage = false,
+    this.edit = const TakeEdit(),
   });
 
   final String id;
@@ -82,6 +84,9 @@ class ReactionProject {
   /// The source is a photo: shown for the whole take, no timeline and no sound.
   final bool sourceIsImage;
 
+  /// Cuts, zooms and background, for every output shape.
+  final TakeEdit edit;
+
   double get sourceAspect =>
       (sourceWidth > 0 && sourceHeight > 0) ? sourceWidth / sourceHeight : 16 / 9;
 
@@ -95,6 +100,7 @@ class ReactionProject {
     double? syncOffset,
     List<ExportRecord>? exports,
     String? thumbFile,
+    TakeEdit? edit,
   }) => ReactionProject(
     id: id,
     createdAt: createdAt,
@@ -116,6 +122,7 @@ class ReactionProject {
     exports: exports ?? this.exports,
     thumbFile: thumbFile ?? this.thumbFile,
     sourceIsImage: sourceIsImage,
+    edit: edit ?? this.edit,
   );
 
   ReactionProject withLayout(AspectPreset a, LayoutSpec spec) =>
@@ -142,6 +149,7 @@ class ReactionProject {
     'exports': exports.map((e) => e.toJson()).toList(),
     'thumbFile': thumbFile,
     'sourceIsImage': sourceIsImage,
+    'edit': edit.toJson(),
   };
 
   factory ReactionProject.fromJson(Map<String, dynamic> j) => ReactionProject(
@@ -173,5 +181,6 @@ class ReactionProject {
     ],
     thumbFile: j['thumbFile'] as String?,
     sourceIsImage: j['sourceIsImage'] as bool? ?? false,
+    edit: TakeEdit.fromJson(j['edit'] as Map<String, dynamic>?),
   );
 }
