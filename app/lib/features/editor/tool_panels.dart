@@ -799,6 +799,10 @@ class OverlayPanel extends StatelessWidget {
     required this.onStartHere,
     required this.onEndHere,
     required this.onDelete,
+    this.onAiEdit,
+    this.onAiExpand,
+    this.onAiUpscale,
+    this.aiNeedsKey = false,
   });
 
   final OverlayItem item;
@@ -807,6 +811,14 @@ class OverlayPanel extends StatelessWidget {
   final VoidCallback onStartHere;
   final VoidCallback onEndHere;
   final VoidCallback onDelete;
+
+  /// fal.ai tools for a picture: change it with words, widen it to a new shape, make it sharper.
+  final VoidCallback? onAiEdit;
+  final VoidCallback? onAiExpand;
+  final VoidCallback? onAiUpscale;
+
+  /// No fal.ai key yet: the tools show a key and ask for one.
+  final bool aiNeedsKey;
 
   @override
   Widget build(BuildContext context) {
@@ -872,6 +884,30 @@ class OverlayPanel extends StatelessWidget {
             TextButton(onPressed: onEndHere, child: const Text('End here')),
           ],
         ),
+        if (item.type == OverlayType.image && onAiEdit != null)
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (aiNeedsKey) const Tooltip(message: 'Needs a fal.ai key', child: Icon(Icons.key_outlined, size: 16)),
+              OutlinedButton.icon(
+                onPressed: onAiEdit,
+                icon: const Icon(Icons.auto_fix_high, size: 18),
+                label: const Text('Edit with words'),
+              ),
+              OutlinedButton.icon(
+                onPressed: onAiExpand,
+                icon: const Icon(Icons.open_in_full, size: 18),
+                label: const Text('Expand'),
+              ),
+              OutlinedButton.icon(
+                onPressed: onAiUpscale,
+                icon: const Icon(Icons.hd_outlined, size: 18),
+                label: const Text('Upscale'),
+              ),
+            ],
+          ),
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(

@@ -416,24 +416,41 @@ class _NaturalVoiceSheetState extends ConsumerState<NaturalVoiceSheet> {
   }
 }
 
-/// A description and a length for a generated sound: returns (prompt, seconds).
+/// What a PromptSheet asked for.
+typedef PromptResult = ({String prompt, double? seconds, String? choice});
+
+/// A description, and optionally a length and one of a few choices, for something generated.
 class PromptSheet extends StatefulWidget {
   const PromptSheet({
     super.key,
     required this.title,
     required this.hint,
     required this.suggestions,
-    required this.lengths,
-    required this.initialLength,
+    this.lengths = const [],
+    this.initialLength,
+    this.choices = const [],
+    this.initialChoice,
+    this.note,
+    this.costFor,
   });
 
   final String title;
   final String hint;
   final List<String> suggestions;
 
-  /// Lengths to choose from, in seconds; null means "let it choose".
+  /// Lengths to choose from, in seconds; null means "let it choose". Empty: no length.
   final List<double?> lengths;
   final double? initialLength;
+
+  /// A few options (shape, where to start...). Empty: none.
+  final List<String> choices;
+  final String? initialChoice;
+
+  /// A line under the button (what it costs, how long it takes).
+  final String? note;
+
+  /// The note for a length, when it depends on it.
+  final String Function(double? seconds)? costFor;
 
   @override
   State<PromptSheet> createState() => _PromptSheetState();
@@ -442,6 +459,7 @@ class PromptSheet extends StatefulWidget {
 class _PromptSheetState extends State<PromptSheet> {
   final _text = TextEditingController();
   late double? _length = widget.initialLength;
+  late String? _choice = widget.initialChoice ?? widget.choices.firstOrNull;
 
   @override
   void dispose() {
@@ -475,29 +493,50 @@ class _PromptSheetState extends State<PromptSheet> {
                 ActionChip(label: Text(s, style: const TextStyle(fontSize: 12)), onPressed: () => setState(() => _text.text = s)),
             ],
           ),
-          const SizedBox(height: 12),
-          const Text('Length', style: TextStyle(color: Colors.white70)),
-          const SizedBox(height: 4),
-          Wrap(
-            spacing: 6,
-            children: [
-              for (final l in widget.lengths)
-                ChoiceChip(
-                  label: Text(l == null ? 'Auto' : formatDuration(l)),
-                  selected: l == _length,
-                  onSelected: (_) => setState(() => _length = l),
-                ),
-            ],
-          ),
+          if (widget.choices.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 6,
+              children: [
+                for (final c in widget.choices)
+                  ChoiceChip(label: Text(c), selected: c == _choice, onSelected: (_) => setState(() => _choice = c)),
+              ],
+            ),
+          ],
+          if (widget.lengths.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const Text('Length', style: TextStyle(color: Colors.white70)),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 6,
+              children: [
+                for (final l in widget.lengths)
+                  ChoiceChip(
+                    label: Text(l == null ? 'Auto' : formatDuration(l)),
+                    selected: l == _length,
+                    onSelected: (_) => setState(() => _length = l),
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 14),
           FilledButton(
             onPressed: () {
               final text = _text.text.trim();
               if (text.isEmpty) return;
-              Navigator.pop(context, (text, _length));
+              Navigator.pop<PromptResult>(context, (prompt: text, seconds: _length, choice: _choice));
             },
             child: const Text('Make it'),
           ),
+          if (widget.costFor != null || widget.note != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                widget.costFor?.call(_length) ?? widget.note!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 12, color: Colors.white54),
+              ),
+            ),
         ],
       ),
     );

@@ -65,6 +65,8 @@ class OverlayItem {
     String? text,
     TextLook? textLook,
     int? color,
+    String? file,
+    double? mediaAspect,
   }) => OverlayItem(
     id: id,
     type: type,
@@ -77,8 +79,8 @@ class OverlayItem {
     text: text ?? this.text,
     textLook: textLook ?? this.textLook,
     color: color ?? this.color,
-    file: file,
-    mediaAspect: mediaAspect,
+    file: file ?? this.file,
+    mediaAspect: mediaAspect ?? this.mediaAspect,
   );
 
   /// Moved by (dx, dy) and scaled, kept on the frame and within size limits.

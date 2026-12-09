@@ -61,11 +61,15 @@ Export the result for TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook
   hair and the background sharp. All on the iPhone.
 - **Cover.** Pick the frame and add a title. YouTube gets it as the thumbnail (on verified
   channels), Instagram starts the Reel on that frame, and you can save it to Photos.
+- **AI pictures and video (fal.ai key).** Media → AI picture draws a picture or sticker from a
+  description; AI video makes a short clip from words or from the frame you're on. A picture on
+  the video can be edited with words ("add sunglasses"), expanded to a new shape or upscaled.
 - **Write the post for me.** In Publish, Apple Intelligence writes the caption, hashtags and
   YouTube title from what you said, on the iPhone (iOS 26). Without it, a Claude key does it.
 - **AI tools with your own key (optional).** Add an ElevenLabs API key in Settings → AI services
   for lifelike voices, sound effects and music from a description, and cleaning background noise
-  out of your voice; a Claude key writes posts on iPhones without Apple Intelligence. Tools that need a key say so and stay off until it's added; keys stay in the
+  out of your voice; a fal.ai key for AI pictures and video; a Claude key writes posts on iPhones
+  without Apple Intelligence. Tools that need a key say so and stay off until it's added; keys stay in the
   iPhone's Keychain.
 - **One take, every platform.** Export the same take as 9:16, 16:9, 1:1 and 4:5 in 1080p H.264.
 - **React to photos too.** Import a picture (JPEG, HEIC, PNG and more) from Photos or Files. It

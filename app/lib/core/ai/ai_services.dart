@@ -13,7 +13,7 @@ enum AiService {
   ),
   fal(
     title: 'fal.ai',
-    uses: 'AI images and video, expanding pictures and sharper upscaling. Coming next.',
+    uses: 'AI pictures and short videos from a description, editing a picture with words, expanding it and sharper upscaling.',
     keyUrl: 'https://fal.ai/dashboard/keys',
     hint: 'key-id:key-secret',
   ),

@@ -15,6 +15,7 @@ import 'package:reaction_composer/reaction_composer.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/ai/ai_errors.dart';
+import '../../core/ai/fal_client.dart';
 import '../../core/ai/ai_providers.dart';
 import '../../core/ai/ai_services.dart';
 import '../../core/auto_cut.dart';
@@ -571,6 +572,294 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     }
   }
 
+  // MARK: AI pictures and video (fal.ai)
+
+  /// Media: from Photos, or made by fal.ai.
+  Future<void> _openMedia() async {
+    final hasFal = (await ref.read(aiKeysProvider.future)).containsKey(AiService.fal);
+    if (!mounted) return;
+    Widget key() => const Tooltip(message: 'Needs a fal.ai key', child: Icon(Icons.key_outlined, size: 18));
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('From Photos'),
+              subtitle: const Text('A picture or video on this iPhone', style: TextStyle(fontSize: 12)),
+              onTap: () => Navigator.pop(context, 'photos'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.auto_awesome_outlined),
+              title: const Text('AI picture'),
+              subtitle: const Text('Describe it and fal.ai draws it', style: TextStyle(fontSize: 12)),
+              trailing: hasFal ? null : key(),
+              onTap: () => Navigator.pop(context, 'picture'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.movie_creation_outlined),
+              title: const Text('AI video'),
+              subtitle: const Text('A short clip from words, or from this frame', style: TextStyle(fontSize: 12)),
+              trailing: hasFal ? null : key(),
+              onTap: () => Navigator.pop(context, 'video'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    try {
+      switch (choice) {
+        case 'photos':
+          await _addMedia();
+        case 'picture':
+          await _aiPicture();
+        case 'video':
+          await _aiVideo();
+      }
+    } on AiException catch (e) {
+      _snack(e.message);
+    } on PlatformException catch (e) {
+      _snack(e.message ?? 'That could not be added.');
+    }
+  }
+
+  String get _overlaysDir => path.join(ref.read(appPathsProvider).projectDir(_p.id), 'overlays');
+
+  Future<double> _pictureAspect(String file) async {
+    final image = await decodeImageFromList(await File(file).readAsBytes());
+    final aspect = image.width / math.max(1, image.height);
+    image.dispose();
+    return aspect;
+  }
+
+  Future<void> _aiPicture() async {
+    final key = await keyFor(context, ref, AiService.fal, 'AI picture');
+    if (key == null || !mounted) return;
+    final req = await showModalBottomSheet<PromptResult>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => const PromptSheet(
+        title: 'AI picture',
+        hint: 'Describe the picture',
+        suggestions: [
+          'A shocked cartoon face, sticker style',
+          'Neon "WOW" sign',
+          'A big red arrow pointing right',
+          'Cozy studio background',
+        ],
+        choices: ['Square', 'Frame shape'],
+        note: 'A few cents per picture on your fal.ai account.',
+      ),
+    );
+    if (req == null || !mounted) return;
+    final id = const Uuid().v4();
+    final out = path.join(_overlaysDir, '$id.png');
+    final square = req.choice == 'Square';
+    final fal = ref.read(falProvider);
+    await withBusy(
+      context,
+      'Drawing it…',
+      () => fal.image(key, prompt: req.prompt, aspect: square ? 1.0 : _aspect.ratio, outPath: out),
+    );
+    if (!mounted) return;
+    final aspect = await _pictureAspect(out);
+    final (start, end) = _newOverlayTimes(4);
+    _addOverlay(
+      OverlayItem(
+        id: id,
+        type: OverlayType.image,
+        start: start,
+        end: end,
+        size: square ? 0.45 : 1.0,
+        file: ref.read(appPathsProvider).rel(out),
+        mediaAspect: aspect,
+      ),
+    );
+  }
+
+  Future<void> _aiVideo() async {
+    final key = await keyFor(context, ref, AiService.fal, 'AI video');
+    if (key == null || !mounted) return;
+    const perSecond = FalClient.videoDollarsPerSecond;
+    final req = await showModalBottomSheet<PromptResult>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => PromptSheet(
+        title: 'AI video',
+        hint: 'Describe what happens',
+        suggestions: const [
+          'Confetti bursts across the screen',
+          'Slow push-in, dramatic lighting',
+          'The scene explodes into colour',
+        ],
+        choices: const ['From words only', 'Start from this frame'],
+        lengths: const [4, 6, 8, 10],
+        initialLength: 4,
+        costFor: (s) =>
+            'About \$${((s ?? 4) * perSecond).toStringAsFixed(2)} on your fal.ai account. Takes a minute or two.',
+      ),
+    );
+    if (req == null || !mounted) return;
+    final dir = _overlaysDir;
+    await Directory(dir).create(recursive: true);
+    final id = const Uuid().v4();
+    final out = path.join(dir, '$id.mp4');
+    String? frame;
+    if (req.choice == 'Start from this frame') {
+      frame = path.join(dir, '$id-start.jpg');
+      final paths = ref.read(appPathsProvider);
+      final request = buildExportRequest(
+        project: _p,
+        aspect: _aspect,
+        spec: _spec,
+        sourcePath: paths.abs(_p.sourceFile),
+        cameraPath: paths.abs(_p.cameraFile),
+        outputPath: '',
+        size: previewSize(_aspect),
+        resolve: paths.abs,
+      );
+      await _composer.renderFrame(request, _position, frame);
+    }
+    if (!mounted) return;
+    final fal = ref.read(falProvider);
+    final seconds = (req.seconds ?? 4).round();
+    await withBusy(
+      context,
+      'Making the video… this takes a minute or two.',
+      () => fal.video(key, prompt: req.prompt, aspect: _aspect.ratio, seconds: seconds, fromImage: frame, outPath: out),
+    );
+    if (frame != null) {
+      final f = File(frame);
+      unawaited(f.delete().catchError((_) => f));
+    }
+    if (!mounted) return;
+    final info = await _composer.probe(out);
+    final (start, end) = _newOverlayTimes(info.durationSec);
+    _addOverlay(
+      OverlayItem(
+        id: id,
+        type: OverlayType.video,
+        start: start,
+        end: end,
+        size: 0.6,
+        file: ref.read(appPathsProvider).rel(out),
+        mediaAspect: info.width / math.max(1, info.height),
+      ),
+    );
+  }
+
+  /// A picture overlay changed by fal.ai: [work] gets a copy of it and writes the new picture to
+  /// the path it's given. One undo step. [fullSize]: send the picture as it is, not a 1024 px copy.
+  Future<void> _aiOnPicture(
+    OverlayItem item,
+    String feature,
+    String busy,
+    Future<void> Function(String key, String input, String out) work, {
+    bool fullSize = false,
+  }) async {
+    final key = await keyFor(context, ref, AiService.fal, feature);
+    if (key == null || !mounted) return;
+    final paths = ref.read(appPathsProvider);
+    final id = const Uuid().v4();
+    final small = File(path.join(_overlaysDir, '$id-in.jpg'));
+    final out = path.join(_overlaysDir, '$id.png');
+    try {
+      // fal takes pictures inline, which suits small files.
+      final input = fullSize ? paths.abs(item.file) : small.path;
+      if (!fullSize) await _composer.importImage(paths.abs(item.file), small.path, maxSide: 1024);
+      if (!mounted) return;
+      await withBusy(context, busy, () => work(key, input, out));
+      if (!mounted) return;
+      final aspect = await _pictureAspect(out);
+      _setOverlay(item.copyWith(file: paths.rel(out), mediaAspect: aspect));
+    } on AiException catch (e) {
+      _snack(e.message);
+    } on PlatformException catch (e) {
+      _snack(e.message ?? 'That picture could not be changed.');
+    } finally {
+      if (small.existsSync()) unawaited(small.delete().catchError((_) => small));
+    }
+  }
+
+  Future<void> _aiEditPicture(OverlayItem item) async {
+    final req = await showModalBottomSheet<PromptResult>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => const PromptSheet(
+        title: 'Edit with words',
+        hint: 'What should change?',
+        suggestions: ['Turn it into a cartoon', 'Add sunglasses', 'Make it night time', 'Plain white background'],
+        note: 'About 4 cents on your fal.ai account.',
+      ),
+    );
+    if (req == null || !mounted) return;
+    final fal = ref.read(falProvider);
+    await _aiOnPicture(
+      item,
+      'Edit with words',
+      'Changing the picture…',
+      (key, input, out) => fal.edit(key, inPath: input, prompt: req.prompt, outPath: out),
+    );
+  }
+
+  Future<void> _aiExpandPicture(OverlayItem item) async {
+    final ratio = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('Expand to', style: TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 4),
+              const Text(
+                'fal.ai paints in the new parts to match.',
+                style: TextStyle(fontSize: 12, color: Colors.white60),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final r in const ['9:16', '4:5', '1:1', '16:9'])
+                    ActionChip(label: Text(r), onPressed: () => Navigator.pop(context, r)),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (ratio == null || !mounted) return;
+    final fal = ref.read(falProvider);
+    await _aiOnPicture(
+      item,
+      'Expand',
+      'Expanding the picture…',
+      (key, input, out) => fal.expand(key, inPath: input, ratio: ratio, outPath: out),
+    );
+  }
+
+  Future<void> _aiUpscalePicture(OverlayItem item) async {
+    final fal = ref.read(falProvider);
+    await _aiOnPicture(
+      item,
+      'Upscale',
+      'Making it sharper…',
+      (key, input, out) => fal.upscale(key, inPath: input, outPath: out),
+      fullSize: true,
+    );
+  }
+
   void _deleteOverlay(String id) {
     _change(_p.copyWith(edit: _p.edit.copyWith(overlays: [for (final o in _p.edit.overlays) if (o.id != id) o])));
     _selectOverlay(null);
@@ -967,7 +1256,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   Future<void> _generateEffect() async {
     final key = await keyFor(context, ref, AiService.elevenLabs, 'Sound effect from words');
     if (key == null || !mounted) return;
-    final req = await showModalBottomSheet<(String, double?)>(
+    final req = await showModalBottomSheet<PromptResult>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -985,10 +1274,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     await withBusy(
       context,
       'Making the sound…',
-      () => client.soundEffect(key, prompt: req.$1, seconds: req.$2, outPath: out),
+      () => client.soundEffect(key, prompt: req.prompt, seconds: req.seconds, outPath: out),
     );
     if (!mounted) return;
-    await _addSoundFile(out, AudioKind.effect, _shortName(req.$1));
+    await _addSoundFile(out, AudioKind.effect, _shortName(req.prompt));
   }
 
   Future<void> _generateMusic() async {
@@ -996,7 +1285,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     if (key == null || !mounted) return;
     final remaining = outputDuration(_clips) - _position;
     final fit = remaining.clamp(10.0, 300.0).roundToDouble();
-    final req = await showModalBottomSheet<(String, double?)>(
+    final req = await showModalBottomSheet<PromptResult>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -1020,10 +1309,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     await withBusy(
       context,
       'Composing… this can take a minute.',
-      () => client.music(key, prompt: req.$1, seconds: req.$2 ?? fit, outPath: out),
+      () => client.music(key, prompt: req.prompt, seconds: req.seconds ?? fit, outPath: out),
     );
     if (!mounted) return;
-    await _addSoundFile(out, AudioKind.music, _shortName(req.$1));
+    await _addSoundFile(out, AudioKind.music, _shortName(req.prompt));
   }
 
   // MARK: Auto enhance
@@ -1712,6 +2001,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             onStartHere: () => _overlayStartHere(item),
             onEndHere: () => _overlayEndHere(item),
             onDelete: () => _deleteOverlay(item.id),
+            onAiEdit: () => _aiEditPicture(item),
+            onAiExpand: () => _aiExpandPicture(item),
+            onAiUpscale: () => _aiUpscalePicture(item),
+            aiNeedsKey: !(ref.watch(aiKeysProvider).value?.containsKey(AiService.fal) ?? false),
           ),
         );
       case EditorTool.video:
@@ -1865,7 +2158,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                     ToolItem(Icons.video_settings, 'Video', () => _openTool(EditorTool.video)),
                   ToolItem(Icons.subtitles_outlined, 'Captions', () => _openTool(EditorTool.captions)),
                   ToolItem(Icons.title, 'Text', _addText),
-                  ToolItem(Icons.add_photo_alternate_outlined, 'Media', _addMedia),
+                  ToolItem(Icons.add_photo_alternate_outlined, 'Media', _openMedia),
                   ToolItem(Icons.zoom_in, 'Zoom', () => _openTool(EditorTool.zoom)),
                   ToolItem(Icons.tune, 'Adjust', () => _openTool(EditorTool.adjust)),
                   ToolItem(Icons.format_color_fill, 'Background', () => _openTool(EditorTool.background)),

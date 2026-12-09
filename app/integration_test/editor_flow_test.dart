@@ -51,11 +51,11 @@ Future<void> pumpUntil(
 /// Scrolls the tool bar to [label] and taps it.
 Future<void> tapTool(WidgetTester tester, String label) async {
   final tool = find.text(label);
-  await tester.scrollUntilVisible(
-    tool,
-    80,
-    scrollable: find.descendant(of: find.byType(ToolBar), matching: find.byType(Scrollable)),
-  );
+  final bar = find.descendant(of: find.byType(ToolBar), matching: find.byType(Scrollable));
+  // Back to the start of the tool bar, then forward to the tool.
+  await tester.drag(bar, const Offset(3000, 0));
+  await pause(tester, 300);
+  await tester.scrollUntilVisible(tool, 80, scrollable: bar);
   await pause(tester, 300);
   await tester.tap(tool);
   await pause(tester, 400);
@@ -327,6 +327,14 @@ void main() {
     await tester.tap(find.byTooltip('Done'));
     await pause(tester, 300);
 
+    // Media made by fal.ai needs its key, and says so.
+    await tapTool(tester, 'Media');
+    await tester.tap(find.text('AI picture'));
+    await pause(tester, 800);
+    expect(find.text('AI picture needs your fal.ai API key'), findsOneWidget);
+    await tester.tap(find.text('Not now'));
+    await pause(tester, 500);
+
     // Effects: a flash at the playhead, and a dip to black at every cut.
     await tapTool(tester, 'Effects');
     await tester.tap(find.widgetWithText(ActionChip, 'Flash'));
@@ -354,8 +362,8 @@ void main() {
       () => find.descendant(of: find.byType(ToolPanel), matching: find.byType(Image)).evaluate().isNotEmpty,
       reason: 'cover preview drawn',
     );
+    await pause(tester, 1500); // saved after a short delay; screenshot: the cover
     expect((await saved()).edit.cover, isNotNull);
-    await pause(tester, 1500); // screenshot: the cover
     await tester.tap(find.byTooltip('Done'));
     await pause(tester, 300);
 
