@@ -168,11 +168,25 @@ class AdjustSpec {
     required this.contrast,
     required this.saturation,
     required this.warmth,
+    this.vibrance,
+    this.shadows,
+    this.highlights,
+    this.sharpen,
+    this.smooth,
   });
   double brightness;
   double contrast;
   double saturation;
   double warmth;
+
+  /// 0..1 each; null means 0.
+  double? vibrance;
+  double? shadows;
+  double? highlights;
+  double? sharpen;
+
+  /// Softer skin (Retouch).
+  double? smooth;
 }
 
 /// Lowers the source to [level] of its volume between starts[i] and ends[i] (take clock).
@@ -206,6 +220,12 @@ class ExportRequest {
     this.cameraAdjust,
     this.cameraCutout,
     this.duck,
+    this.audioClips,
+    this.musicDuck,
+    this.micAudioPath,
+    this.effects,
+    this.transition,
+    this.transitionDuration,
   });
   String sourcePath;
   String cameraPath;
@@ -240,6 +260,106 @@ class ExportRequest {
   /// Cut the person out of the camera picture.
   bool? cameraCutout;
   DuckSpec? duck;
+
+  /// Sounds laid over the video.
+  List<AudioClipSpec>? audioClips;
+
+  /// When you talk (take clock) and how low the sounds marked duck go then.
+  DuckSpec? musicDuck;
+
+  /// Your voice from this file (on the camera's clock) instead of the camera's own sound.
+  String? micAudioPath;
+  List<EffectSpec>? effects;
+
+  /// Null: none.
+  TransitionKindSpec? transition;
+
+  /// Seconds, centred on each cut. Null: 0.3.
+  double? transitionDuration;
+}
+
+enum EffectKindSpec { flash, shake, zoomPunch, glitch, blur, mono, vignette, pulse }
+
+/// How the picture moves across each cut between kept clips.
+enum TransitionKindSpec { none, flash, fadeBlack, zoom, blur, glitch }
+
+/// An effect over the whole frame from [start] to [end] (take clock); [intensity] 0..1.
+class EffectSpec {
+  EffectSpec({required this.kind, required this.start, required this.end, required this.intensity});
+  EffectKindSpec kind;
+  double start;
+  double end;
+  double intensity;
+}
+
+/// A sound on the finished video's timeline (output clock, seconds): music, a sound effect, a
+/// voice-over or speech. Plays [duration] seconds of the file from [from], starting at [at].
+class AudioClipSpec {
+  AudioClipSpec({
+    required this.path,
+    required this.at,
+    required this.from,
+    required this.duration,
+    required this.volume,
+    required this.fadeIn,
+    required this.fadeOut,
+    required this.duck,
+  });
+  String path;
+  double at;
+  double from;
+  double duration;
+
+  /// 0..1
+  double volume;
+  double fadeIn;
+  double fadeOut;
+
+  /// Lowered while you talk (ExportRequest.musicDuck).
+  bool duck;
+}
+
+/// One of the device's speech voices.
+class VoiceSpec {
+  VoiceSpec({required this.id, required this.name, required this.language, required this.quality});
+  String id;
+  String name;
+  String language;
+
+  /// 0 novelty (robot, bells...), 1 default, 2 enhanced, 3 premium.
+  int quality;
+}
+
+/// A post's text, written from what was said.
+class PostDraftSpec {
+  PostDraftSpec({required this.title, required this.caption, required this.hashtags});
+  String title;
+  String caption;
+
+  /// Without the # sign.
+  List<String> hashtags;
+}
+
+/// A stretch where the take sounds like laughing ("laughter") or cheering, gasps and the like
+/// ("excitement").
+class MomentSpec {
+  MomentSpec({required this.start, required this.end, required this.kind, required this.confidence});
+  double start;
+  double end;
+  String kind;
+  double confidence;
+}
+
+/// How a take sounds over time.
+class TakeAnalysisSpec {
+  TakeAnalysisSpec({required this.step, required this.loudness, required this.moments});
+
+  /// Seconds between loudness values.
+  double step;
+
+  /// 0..1 every [step] seconds from the start.
+  List<double> loudness;
+  List<MomentSpec> moments;
 }
 
 class MediaInfo {
@@ -313,6 +433,69 @@ abstract class ComposerHostApi {
 
   /// True when audio goes to headphones (wired, USB or Bluetooth) rather than the speaker.
   bool isHeadphonesConnected();
+
+  // Sound for the audio lane, all on-device.
+
+  /// Writes the sound of the video or audio file at [path] to [outputPath] (.m4a) and returns
+  /// its length in seconds. Errors: no_sound, failed.
+  @async
+  double extractAudio(String path, String outputPath);
+
+  /// Like [extractAudio], for [duration] seconds from [start].
+  @async
+  double extractAudioRange(String path, String outputPath, double start, double duration);
+
+  /// Length of the sound in [path], in seconds. Errors: no_sound.
+  @async
+  double audioDuration(String path);
+
+  /// The device's speech voices, best first.
+  List<VoiceSpec> speechVoices();
+
+  /// Speaks [text] with [voiceId] (null: the device language's default) at [rate] (0.5 slow,
+  /// 1 normal, 1.5 fast) into [outputPath] (.caf) and returns its length in seconds.
+  @async
+  double speak(String text, String? voiceId, double rate, String outputPath);
+
+  /// Starts recording the microphone into [outputPath] (.m4a). Errors: not_allowed, failed.
+  @async
+  void startVoiceRecording(String outputPath);
+
+  /// Stops recording and returns the recording's length in seconds.
+  double stopVoiceRecording();
+
+  /// Silences the preview (for recording a voice-over over it) or brings its sound back.
+  void previewSetMuted(int previewId, bool muted);
+
+  // Writing with Apple Intelligence, on-device (iOS 26+).
+
+  /// "available", or why the on-device model can't write: unsupportedOS, notEligible,
+  /// notEnabled, notReady.
+  String postWriterStatus();
+
+  /// A title, caption and hashtags from [transcript]. Errors: unavailable (message says why),
+  /// failed.
+  @async
+  PostDraftSpec writePost(String transcript, String videoTitle);
+
+  /// The finished video's frame at [atSec] (output clock), drawn as the export draws it, saved
+  /// as a JPEG at [request]'s size to [outputPath] (its outputPath is ignored).
+  @async
+  String renderFrame(ExportRequest request, double atSec, String outputPath);
+
+  /// Listens to the take at [path]: loudness over time, and where it hears laughing or excitement.
+  @async
+  TakeAnalysisSpec analyzeTake(String path);
+
+  /// [texts] translated on the device into [to] (a language code such as "es"), from [from]
+  /// (null: detect it). Errors: needs_download, unsupported, unavailable, failed.
+  @async
+  List<String> translateTexts(List<String> texts, String? from, String to);
+
+  /// Settings that improve the picture at [atSec] of the video at [path] (Apple's automatic
+  /// adjustments). [face]: also brighten a face that sits too dark.
+  @async
+  AdjustSpec suggestAdjust(String path, double atSec, bool face);
 }
 
 @FlutterApi()

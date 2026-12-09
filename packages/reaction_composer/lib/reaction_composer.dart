@@ -8,6 +8,7 @@ import 'src/messages.g.dart';
 export 'src/messages.g.dart'
     show
         AdjustSpec,
+        AudioClipSpec,
         BackgroundSpec,
         CaptionCueSpec,
         CaptionStyleKind,
@@ -15,14 +16,21 @@ export 'src/messages.g.dart'
         CaptionsSpec,
         ClipSpec,
         DuckSpec,
+        EffectKindSpec,
+        EffectSpec,
         ExportRequest,
         MediaInfo,
+        MomentSpec,
         OverlayKind,
         OverlaySpec,
         OverlayTextStyle,
         PaneContent,
         PaneSpec,
+        PostDraftSpec,
         SegmentSpec,
+        TakeAnalysisSpec,
+        TransitionKindSpec,
+        VoiceSpec,
         ZoomKeySpec;
 
 /// Where a live preview is: output-clock seconds.
@@ -123,4 +131,57 @@ class ReactionComposer implements ComposerFlutterApi {
       _host.configureRecordingAudioSession();
 
   Future<bool> isHeadphonesConnected() => _host.isHeadphonesConnected();
+
+  // Sound for the audio lane, all on-device.
+
+  /// Writes the sound of a video or audio file to [outputPath] (.m4a) and returns its length.
+  /// Throws a PlatformException (codes no_sound, failed).
+  Future<double> extractAudio(String path, String outputPath) => _host.extractAudio(path, outputPath);
+
+  /// [duration] seconds of the sound of [path] from [start], as an .m4a; returns its length.
+  Future<double> extractAudioRange(String path, String outputPath, double start, double duration) =>
+      _host.extractAudioRange(path, outputPath, start, duration);
+
+  /// Length of the sound in [path], in seconds.
+  Future<double> audioDuration(String path) => _host.audioDuration(path);
+
+  /// The device's speech voices, best first.
+  Future<List<VoiceSpec>> speechVoices() => _host.speechVoices();
+
+  /// Speaks [text] into [outputPath] (.caf) and returns its length. [rate]: 0.5 slow, 1 normal,
+  /// 1.5 fast.
+  Future<double> speak(String text, String outputPath, {String? voiceId, double rate = 1}) =>
+      _host.speak(text, voiceId, rate, outputPath);
+
+  /// Records the microphone into [outputPath] (.m4a). Throws a PlatformException (codes
+  /// not_allowed, failed).
+  Future<void> startVoiceRecording(String outputPath) => _host.startVoiceRecording(outputPath);
+
+  /// Stops recording; returns the recording's length in seconds.
+  Future<double> stopVoiceRecording() => _host.stopVoiceRecording();
+
+  Future<void> previewSetMuted(int previewId, bool muted) => _host.previewSetMuted(previewId, muted);
+
+  /// "available", or why Apple Intelligence can't write on this device.
+  Future<String> postWriterStatus() => _host.postWriterStatus();
+
+  /// A post's title, caption and hashtags from what was said, written on the device. Throws a
+  /// PlatformException (codes unavailable, failed).
+  Future<PostDraftSpec> writePost(String transcript, String videoTitle) => _host.writePost(transcript, videoTitle);
+
+  /// Loudness over time and where the take at [path] sounds like laughing or excitement.
+  Future<TakeAnalysisSpec> analyzeTake(String path) => _host.analyzeTake(path);
+
+  /// [texts] translated on the device into [to] ("es"...). Throws a PlatformException (codes
+  /// needs_download, unsupported, unavailable, failed).
+  Future<List<String>> translateTexts(List<String> texts, String to, {String? from}) =>
+      _host.translateTexts(texts, from, to);
+
+  /// The finished video's frame at [atSec] (output clock) as a JPEG at [request]'s size.
+  Future<String> renderFrame(ExportRequest request, double atSec, String outputPath) =>
+      _host.renderFrame(request, atSec, outputPath);
+
+  /// Settings that improve the picture at [atSec] of [path]; [face] also lights a dark face.
+  Future<AdjustSpec> suggestAdjust(String path, double atSec, {bool face = false}) =>
+      _host.suggestAdjust(path, atSec, face);
 }

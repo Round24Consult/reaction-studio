@@ -4,17 +4,27 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:gal/gal.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as path;
 import 'package:reaction_composer/reaction_composer.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/ai/ai_errors.dart';
+import '../../core/ai/fal_client.dart';
+import '../../core/ai/ai_providers.dart';
+import '../../core/ai/ai_services.dart';
+import '../../core/auto_cut.dart';
 import '../../core/edit_history.dart';
 import '../../core/export_builder.dart';
+import '../../core/highlights.dart';
 import '../../core/layout_math.dart';
+import '../../core/models/audio_items.dart';
+import '../../core/models/effects.dart';
 import '../../core/models/export_preset.dart';
 import '../../core/models/layout_spec.dart';
 import '../../core/models/overlays.dart';
@@ -30,10 +40,27 @@ import '../export/result_screen.dart';
 import '../studio/widgets/reaction_canvas.dart';
 import 'editor_timeline.dart';
 import 'overlay_layer.dart';
+import 'sound_tools.dart';
 import 'tool_panels.dart';
 import 'zoom_layer.dart';
 
-enum EditorTool { none, layout, zoom, background, audio, captions, adjust, overlay, video }
+enum EditorTool {
+  none,
+  layout,
+  zoom,
+  background,
+  audio,
+  captions,
+  adjust,
+  overlay,
+  video,
+  autoCut,
+  sound,
+  effects,
+  effect,
+  cover,
+  clipper,
+}
 
 /// Edits a take after recording: a live preview drawn by the export engine, a timeline to
 /// split, trim and delete, and tools for the layout, zoom, background and sound. Then exports.
@@ -62,10 +89,29 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   PaneKind _adjustTarget = PaneKind.source;
   int? _selectedClip;
   String? _selectedOverlay;
+  String? _selectedSound;
+  String? _selectedEffect;
+  AutoCutOptions _autoCut = const AutoCutOptions();
+
+  // A voice-over being recorded: where it started (output clock) and when.
+  bool _recordingVoice = false;
+  String? _voiceFile;
+  double _voiceStart = 0;
+  DateTime _voiceStartedAt = DateTime(0);
+  Timer? _voiceTicker;
 
   /// Take time inside the selected stretch of the video's strip.
   double? _videoSelection;
   bool _transcribing = false;
+  bool _analyzing = false;
+  /// HeyGen avatar videos being made in the background.
+  int _avatarJobs = 0;
+  double _clipLength = 30;
+  bool _clipping = false;
+  List<Highlight>? _highlights;
+  String? _coverPreview;
+  bool _coverRendering = false;
+  int _coverRender = 0;
   List<TimelineThumb> _thumbs = const [];
 
   final _history = UndoStack<EditSnapshot>();
@@ -124,6 +170,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
 
   @override
   void dispose() {
+    _voiceTicker?.cancel();
+    if (_recordingVoice) unawaited(_composer.stopVoiceRecording());
     _saveDebounce?.cancel();
     final project = _project;
     if (project != null && _dirty) _library.upsertProject(project);
@@ -165,6 +213,17 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     );
   }
 
+  /// Added sounds are composition tracks: moving one, or changing its file, needs a reload
+  /// (volume, fades and ducking don't).
+  static String _soundTiming(ReactionProject p) {
+    final clips = effectiveClips(p.edit.clips, p.cameraDuration);
+    return [
+      for (final a in p.edit.audio)
+        '${a.file}:${audioPieces(a, clips).map((x) => '${x.at},${x.from},${x.duration}').join('/')}',
+      'voice=${p.edit.voiceFile}',
+    ].join(';');
+  }
+
   /// Video overlays become composition tracks, so changing one needs a reload.
   static String _videoOverlays(ReactionProject p) => [
     for (final o in p.edit.overlays)
@@ -186,7 +245,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         prev.syncOffset != next.syncOffset ||
         !listEquals(prev.edit.clips, next.edit.clips) ||
         !listEquals(prev.edit.sourceTiming, next.edit.sourceTiming) ||
-        _videoOverlays(prev) != _videoOverlays(next);
+        _videoOverlays(prev) != _videoOverlays(next) ||
+        _soundTiming(prev) != _soundTiming(next);
     var position = _position;
     if (rebuild) {
       final take = takeTime ?? outputToTake(effectiveClips(prev.edit.clips, prev.cameraDuration), _position);
@@ -292,6 +352,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       _selectedOverlay = null;
       if (_tool == EditorTool.overlay) _tool = EditorTool.none;
     }
+    if (next.edit.sound(_selectedSound) == null) {
+      _selectedSound = null;
+      if (_tool == EditorTool.sound) _tool = EditorTool.none;
+    }
+    if (next.edit.effect(_selectedEffect) == null) {
+      _selectedEffect = null;
+      if (_tool == EditorTool.effect) _tool = EditorTool.none;
+    }
     _apply(next);
   }
 
@@ -383,6 +451,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       _selectedClip = null;
       _videoSelection = null;
       if (tool != EditorTool.overlay) _selectedOverlay = null;
+      if (tool != EditorTool.sound) _selectedSound = null;
+      if (tool != EditorTool.effect) _selectedEffect = null;
       if (_spec.type == LayoutType.cameraOnly) {
         _zoomTarget = PaneKind.camera;
         _adjustTarget = PaneKind.camera;
@@ -395,6 +465,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   void _selectOverlay(String? id) {
     setState(() {
       _selectedOverlay = id;
+      _selectedSound = null;
       _selectedClip = null;
       _videoSelection = null;
       _tool = id == null ? EditorTool.none : EditorTool.overlay;
@@ -506,6 +577,354 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     } on Exception catch (e) {
       _snack(e is FormatException ? e.message : 'That file could not be added.');
     }
+  }
+
+  // MARK: AI pictures and video (fal.ai)
+
+  /// Media: from Photos, or made by fal.ai.
+  Future<void> _openMedia() async {
+    final keys = await ref.read(aiKeysProvider.future);
+    final hasFal = keys.containsKey(AiService.fal);
+    final hasHeyGen = keys.containsKey(AiService.heyGen);
+    if (!mounted) return;
+    Widget key() => const Tooltip(message: 'Needs a fal.ai key', child: Icon(Icons.key_outlined, size: 18));
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('From Photos'),
+              subtitle: const Text('A picture or video on this iPhone', style: TextStyle(fontSize: 12)),
+              onTap: () => Navigator.pop(context, 'photos'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.auto_awesome_outlined),
+              title: const Text('AI picture'),
+              subtitle: const Text('Describe it and fal.ai draws it', style: TextStyle(fontSize: 12)),
+              trailing: hasFal ? null : key(),
+              onTap: () => Navigator.pop(context, 'picture'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.face_retouching_natural_outlined),
+              title: const Text('AI avatar'),
+              subtitle: const Text('A presenter that says your script (HeyGen)', style: TextStyle(fontSize: 12)),
+              trailing: hasHeyGen ? null : key(),
+              onTap: () => Navigator.pop(context, 'avatar'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.movie_creation_outlined),
+              title: const Text('AI video'),
+              subtitle: const Text('A short clip from words, or from this frame', style: TextStyle(fontSize: 12)),
+              trailing: hasFal ? null : key(),
+              onTap: () => Navigator.pop(context, 'video'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    try {
+      switch (choice) {
+        case 'photos':
+          await _addMedia();
+        case 'picture':
+          await _aiPicture();
+        case 'video':
+          await _aiVideo();
+        case 'avatar':
+          await _aiAvatar();
+      }
+    } on AiException catch (e) {
+      _snack(e.message);
+    } on PlatformException catch (e) {
+      _snack(e.message ?? 'That could not be added.');
+    }
+  }
+
+  String get _overlaysDir => path.join(ref.read(appPathsProvider).projectDir(_p.id), 'overlays');
+
+  Future<double> _pictureAspect(String file) async {
+    final image = await decodeImageFromList(await File(file).readAsBytes());
+    final aspect = image.width / math.max(1, image.height);
+    image.dispose();
+    return aspect;
+  }
+
+  Future<void> _aiPicture() async {
+    final key = await keyFor(context, ref, AiService.fal, 'AI picture');
+    if (key == null || !mounted) return;
+    final req = await showModalBottomSheet<PromptResult>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => const PromptSheet(
+        title: 'AI picture',
+        hint: 'Describe the picture',
+        suggestions: [
+          'A shocked cartoon face, sticker style',
+          'Neon "WOW" sign',
+          'A big red arrow pointing right',
+          'Cozy studio background',
+        ],
+        choices: ['Square', 'Frame shape'],
+        note: 'A few cents per picture on your fal.ai account.',
+      ),
+    );
+    if (req == null || !mounted) return;
+    final id = const Uuid().v4();
+    final out = path.join(_overlaysDir, '$id.png');
+    final square = req.choice == 'Square';
+    final fal = ref.read(falProvider);
+    await withBusy(
+      context,
+      'Drawing it…',
+      () => fal.image(key, prompt: req.prompt, aspect: square ? 1.0 : _aspect.ratio, outPath: out),
+    );
+    if (!mounted) return;
+    final aspect = await _pictureAspect(out);
+    final (start, end) = _newOverlayTimes(4);
+    _addOverlay(
+      OverlayItem(
+        id: id,
+        type: OverlayType.image,
+        start: start,
+        end: end,
+        size: square ? 0.45 : 1.0,
+        file: ref.read(appPathsProvider).rel(out),
+        mediaAspect: aspect,
+      ),
+    );
+  }
+
+  Future<void> _aiVideo() async {
+    final key = await keyFor(context, ref, AiService.fal, 'AI video');
+    if (key == null || !mounted) return;
+    const perSecond = FalClient.videoDollarsPerSecond;
+    final req = await showModalBottomSheet<PromptResult>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => PromptSheet(
+        title: 'AI video',
+        hint: 'Describe what happens',
+        suggestions: const [
+          'Confetti bursts across the screen',
+          'Slow push-in, dramatic lighting',
+          'The scene explodes into colour',
+        ],
+        choices: const ['From words only', 'Start from this frame'],
+        lengths: const [4, 6, 8, 10],
+        initialLength: 4,
+        costFor: (s) =>
+            'About \$${((s ?? 4) * perSecond).toStringAsFixed(2)} on your fal.ai account. Takes a minute or two.',
+      ),
+    );
+    if (req == null || !mounted) return;
+    final dir = _overlaysDir;
+    await Directory(dir).create(recursive: true);
+    final id = const Uuid().v4();
+    final out = path.join(dir, '$id.mp4');
+    String? frame;
+    if (req.choice == 'Start from this frame') {
+      frame = path.join(dir, '$id-start.jpg');
+      final paths = ref.read(appPathsProvider);
+      final request = buildExportRequest(
+        project: _p,
+        aspect: _aspect,
+        spec: _spec,
+        sourcePath: paths.abs(_p.sourceFile),
+        cameraPath: paths.abs(_p.cameraFile),
+        outputPath: '',
+        size: previewSize(_aspect),
+        resolve: paths.abs,
+      );
+      await _composer.renderFrame(request, _position, frame);
+    }
+    if (!mounted) return;
+    final fal = ref.read(falProvider);
+    final seconds = (req.seconds ?? 4).round();
+    await withBusy(
+      context,
+      'Making the video… this takes a minute or two.',
+      () => fal.video(key, prompt: req.prompt, aspect: _aspect.ratio, seconds: seconds, fromImage: frame, outPath: out),
+    );
+    if (frame != null) {
+      final f = File(frame);
+      unawaited(f.delete().catchError((_) => f));
+    }
+    if (!mounted) return;
+    final info = await _composer.probe(out);
+    final (start, end) = _newOverlayTimes(info.durationSec);
+    _addOverlay(
+      OverlayItem(
+        id: id,
+        type: OverlayType.video,
+        start: start,
+        end: end,
+        size: 0.6,
+        file: ref.read(appPathsProvider).rel(out),
+        mediaAspect: info.width / math.max(1, info.height),
+      ),
+    );
+  }
+
+  /// Starts a HeyGen avatar video; it's added to the timeline when it's ready, while you keep
+  /// editing.
+  Future<void> _aiAvatar() async {
+    final key = await keyFor(context, ref, AiService.heyGen, 'AI avatar');
+    if (key == null || !mounted) return;
+    final req = await showModalBottomSheet<(String, String)>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => AvatarSheet(apiKey: key),
+    );
+    if (req == null || !mounted) return;
+    final dir = _overlaysDir;
+    await Directory(dir).create(recursive: true);
+    final id = const Uuid().v4();
+    final out = path.join(dir, '$id.mp4');
+    final (start, _) = _newOverlayTimes(1);
+    final aspect = _aspect.ratio;
+    final heygen = ref.read(heyGenProvider);
+    setState(() => _avatarJobs++);
+    _snack('HeyGen is making your avatar video. It appears on the timeline in a few minutes.');
+    try {
+      await heygen.avatarVideo(key, avatarId: req.$1, script: req.$2, aspect: aspect, outPath: out);
+      if (!mounted) return;
+      final info = await _composer.probe(out);
+      final clips = _clips;
+      _addOverlay(
+        OverlayItem(
+          id: id,
+          type: OverlayType.video,
+          start: start,
+          end: math.min(start + info.durationSec, clips.last.end),
+          cx: 0.75,
+          cy: 0.7,
+          size: 0.45,
+          file: ref.read(appPathsProvider).rel(out),
+          mediaAspect: info.width / math.max(1, info.height),
+        ),
+      );
+      _snack('Your avatar video is on the timeline.');
+    } on AiException catch (e) {
+      _snack(e.message);
+    } on PlatformException catch (e) {
+      _snack(e.message ?? "The avatar video couldn't be added.");
+    } finally {
+      if (mounted) setState(() => _avatarJobs--);
+    }
+  }
+
+  /// A picture overlay changed by fal.ai: [work] gets a copy of it and writes the new picture to
+  /// the path it's given. One undo step. [fullSize]: send the picture as it is, not a 1024 px copy.
+  Future<void> _aiOnPicture(
+    OverlayItem item,
+    String feature,
+    String busy,
+    Future<void> Function(String key, String input, String out) work, {
+    bool fullSize = false,
+  }) async {
+    final key = await keyFor(context, ref, AiService.fal, feature);
+    if (key == null || !mounted) return;
+    final paths = ref.read(appPathsProvider);
+    final id = const Uuid().v4();
+    final small = File(path.join(_overlaysDir, '$id-in.jpg'));
+    final out = path.join(_overlaysDir, '$id.png');
+    try {
+      // fal takes pictures inline, which suits small files.
+      final input = fullSize ? paths.abs(item.file) : small.path;
+      if (!fullSize) await _composer.importImage(paths.abs(item.file), small.path, maxSide: 1024);
+      if (!mounted) return;
+      await withBusy(context, busy, () => work(key, input, out));
+      if (!mounted) return;
+      final aspect = await _pictureAspect(out);
+      _setOverlay(item.copyWith(file: paths.rel(out), mediaAspect: aspect));
+    } on AiException catch (e) {
+      _snack(e.message);
+    } on PlatformException catch (e) {
+      _snack(e.message ?? 'That picture could not be changed.');
+    } finally {
+      if (small.existsSync()) unawaited(small.delete().catchError((_) => small));
+    }
+  }
+
+  Future<void> _aiEditPicture(OverlayItem item) async {
+    final req = await showModalBottomSheet<PromptResult>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => const PromptSheet(
+        title: 'Edit with words',
+        hint: 'What should change?',
+        suggestions: ['Turn it into a cartoon', 'Add sunglasses', 'Make it night time', 'Plain white background'],
+        note: 'About 4 cents on your fal.ai account.',
+      ),
+    );
+    if (req == null || !mounted) return;
+    final fal = ref.read(falProvider);
+    await _aiOnPicture(
+      item,
+      'Edit with words',
+      'Changing the picture…',
+      (key, input, out) => fal.edit(key, inPath: input, prompt: req.prompt, outPath: out),
+    );
+  }
+
+  Future<void> _aiExpandPicture(OverlayItem item) async {
+    final ratio = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('Expand to', style: TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 4),
+              const Text(
+                'fal.ai paints in the new parts to match.',
+                style: TextStyle(fontSize: 12, color: Colors.white60),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final r in const ['9:16', '4:5', '1:1', '16:9'])
+                    ActionChip(label: Text(r), onPressed: () => Navigator.pop(context, r)),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (ratio == null || !mounted) return;
+    final fal = ref.read(falProvider);
+    await _aiOnPicture(
+      item,
+      'Expand',
+      'Expanding the picture…',
+      (key, input, out) => fal.expand(key, inPath: input, ratio: ratio, outPath: out),
+    );
+  }
+
+  Future<void> _aiUpscalePicture(OverlayItem item) async {
+    final fal = ref.read(falProvider);
+    await _aiOnPicture(
+      item,
+      'Upscale',
+      'Making it sharper…',
+      (key, input, out) => fal.upscale(key, inPath: input, outPath: out),
+      fullSize: true,
+    );
   }
 
   void _deleteOverlay(String id) {
@@ -642,7 +1061,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
 
   // MARK: Captions
 
-  Future<void> _transcribe() async {
+  /// Finds the words you say and their times. [showCaptions]: turn captions on as well
+  /// (AutoCut and ducking only need the times).
+  Future<void> _transcribe({bool showCaptions = true}) async {
     setState(() => _transcribing = true);
     try {
       final paths = ref.read(appPathsProvider);
@@ -655,7 +1076,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         _snack('No speech was heard in this take.');
         return;
       }
-      final captions = _p.edit.captions.copyWith(words: words, cues: buildCues(words), show: true);
+      final captions = _p.edit.captions.copyWith(
+        words: words,
+        cues: buildCues(words),
+        show: showCaptions || (_p.edit.captions.show && _p.edit.captions.hasTranscript),
+      );
       _change(_p.copyWith(edit: _p.edit.copyWith(captions: captions)));
     } on PlatformException catch (e) {
       _snack(e.message ?? 'Transcription failed.');
@@ -679,6 +1104,693 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     );
     if (cues == null || !mounted) return;
     _setCaptions(_p.edit.captions.copyWith(cues: cues));
+  }
+
+  // MARK: AutoCut
+
+  AutoCutResult? _autoCutResult(ReactionProject p) {
+    final words = p.edit.captions.words;
+    if (words.isEmpty) return null;
+    return autoCut(words, p.edit.clips, p.cameraDuration, _autoCut);
+  }
+
+  void _applyAutoCut() {
+    final r = _autoCutResult(_p);
+    if (r == null || !r.changes) return;
+    _change(_p.copyWith(edit: _p.edit.copyWith(clips: r.clips)), takeTime: r.clips.first.start);
+    setState(() {
+      _tool = EditorTool.none;
+      _selectedClip = null;
+    });
+    _snack('Cut ${formatDuration(r.secondsSaved)} of pauses and slips. Undo brings them back.');
+  }
+
+  // MARK: Sounds
+
+  String get _soundsDir => path.join(ref.read(appPathsProvider).projectDir(_p.id), 'sounds');
+
+  String _newSoundPath(String ext) => path.join(_soundsDir, '${const Uuid().v4()}$ext');
+
+  /// Adds a sound file at the playhead (take clock for effects, else the finished video's).
+  Future<void> _addSoundFile(String file, AudioKind kind, String name, {double? duration}) async {
+    final length = duration ?? await _composer.audioDuration(file);
+    if (!mounted) return;
+    final clips = _clips;
+    final total = outputDuration(clips);
+    final music = kind == AudioKind.music;
+    // At the playhead, moved earlier when the playhead is near the end so the sound is heard.
+    // Music starts from the top then, filling the video.
+    var at = _position;
+    if (music && total - at < 3) at = 0;
+    if (!music && total - at < math.min(length, 1)) at = math.max(0, total - length);
+    final start = kind == AudioKind.effect ? outputToTake(clips, at) : at;
+    // Music fills the rest of the video, looping; other sounds play once.
+    final playFor = music ? math.max(AudioItem.minDuration, total - at) : length;
+    final item = AudioItem.added(
+      id: const Uuid().v4(),
+      kind: kind,
+      file: ref.read(appPathsProvider).rel(file),
+      name: name,
+      start: start,
+      fileDuration: length,
+      duration: playFor,
+    );
+    _change(_p.copyWith(edit: _p.edit.copyWith(audio: [..._p.edit.audio, item])));
+    _selectSound(item.id);
+  }
+
+  void _selectSound(String? id) {
+    setState(() {
+      _selectedSound = id;
+      _selectedOverlay = null;
+      _selectedClip = null;
+      _videoSelection = null;
+      _tool = id == null ? EditorTool.none : EditorTool.sound;
+    });
+  }
+
+  void _setSound(AudioItem item, {String? group}) =>
+      _change(_p.copyWith(edit: _p.edit.withSound(item)), group: group);
+
+  void _deleteSound(String id) {
+    _change(_p.copyWith(edit: _p.edit.copyWith(audio: [for (final a in _p.edit.audio) if (a.id != id) a])));
+    _selectSound(null);
+  }
+
+  /// The playhead on the sound's own clock.
+  double _soundClock(AudioItem item) => item.followsCuts ? _takePosition : _position;
+
+  void _soundStartHere(AudioItem item) {
+    final t = _soundClock(item);
+    // Keeps its end where it was when it can; otherwise moves the whole sound.
+    final end = item.end;
+    if (end - t >= AudioItem.minDuration && t >= item.start) {
+      final cut = t - item.start;
+      final into = item.trimStart + cut;
+      _setSound(item.copyWith(start: t, duration: end - t, trimStart: item.loop ? into % item.fileDuration : into));
+    } else {
+      _setSound(item.copyWith(start: t));
+    }
+  }
+
+  void _soundEndHere(AudioItem item) {
+    final t = _soundClock(item);
+    if (t - item.start < AudioItem.minDuration) {
+      _snack('Move the playhead after where it starts.');
+      return;
+    }
+    final longest = item.loop ? double.infinity : item.available;
+    _setSound(item.copyWith(duration: math.min(t - item.start, longest)));
+  }
+
+  Future<void> _openSounds() async {
+    final action = await showModalBottomSheet<SoundAction>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => const FractionallySizedBox(heightFactor: 0.75, child: SoundMenu()),
+    );
+    if (action == null || !mounted) return;
+    try {
+      switch (action) {
+        case SoundAction.effects:
+          await _addFromLibrary(AudioKind.effect);
+        case SoundAction.music:
+          await _addFromLibrary(AudioKind.music);
+        case SoundAction.record:
+          await _startVoiceover();
+        case SoundAction.fromVideo:
+          await _soundFromVideo();
+        case SoundAction.fromFiles:
+          await _soundFromFiles();
+        case SoundAction.speech:
+          await _addSpeech();
+        case SoundAction.naturalVoice:
+          await _addNaturalVoice();
+        case SoundAction.generateEffect:
+          await _generateEffect();
+        case SoundAction.generateMusic:
+          await _generateMusic();
+      }
+    } on PlatformException catch (e) {
+      _snack(e.message ?? 'That sound could not be added.');
+    } on AiException catch (e) {
+      _snack(e.message);
+    } on FileSystemException {
+      _snack('That sound could not be saved.');
+    }
+  }
+
+  Future<void> _addFromLibrary(AudioKind kind) async {
+    final pick = await showModalBottomSheet<LibrarySound>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => FractionallySizedBox(heightFactor: 0.7, child: LibraryPicker(kind: kind)),
+    );
+    if (pick == null || !mounted) return;
+    // App sounds are copied into the project once, so the engine can read them as files.
+    final out = path.join(_soundsDir, pick.asset);
+    if (!File(out).existsSync()) {
+      final data = await rootBundle.load(pick.assetPath);
+      await Directory(_soundsDir).create(recursive: true);
+      await File(out).writeAsBytes(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes), flush: true);
+    }
+    await _addSoundFile(out, kind, pick.name);
+  }
+
+  Future<void> _soundFromVideo() async {
+    final picked = await ImagePicker().pickVideo(source: ImageSource.gallery);
+    if (picked == null || !mounted) return;
+    final out = _newSoundPath('.m4a');
+    final length = await withBusy(context, 'Taking out the sound…', () => _composer.extractAudio(picked.path, out));
+    if (length == null || !mounted) return;
+    await _addSoundFile(out, AudioKind.extracted, path.basenameWithoutExtension(picked.name), duration: length);
+  }
+
+  Future<void> _soundFromFiles() async {
+    final file = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'Audio', uniformTypeIdentifiers: ['public.audio']),
+      ],
+    );
+    if (file == null || !mounted) return;
+    await Directory(_soundsDir).create(recursive: true);
+    final out = _newSoundPath(path.extension(file.name).toLowerCase());
+    await File(out).writeAsBytes(await file.readAsBytes(), flush: true);
+    await _addSoundFile(out, AudioKind.music, path.basenameWithoutExtension(file.name));
+  }
+
+  Future<void> _addSpeech() async {
+    final voices = await _composer.speechVoices();
+    if (!mounted) return;
+    final req = await showModalBottomSheet<(String, String?, double)>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => SpeechSheet(voices: voices),
+    );
+    if (req == null || !mounted) return;
+    final out = _newSoundPath('.caf');
+    final length = await withBusy(
+      context,
+      'Speaking…',
+      () => _composer.speak(req.$1, out, voiceId: req.$2, rate: req.$3),
+    );
+    if (length == null || !mounted) return;
+    await _addSoundFile(out, AudioKind.speech, _shortName(req.$1), duration: length);
+  }
+
+  static String _shortName(String text) => text.length <= 24 ? text : '${text.substring(0, 23)}…';
+
+  Future<void> _addNaturalVoice() async {
+    final key = await keyFor(context, ref, AiService.elevenLabs, 'Natural voice');
+    if (key == null || !mounted) return;
+    final req = await showModalBottomSheet<(String, String, String)>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => NaturalVoiceSheet(apiKey: key),
+    );
+    if (req == null || !mounted) return;
+    final out = _newSoundPath('.mp3');
+    final client = ref.read(elevenLabsProvider);
+    await withBusy(context, 'Making the voice…', () => client.speak(key, voiceId: req.$2, text: req.$1, outPath: out));
+    if (!mounted) return;
+    await _addSoundFile(out, AudioKind.speech, '${req.$3}: ${_shortName(req.$1)}');
+  }
+
+  Future<void> _generateEffect() async {
+    final key = await keyFor(context, ref, AiService.elevenLabs, 'Sound effect from words');
+    if (key == null || !mounted) return;
+    final req = await showModalBottomSheet<PromptResult>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => const PromptSheet(
+        title: 'Sound effect from words',
+        hint: 'Describe the sound',
+        suggestions: ['Crowd gasps', 'Studio audience laughing', 'Record scratch', 'Applause', 'Dramatic drum hit'],
+        lengths: [null, 1, 2, 4, 8],
+        initialLength: null,
+      ),
+    );
+    if (req == null || !mounted) return;
+    final out = _newSoundPath('.mp3');
+    final client = ref.read(elevenLabsProvider);
+    await withBusy(
+      context,
+      'Making the sound…',
+      () => client.soundEffect(key, prompt: req.prompt, seconds: req.seconds, outPath: out),
+    );
+    if (!mounted) return;
+    await _addSoundFile(out, AudioKind.effect, _shortName(req.prompt));
+  }
+
+  Future<void> _generateMusic() async {
+    final key = await keyFor(context, ref, AiService.elevenLabs, 'Music from words');
+    if (key == null || !mounted) return;
+    final remaining = outputDuration(_clips) - _position;
+    final fit = remaining.clamp(10.0, 300.0).roundToDouble();
+    final req = await showModalBottomSheet<PromptResult>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => PromptSheet(
+        title: 'Music from words',
+        hint: 'Describe the music',
+        suggestions: const [
+          'Chill lo-fi beat, warm and relaxed',
+          'Upbeat pop, bright and fun',
+          'Tense cinematic suspense',
+          'Funny bouncy cartoon music',
+          'Calm acoustic guitar',
+        ],
+        lengths: [fit, 15, 30, 60],
+        initialLength: fit,
+      ),
+    );
+    if (req == null || !mounted) return;
+    final out = _newSoundPath('.mp3');
+    final client = ref.read(elevenLabsProvider);
+    await withBusy(
+      context,
+      'Composing… this can take a minute.',
+      () => client.music(key, prompt: req.prompt, seconds: req.seconds ?? fit, outPath: out),
+    );
+    if (!mounted) return;
+    await _addSoundFile(out, AudioKind.music, _shortName(req.prompt));
+  }
+
+  // MARK: Auto enhance
+
+  /// Sets the light, colour and sharpness of the selected picture to suit the frame at the
+  /// playhead. [face]: also brighten your face if it sits too dark.
+  Future<void> _autoEnhance({required bool face}) async {
+    final target = _adjustTarget;
+    final source = target == PaneKind.source;
+    if (source && _p.sourceIsImage) {
+      _snack('Auto enhance works on videos; use the sliders for a photo.');
+      return;
+    }
+    final paths = ref.read(appPathsProvider);
+    final file = paths.abs(source ? _p.sourceFile : _p.cameraFile);
+    final at = source ? sourceAt(sourceSegments(_p), _takePosition) : _takePosition;
+    setState(() => _analyzing = true);
+    try {
+      final s = await _composer.suggestAdjust(file, at, face: face);
+      if (!mounted) return;
+      final current = source ? _p.edit.sourceAdjust : _p.edit.cameraAdjust;
+      final next = current.copyWith(
+        brightness: s.brightness,
+        vibrance: s.vibrance ?? 0,
+        shadows: s.shadows ?? 0,
+        highlights: s.highlights ?? 0,
+        sharpen: s.sharpen ?? 0,
+      );
+      _change(
+        _p.copyWith(
+          edit: source ? _p.edit.copyWith(sourceAdjust: next) : _p.edit.copyWith(cameraAdjust: next),
+        ),
+      );
+    } on PlatformException catch (e) {
+      _snack(e.message ?? "This frame couldn't be read.");
+    } finally {
+      if (mounted) setState(() => _analyzing = false);
+    }
+  }
+
+  // MARK: AI clipper
+
+  Future<void> _findHighlights() async {
+    setState(() => _clipping = true);
+    try {
+      final paths = ref.read(appPathsProvider);
+      final a = await _composer.analyzeTake(paths.abs(_p.cameraFile));
+      if (!mounted) return;
+      final picks = findHighlights(
+        takeDuration: _p.cameraDuration,
+        length: _clipLength,
+        words: _p.edit.captions.words,
+        moments: [for (final m in a.moments) Moment(m.start, m.end, m.kind, m.confidence)],
+        loudness: a.loudness,
+        step: a.step,
+      );
+      setState(() => _highlights = picks);
+      if (!_p.edit.captions.hasTranscript) {
+        _snack('Tip: transcribe in Captions first, so clips start and end on whole words.');
+      }
+    } on PlatformException catch (e) {
+      _snack(e.message ?? "The take couldn't be listened to.");
+    } finally {
+      if (mounted) setState(() => _clipping = false);
+    }
+  }
+
+  void _useHighlight(Highlight h) {
+    final clips = clipsFor(h, _p.edit.clips, _p.cameraDuration);
+    _change(_p.copyWith(edit: _p.edit.copyWith(clips: clips)), takeTime: clips.first.start);
+    setState(() {
+      _tool = EditorTool.none;
+      _highlights = null;
+    });
+    _snack('The video is now ${formatDuration(outputDuration(clips))}. Undo brings the rest back.');
+  }
+
+  // MARK: Translating captions
+
+  Future<void> _translateCaptions() async {
+    final cues = _p.edit.captions.cues;
+    if (cues.isEmpty) return;
+    final lang = await showModalBottomSheet<(String, String)>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => FractionallySizedBox(
+        heightFactor: 0.6,
+        child: ListView(
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text('Translate captions into', style: TextStyle(fontWeight: FontWeight.w600)),
+            ),
+            for (final l in kCaptionLanguages)
+              ListTile(title: Text(l.$2), onTap: () => Navigator.pop(context, l)),
+          ],
+        ),
+      ),
+    );
+    if (lang == null || !mounted) return;
+    final texts = [for (final c in cues) c.text];
+    List<String>? out;
+    String? onDeviceProblem;
+    try {
+      out = await withBusy(context, 'Translating on the iPhone…', () => _composer.translateTexts(texts, lang.$1));
+    } on PlatformException catch (e) {
+      onDeviceProblem = e.message;
+    }
+    if (out == null) {
+      // Apple's translation can't do it here: Claude can, with a key.
+      if (!mounted) return;
+      final key = (await ref.read(aiKeysProvider.future))[AiService.claude];
+      if (key == null) {
+        _snack(onDeviceProblem ?? "The captions couldn't be translated.");
+        return;
+      }
+      if (!mounted) return;
+      try {
+        final claude = ref.read(claudeProvider);
+        out = await withBusy(context, 'Translating with Claude…', () => claude.translate(key, texts: texts, language: lang.$2));
+      } on AiException catch (e) {
+        _snack(e.message);
+        return;
+      }
+    }
+    if (out == null || !mounted) return;
+    final translated = [for (var i = 0; i < cues.length; i++) cues[i].withText(out[i])];
+    _setCaptions(_p.edit.captions.copyWith(cues: translated));
+    _snack('Captions are in ${lang.$2}. Undo brings the original back.');
+  }
+
+  // MARK: Carousel
+
+  /// Saves [count] frames spread across the finished video to Photos.
+  Future<void> _saveCarousel() async {
+    final count = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('Carousel', style: TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 4),
+              const Text(
+                'Saves frames spread across the finished video to Photos, ready for a carousel post.',
+                style: TextStyle(fontSize: 12, color: Colors.white60),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final n in const [4, 6, 8, 10])
+                    ActionChip(label: Text('$n pictures'), onPressed: () => Navigator.pop(context, n)),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (count == null || !mounted) return;
+    if (!await Gal.hasPermission() && !await Gal.requestPermission()) return;
+    if (!mounted) return;
+    final paths = ref.read(appPathsProvider);
+    final total = outputDuration(_clips);
+    final dir = path.join(paths.projectDir(_p.id), 'carousel');
+    try {
+      await withBusy(context, 'Saving $count pictures…', () async {
+        final request = buildExportRequest(
+          project: _p,
+          aspect: _aspect,
+          spec: _spec,
+          sourcePath: paths.abs(_p.sourceFile),
+          cameraPath: paths.abs(_p.cameraFile),
+          outputPath: '',
+          resolve: paths.abs,
+        );
+        for (var i = 0; i < count; i++) {
+          final at = total * (i + 0.5) / count;
+          final out = path.join(dir, 'frame_${i + 1}.jpg');
+          await _composer.renderFrame(request, at, out);
+          await Gal.putImage(out, album: 'Reaction Studio');
+        }
+      });
+      _snack('$count pictures saved to Photos.');
+    } on PlatformException catch (e) {
+      _snack(e.message ?? "The pictures couldn't be saved.");
+    } on GalException catch (e) {
+      _snack(e.type.message);
+    }
+  }
+
+  // MARK: Cover
+
+  /// Draws the cover at preview size for the Cover panel.
+  Future<void> _renderCoverPreview() async {
+    final project = _p;
+    if (project.edit.cover == null) {
+      setState(() => _coverPreview = null);
+      return;
+    }
+    final render = ++_coverRender;
+    setState(() => _coverRendering = true);
+    final paths = ref.read(appPathsProvider);
+    final out = path.join(paths.projectDir(project.id), 'cover_preview_$render.jpg');
+    try {
+      final (request, at) = buildCoverRequest(
+        project: project,
+        aspect: project.aspect,
+        spec: project.layoutFor(project.aspect),
+        sourcePath: paths.abs(project.sourceFile),
+        cameraPath: paths.abs(project.cameraFile),
+        size: previewSize(project.aspect),
+        resolve: paths.abs,
+      );
+      await _composer.renderFrame(request, at, out);
+      if (!mounted || render != _coverRender) return;
+      final old = _coverPreview;
+      setState(() => _coverPreview = out);
+      if (old != null && old != out) unawaited(File(old).delete().catchError((_) => File(old)));
+    } on PlatformException catch (e) {
+      _snack(e.message ?? "The cover couldn't be drawn.");
+    } finally {
+      if (mounted && render == _coverRender) setState(() => _coverRendering = false);
+    }
+  }
+
+  void _setCover(CoverSettings? cover) {
+    _change(_p.copyWith(edit: _p.edit.withCover(cover)));
+    unawaited(_renderCoverPreview());
+  }
+
+  Future<void> _coverTitle() async {
+    final cover = _p.edit.cover;
+    if (cover == null) return;
+    final text = await askText(context, title: 'Cover title', initial: cover.title);
+    if (text == null || !mounted) return;
+    _setCover(cover.copyWith(title: text.trim()));
+  }
+
+  /// Draws the cover at full size into [out] and returns its time on the finished video.
+  Future<double> _renderCover(ReactionProject project, String out) async {
+    final paths = ref.read(appPathsProvider);
+    final (request, at) = buildCoverRequest(
+      project: project,
+      aspect: project.aspect,
+      spec: project.layoutFor(project.aspect),
+      sourcePath: paths.abs(project.sourceFile),
+      cameraPath: paths.abs(project.cameraFile),
+      resolve: paths.abs,
+    );
+    await _composer.renderFrame(request, at, out);
+    return at;
+  }
+
+  Future<void> _saveCover() async {
+    final out = path.join(ref.read(appPathsProvider).projectDir(_p.id), 'cover.jpg');
+    try {
+      if (!await Gal.hasPermission() && !await Gal.requestPermission()) return;
+      if (!mounted) return;
+      await withBusy(context, 'Drawing the cover…', () => _renderCover(_p, out));
+      await Gal.putImage(out);
+      _snack('Cover saved to Photos.');
+    } on PlatformException catch (e) {
+      _snack(e.message ?? "The cover couldn't be saved.");
+    } on GalException catch (e) {
+      _snack(e.type.message);
+    }
+  }
+
+  // MARK: Effects
+
+  void _addEffect(EffectKind kind) {
+    final (start, end) = _newOverlayTimes(kind.defaultLength);
+    final item = EffectItem(id: const Uuid().v4(), kind: kind, start: start, end: end);
+    _change(_p.copyWith(edit: _p.edit.copyWith(effects: [..._p.edit.effects, item])));
+    _selectEffect(item.id);
+  }
+
+  void _selectEffect(String? id) {
+    setState(() {
+      _selectedEffect = id;
+      _selectedSound = null;
+      _selectedOverlay = null;
+      _selectedClip = null;
+      _videoSelection = null;
+      _tool = id == null ? EditorTool.none : EditorTool.effect;
+    });
+    final item = _p.edit.effect(id);
+    if (item != null && (_takePosition < item.start || _takePosition >= item.end)) {
+      _seekTo(takeToOutput(_clips, math.min(item.start + 0.05, item.end)));
+    }
+  }
+
+  void _setEffect(EffectItem item, {String? group}) =>
+      _change(_p.copyWith(edit: _p.edit.withEffect(item)), group: group);
+
+  void _deleteEffect(String id) {
+    _change(_p.copyWith(edit: _p.edit.copyWith(effects: [for (final e in _p.edit.effects) if (e.id != id) e])));
+    _selectEffect(null);
+  }
+
+  void _effectStartHere(EffectItem item) {
+    final t = _takePosition;
+    if (t >= item.end - EffectItem.minLength) {
+      _snack('Move the playhead before where it ends.');
+      return;
+    }
+    _setEffect(item.copyWith(start: t));
+  }
+
+  void _effectEndHere(EffectItem item) {
+    final t = _takePosition;
+    if (t <= item.start + EffectItem.minLength) {
+      _snack('Move the playhead after where it starts.');
+      return;
+    }
+    _setEffect(item.copyWith(end: t));
+  }
+
+  // MARK: Voice-over
+
+  Future<void> _startVoiceover() async {
+    final id = _previewId;
+    if (id == null) return;
+    final total = outputDuration(_clips);
+    if (total - _position < 0.5) await _composer.previewSeek(id, 0).then((_) => setState(() => _position = 0));
+    await _composer.previewPause(id);
+    final out = _newSoundPath('.m4a');
+    await _composer.startVoiceRecording(out);
+    await _composer.previewSetMuted(id, true);
+    await _composer.previewPlay(id);
+    setState(() {
+      _recordingVoice = true;
+      _voiceFile = out;
+      _voiceStart = _position;
+      _voiceStartedAt = DateTime.now();
+      _tool = EditorTool.none;
+      _selectedClip = null;
+      _selectedOverlay = null;
+      _selectedSound = null;
+      _videoSelection = null;
+    });
+    _voiceTicker = Timer.periodic(const Duration(milliseconds: 250), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  Future<void> _stopVoiceover() async {
+    final id = _previewId;
+    _voiceTicker?.cancel();
+    final length = await _composer.stopVoiceRecording();
+    if (id != null) {
+      await _composer.previewPause(id);
+      await _composer.previewSetMuted(id, false);
+    }
+    final file = _voiceFile;
+    setState(() {
+      _recordingVoice = false;
+      _voiceFile = null;
+    });
+    if (file == null || length < 0.3 || !File(file).existsSync()) {
+      _snack('Nothing was recorded.');
+      return;
+    }
+    final item = AudioItem.added(
+      id: const Uuid().v4(),
+      kind: AudioKind.voiceover,
+      file: ref.read(appPathsProvider).rel(file),
+      name: 'Voice-over',
+      start: _voiceStart,
+      fileDuration: length,
+    );
+    _change(_p.copyWith(edit: _p.edit.copyWith(audio: [..._p.edit.audio, item])));
+    _selectSound(item.id);
+  }
+
+  // MARK: Clean voice (ElevenLabs)
+
+  Future<void> _setCleanVoice(bool on) async {
+    final edit = _p.edit;
+    if (!on || edit.cleanVoiceFile != null && File(ref.read(appPathsProvider).abs(edit.cleanVoiceFile!)).existsSync()) {
+      _change(_p.copyWith(edit: edit.withCleanVoice(edit.cleanVoiceFile, on: on)));
+      return;
+    }
+    final key = await keyFor(context, ref, AiService.elevenLabs, 'Clean up my voice');
+    if (key == null || !mounted) return;
+    final paths = ref.read(appPathsProvider);
+    final dir = paths.projectDir(_p.id);
+    final client = ref.read(elevenLabsProvider);
+    try {
+      final written = await withBusy(context, 'Cleaning up your voice…', () async {
+        final raw = path.join(dir, 'voice_raw.m4a');
+        await _composer.extractAudio(paths.abs(_p.cameraFile), raw);
+        final out = await client.isolateVoice(key, inPath: raw, outPath: path.join(dir, 'voice_clean.mp3'));
+        await File(raw).delete().catchError((_) => File(raw));
+        return out;
+      });
+      if (written == null || !mounted) return;
+      _change(_p.copyWith(edit: _p.edit.withCleanVoice(paths.rel(written), on: true)));
+      _snack('Your voice is cleaned up. Switch it off to hear the original.');
+    } on AiException catch (e) {
+      _snack(e.message);
+    } on PlatformException catch (e) {
+      _snack(e.message ?? "Your voice couldn't be cleaned up.");
+    }
   }
 
   // MARK: Thumbnails
@@ -740,6 +1852,17 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     });
     try {
       final file = await _composer.exportVideo(jobId, request);
+      String? coverPath;
+      int? coverAtMs;
+      if (project.edit.cover != null) {
+        try {
+          final cover = file.replaceFirst(RegExp(r'\.mp4$'), '_cover.jpg');
+          coverAtMs = ((await _renderCover(project, cover)) * 1000).round();
+          coverPath = cover;
+        } on PlatformException {
+          // The video is fine without a cover picture.
+        }
+      }
       final record = ExportRecord(file: paths.rel(file), aspect: _aspect, createdAt: DateTime.now());
       final next = _p.copyWith(exports: [record, ..._p.exports]);
       setState(() => _project = next);
@@ -748,7 +1871,13 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         unawaited(
           context.push(
             '/player',
-            extra: PlayerArgs(path: file, title: '${project.sourceTitle} (${_aspect.label})'),
+            extra: PlayerArgs(
+              path: file,
+              title: '${project.sourceTitle} (${_aspect.label})',
+              transcript: _spokenText(project),
+              coverPath: coverPath,
+              coverAtMs: coverAtMs,
+            ),
           ),
         );
       }
@@ -765,6 +1894,15 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     }
   }
 
+  /// What you say in the kept parts of the take, for writing the post.
+  static String _spokenText(ReactionProject p) {
+    final clips = effectiveClips(p.edit.clips, p.cameraDuration);
+    return [
+      for (final w in p.edit.captions.words)
+        if (clips.any((c) => w.start >= c.start && w.start < c.end)) w.text,
+    ].join(' ');
+  }
+
   Future<void> _showExportSheet() async {
     final go = await showModalBottomSheet<bool>(
       context: context,
@@ -778,6 +1916,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
           extra: PlayerArgs(
             path: ref.read(appPathsProvider).abs(record.file),
             title: '${_p.sourceTitle} (${record.aspect.label})',
+            transcript: _spokenText(_p),
           ),
         ),
       ),
@@ -798,6 +1937,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   Widget build(BuildContext context) {
     final project = _project;
     return Scaffold(
+      // Text is typed in sheets and dialogs, which move above the keyboard themselves; the
+      // preview and timeline stay put.
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(
         title: Text(project?.sourceTitle ?? 'Edit', overflow: TextOverflow.ellipsis),
         actions: project == null
@@ -866,6 +2008,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                 '${formatDuration(_position)} / ${formatDuration(duration)}',
                 style: const TextStyle(fontSize: 12, color: Colors.white70),
               ),
+              if (_avatarJobs > 0)
+                const Padding(
+                  padding: EdgeInsets.only(left: 10),
+                  child: Tooltip(
+                    message: 'HeyGen is making your avatar video',
+                    child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                  ),
+                ),
               const Spacer(),
               AspectPill(value: _aspect, onChanged: _setAspect),
               const SizedBox(width: 12),
@@ -901,6 +2051,21 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             onSelectOverlay: _selectOverlay,
             onSelectVideo: project.sourceIsImage ? null : _selectVideo,
             videoHighlights: _videoHighlights(project, clips),
+            sounds: [
+              for (final a in project.edit.audio)
+                if (audioSpan(a, clips) case final span?)
+                  TimelineSound(a.id, span.$1, span.$2, a.name, a.kind),
+            ],
+            selectedSound: _selectedSound,
+            onSelectSound: _selectSound,
+            effects: [
+              for (final e in project.edit.effects)
+                if (takeToOutput(clips, e.end) - takeToOutput(clips, e.start) > 0.01)
+                  TimelineEffect(e.id, takeToOutput(clips, e.start), takeToOutput(clips, e.end), e.kind),
+            ],
+            selectedEffect: _selectedEffect,
+            onSelectEffect: _selectEffect,
+            cuts: project.edit.transition == CutTransition.none ? const [] : clipOutputStarts(clips).skip(1).toList(),
           ),
           const SizedBox(height: 4),
           _bottom(project),
@@ -1012,6 +2177,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             onSync: (v) => _change(_p.copyWith(syncOffset: v), group: 'sync'),
             onDuck: (v) => _setCaptions(_p.edit.captions.copyWith(duck: v)),
             onDuckLevel: (v) => _setCaptions(_p.edit.captions.copyWith(duckLevel: v), group: 'duckLevel'),
+            onCleanVoice: _setCleanVoice,
+            hasElevenLabsKey: ref.watch(aiKeysProvider).value?.containsKey(AiService.elevenLabs) ?? false,
           ),
         );
       case EditorTool.captions:
@@ -1024,6 +2191,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             onTranscribe: _transcribe,
             onChanged: (c, {group}) => _setCaptions(c, group: group),
             onEdit: _editCaptions,
+            onTranslate: _translateCaptions,
           ),
         );
       case EditorTool.adjust:
@@ -1036,6 +2204,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             sourceShown: spec.type != LayoutType.cameraOnly,
             adjust: adjust,
             onTarget: (k) => setState(() => _adjustTarget = k),
+            analyzing: _analyzing,
+            onAutoEnhance: () => _autoEnhance(face: false),
+            onLightFace: () => _autoEnhance(face: true),
             onChanged: (a, {group}) => _change(
               _p.copyWith(
                 edit: _adjustTarget == PaneKind.source
@@ -1063,6 +2234,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             onStartHere: () => _overlayStartHere(item),
             onEndHere: () => _overlayEndHere(item),
             onDelete: () => _deleteOverlay(item.id),
+            onAiEdit: () => _aiEditPicture(item),
+            onAiExpand: () => _aiExpandPicture(item),
+            onAiUpscale: () => _aiUpscalePicture(item),
+            aiNeedsKey: !(ref.watch(aiKeysProvider).value?.containsKey(AiService.fal) ?? false),
           ),
         );
       case EditorTool.video:
@@ -1078,7 +2253,125 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             onReset: () => _change(_p.copyWith(edit: _p.edit.withSourceTiming(null))),
           ),
         );
+      case EditorTool.autoCut:
+        return ToolPanel(
+          title: 'AutoCut',
+          onDone: () => _openTool(EditorTool.none),
+          child: AutoCutPanel(
+            hasTranscript: project.edit.captions.hasTranscript,
+            transcribing: _transcribing,
+            options: _autoCut,
+            result: _autoCutResult(project),
+            durationBefore: outputDuration(_clips),
+            onOptions: (o) => setState(() => _autoCut = o),
+            onTranscribe: () => _transcribe(showCaptions: false),
+            onApply: _applyAutoCut,
+          ),
+        );
+      case EditorTool.clipper:
+        return ToolPanel(
+          title: 'AI clipper',
+          onDone: () => _openTool(EditorTool.none),
+          child: ClipperPanel(
+            length: _clipLength,
+            busy: _clipping,
+            picks: _highlights,
+            onLength: (v) => setState(() {
+              _clipLength = v;
+              _highlights = null;
+            }),
+            onFind: _findHighlights,
+            onPreview: (h) => _seekTo(takeToOutput(_clips, h.start)),
+            onUse: _useHighlight,
+          ),
+        );
+      case EditorTool.cover:
+        return ToolPanel(
+          title: 'Cover',
+          onDone: () => _openTool(EditorTool.none),
+          child: CoverPanel(
+            cover: project.edit.cover,
+            preview: _coverPreview,
+            rendering: _coverRendering,
+            onUseFrame: () => _setCover((project.edit.cover ?? CoverSettings(time: _takePosition)).copyWith(time: _takePosition)),
+            onTitle: _coverTitle,
+            onChanged: _setCover,
+            onSave: _saveCover,
+            onRemove: () => _setCover(null),
+            onCarousel: _saveCarousel,
+          ),
+        );
+      case EditorTool.effects:
+        return ToolPanel(
+          title: 'Effects',
+          onDone: () => _openTool(EditorTool.none),
+          child: EffectsPanel(
+            transition: project.edit.transition,
+            transitionDuration: project.edit.transitionDuration,
+            hasCuts: _clips.length > 1,
+            onAdd: _addEffect,
+            onTransition: (t) => _change(_p.copyWith(edit: _p.edit.copyWith(transition: t))),
+            onTransitionDuration: (v) => _change(_p.copyWith(edit: _p.edit.copyWith(transitionDuration: v))),
+          ),
+        );
+      case EditorTool.effect:
+        final effect = project.edit.effect(_selectedEffect);
+        if (effect == null) return const SizedBox(height: 72);
+        return ToolPanel(
+          title: effect.kind.label,
+          onDone: () => _selectEffect(null),
+          child: EffectPanel(
+            item: effect,
+            onChanged: (e, {group}) => _setEffect(e, group: group),
+            onStartHere: () => _effectStartHere(effect),
+            onEndHere: () => _effectEndHere(effect),
+            onDelete: () => _deleteEffect(effect.id),
+          ),
+        );
+      case EditorTool.sound:
+        final item = project.edit.sound(_selectedSound);
+        if (item == null) return const SizedBox(height: 72);
+        return ToolPanel(
+          title: switch (item.kind) {
+            AudioKind.music => 'Music',
+            AudioKind.effect => 'Sound effect',
+            AudioKind.voiceover => 'Voice-over',
+            AudioKind.speech => 'Speech',
+            AudioKind.extracted => 'Sound',
+          },
+          onDone: () => _selectSound(null),
+          child: SoundPanel(
+            item: item,
+            hasTranscript: project.edit.captions.hasTranscript,
+            onChanged: (a, {group}) => _setSound(a, group: group),
+            onStartHere: () => _soundStartHere(item),
+            onEndHere: () => _soundEndHere(item),
+            onDelete: () => _deleteSound(item.id),
+            onFindSpeech: () => _transcribe(showCaptions: false),
+          ),
+        );
       case EditorTool.none:
+        if (_recordingVoice) {
+          final elapsed = DateTime.now().difference(_voiceStartedAt).inMilliseconds / 1000;
+          return SizedBox(
+            height: 72,
+            child: Row(
+              children: [
+                const SizedBox(width: 16),
+                const Icon(Icons.fiber_manual_record, color: Colors.redAccent),
+                const SizedBox(width: 8),
+                Text('Recording ${formatDuration(elapsed)}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                const Spacer(),
+                FilledButton.icon(
+                  onPressed: _stopVoiceover,
+                  icon: const Icon(Icons.stop),
+                  label: const Text('Stop'),
+                ),
+                const SizedBox(width: 16),
+              ],
+            ),
+          );
+        }
         if (_videoSelection != null && !project.sourceIsImage) {
           final piece = baseTiming(project)[_selectedPiece];
           return ToolBar(
@@ -1104,12 +2397,20 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                 ]
               : [
                   ToolItem(Icons.content_cut, 'Split', _split),
+                  ToolItem(Icons.auto_fix_high, 'AutoCut', () => _openTool(EditorTool.autoCut)),
+                  ToolItem(Icons.movie_filter_outlined, 'AI clipper', () => _openTool(EditorTool.clipper)),
+                  ToolItem(Icons.library_music_outlined, 'Sounds', _openSounds),
+                  ToolItem(Icons.auto_awesome_outlined, 'Effects', () => _openTool(EditorTool.effects)),
+                  ToolItem(Icons.image_outlined, 'Cover', () {
+                    _openTool(EditorTool.cover);
+                    if (_coverPreview == null) unawaited(_renderCoverPreview());
+                  }),
                   ToolItem(Icons.dashboard_outlined, 'Layout', () => _openTool(EditorTool.layout)),
                   if (!project.sourceIsImage)
                     ToolItem(Icons.video_settings, 'Video', () => _openTool(EditorTool.video)),
                   ToolItem(Icons.subtitles_outlined, 'Captions', () => _openTool(EditorTool.captions)),
                   ToolItem(Icons.title, 'Text', _addText),
-                  ToolItem(Icons.add_photo_alternate_outlined, 'Media', _addMedia),
+                  ToolItem(Icons.add_photo_alternate_outlined, 'Media', _openMedia),
                   ToolItem(Icons.zoom_in, 'Zoom', () => _openTool(EditorTool.zoom)),
                   ToolItem(Icons.tune, 'Adjust', () => _openTool(EditorTool.adjust)),
                   ToolItem(Icons.format_color_fill, 'Background', () => _openTool(EditorTool.background)),

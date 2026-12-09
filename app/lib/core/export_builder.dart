@@ -1,6 +1,7 @@
 import 'package:reaction_composer/reaction_composer.dart';
 
 import 'layout_math.dart';
+import 'models/audio_items.dart';
 import 'models/export_preset.dart';
 import 'models/layout_spec.dart';
 import 'models/overlays.dart';
@@ -41,6 +42,8 @@ ExportRequest buildExportRequest({
   final captions = edit.captions;
   // A photo has no timeline: it is shown for the whole take.
   final segments = sourceSegments(project);
+  final clips = effectiveClips(edit.clips, project.cameraDuration);
+  String abs(String file) => resolve?.call(file) ?? file;
   final panes = computePanes(spec, canvasAspect: aspect.ratio, sourceAspect: project.sourceAspect);
   return ExportRequest(
     sourcePath: sourcePath,
@@ -75,10 +78,7 @@ ExportRequest buildExportRequest({
     sourceVolume: project.sourceVolume,
     micVolume: project.micVolume,
     sourceIsImage: project.sourceIsImage,
-    clips: [
-      for (final c in effectiveClips(project.edit.clips, project.cameraDuration))
-        ClipSpec(camStart: c.start, camEnd: c.end),
-    ],
+    clips: [for (final c in clips) ClipSpec(camStart: c.start, camEnd: c.end)],
     background: BackgroundSpec(
       red: project.edit.background.red,
       green: project.edit.background.green,
@@ -109,7 +109,7 @@ ExportRequest buildExportRequest({
             TextLook.outline => OverlayTextStyle.outline,
           },
           color: o.color,
-          path: o.file.isEmpty ? '' : (resolve?.call(o.file) ?? o.file),
+          path: o.file.isEmpty ? '' : abs(o.file),
         ),
     ],
     captions: captions.show && captions.cues.isNotEmpty
@@ -148,14 +148,111 @@ ExportRequest buildExportRequest({
             );
           }()
         : null,
+    audioClips: [
+      for (final a in edit.audio)
+        for (final piece in audioPieces(a, clips))
+          AudioClipSpec(
+            path: abs(a.file),
+            at: piece.at,
+            from: piece.from,
+            duration: piece.duration,
+            volume: a.volume,
+            fadeIn: piece.fadeIn,
+            fadeOut: piece.fadeOut,
+            duck: a.duck,
+          ),
+    ],
+    musicDuck: captions.hasTranscript && edit.audio.any((a) => a.duck)
+        ? () {
+            final speech = speechIntervals(captions.words);
+            return DuckSpec(
+              starts: [for (final s in speech) s.$1],
+              ends: [for (final s in speech) s.$2],
+              level: kMusicDuckLevel,
+            );
+          }()
+        : null,
+    micAudioPath: edit.voiceFile == null ? null : abs(edit.voiceFile!),
+    effects: [
+      for (final e in edit.effects)
+        EffectSpec(
+          kind: EffectKindSpec.values.byName(e.kind.name),
+          start: e.start,
+          end: e.end,
+          intensity: e.intensity,
+        ),
+    ],
+    transition: TransitionKindSpec.values.byName(edit.transition.name),
+    transitionDuration: edit.transitionDuration,
   );
 }
 
+/// How loud music and other background sounds stay while you talk: about 10 dB lower.
+const double kMusicDuckLevel = 0.3;
+
 AdjustSpec? _adjust(Adjust a) => a.isNone
     ? null
-    : AdjustSpec(brightness: a.brightness, contrast: a.contrast, saturation: a.saturation, warmth: a.warmth);
+    : AdjustSpec(
+        brightness: a.brightness,
+        contrast: a.contrast,
+        saturation: a.saturation,
+        warmth: a.warmth,
+        vibrance: a.vibrance,
+        shadows: a.shadows,
+        highlights: a.highlights,
+        sharpen: a.sharpen,
+        smooth: a.smooth,
+      );
 
 List<ZoomKeySpec> _zoomKeys(ZoomTrack track) => [
   for (final k in track.keys)
     ZoomKeySpec(t: k.t, scale: k.value.scale, cx: k.value.cx, cy: k.value.cy),
 ];
+
+/// The request that draws the cover: the export's own, with the cover's title on top. Returns
+/// it and the cover's time on the finished video's clock.
+(ExportRequest, double) buildCoverRequest({
+  required ReactionProject project,
+  required AspectPreset aspect,
+  required LayoutSpec spec,
+  required String sourcePath,
+  required String cameraPath,
+  (int, int)? size,
+  String Function(String relative)? resolve,
+}) {
+  final cover = project.edit.cover!;
+  final clips = effectiveClips(project.edit.clips, project.cameraDuration);
+  final at = takeToOutput(clips, cover.time);
+  final title = cover.title.trim();
+  final withTitle = title.isEmpty
+      ? project
+      : project.copyWith(
+          edit: project.edit.copyWith(
+            overlays: [
+              ...project.edit.overlays,
+              OverlayItem(
+                id: 'cover-title',
+                type: OverlayType.text,
+                start: cover.time - 0.5,
+                end: cover.time + 0.5,
+                cy: cover.cy,
+                size: 0.1,
+                text: title,
+                textLook: cover.boxed ? TextLook.box : TextLook.outline,
+                color: cover.color,
+              ),
+            ],
+          ),
+        );
+  final request = buildExportRequest(
+    project: withTitle,
+    aspect: aspect,
+    spec: spec,
+    sourcePath: sourcePath,
+    cameraPath: cameraPath,
+    outputPath: '',
+    size: size,
+    resolve: resolve,
+  );
+  return (request, at);
+}

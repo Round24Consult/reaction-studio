@@ -24,6 +24,7 @@ import '../common/fit_fill_view.dart';
 import '../common/format.dart';
 import '../common/layout_picker.dart';
 import 'recording_controller.dart';
+import 'teleprompter.dart';
 import 'widgets/reaction_canvas.dart';
 
 class StudioScreen extends ConsumerStatefulWidget {
@@ -58,6 +59,14 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
   MirrorStatus _mirrorStatus = MirrorStatus(state: MirrorState.stopped);
   StreamSubscription<MirrorStatus>? _mirrorSub;
   bool _askingToAllow = false;
+  late TeleprompterSettings _prompter = TeleprompterSettings.read(ref.read(prefsProvider));
+
+  Future<void> _editScript() async {
+    final next = await editTeleprompter(context, _prompter);
+    if (next == null || !mounted) return;
+    setState(() => _prompter = next);
+    await next.write(ref.read(prefsProvider));
+  }
 
   @override
   void initState() {
@@ -512,6 +521,13 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
                     cameraBuilder: (context, fill, mirror) => _cameraView(camera, fill, mirror),
                     sourceOverlay: _sourceButtons(player),
                   ),
+                  if (_prompter.active)
+                    Positioned(
+                      top: 6,
+                      left: 6,
+                      right: 6,
+                      child: Teleprompter(settings: _prompter, running: rec.state == RecState.recording),
+                    ),
                   if (rec.state == RecState.countdown)
                     IgnorePointer(
                       child: Text(
@@ -634,6 +650,11 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
           else
             AspectPill(value: _aspect, onChanged: _setAspect),
           const Spacer(),
+          IconButton(
+            icon: Icon(_prompter.active ? Icons.subject : Icons.notes),
+            tooltip: 'Teleprompter',
+            onPressed: rec.state == RecState.idle ? _editScript : null,
+          ),
           IconButton(
             icon: const Icon(Icons.cameraswitch_outlined),
             tooltip: 'Flip camera',

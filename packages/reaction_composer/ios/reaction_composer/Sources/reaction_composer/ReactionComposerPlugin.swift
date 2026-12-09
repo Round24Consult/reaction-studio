@@ -7,6 +7,7 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
   private let flutterApi: ComposerFlutterApi
   private let textures: FlutterTextureRegistry
   private var previews: [Int64: PreviewPlayer] = [:]
+  private let voiceRecorder = VoiceRecorder()
 
   init(messenger: FlutterBinaryMessenger, textures: FlutterTextureRegistry) {
     flutterApi = ComposerFlutterApi(binaryMessenger: messenger)
@@ -58,10 +59,25 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
       sourceAdjust: adjust(request.sourceAdjust),
       cameraAdjust: adjust(request.cameraAdjust),
       cameraCutout: request.cameraCutout ?? false,
-      duck: request.duck.map { d in
-        ComposerDuck(
-          intervals: zip(d.starts, d.ends).map { (start: $0, end: $1) }, level: Float(d.level))
-      })
+      duck: request.duck.map(duck),
+      audioClips: (request.audioClips ?? []).map {
+        ComposerAudioClip(
+          path: $0.path, at: $0.at, from: $0.from, duration: $0.duration, volume: Float($0.volume),
+          fadeIn: $0.fadeIn, fadeOut: $0.fadeOut, duck: $0.duck)
+      },
+      musicDuck: request.musicDuck.map(duck),
+      micAudioURL: request.micAudioPath.map { URL(fileURLWithPath: $0) },
+      effects: (request.effects ?? []).map {
+        ComposerEffect(
+          kind: ComposerEffect.Kind(rawValue: "\($0.kind)") ?? .flash, start: $0.start, end: $0.end,
+          intensity: $0.intensity)
+      },
+      transition: request.transition.flatMap { ComposerTransition(rawValue: "\($0)") } ?? .none,
+      transitionDuration: request.transitionDuration ?? 0.3)
+  }
+
+  private static func duck(_ d: DuckSpec) -> ComposerDuck {
+    ComposerDuck(intervals: zip(d.starts, d.ends).map { (start: $0, end: $1) }, level: Float(d.level))
   }
 
   private static func overlay(_ o: OverlaySpec) -> ComposerOverlay {
@@ -101,7 +117,10 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
 
   private static func adjust(_ a: AdjustSpec?) -> ComposerAdjust {
     guard let a else { return .none }
-    return ComposerAdjust(brightness: a.brightness, contrast: a.contrast, saturation: a.saturation, warmth: a.warmth)
+    return ComposerAdjust(
+      brightness: a.brightness, contrast: a.contrast, saturation: a.saturation, warmth: a.warmth,
+      vibrance: a.vibrance ?? 0, shadows: a.shadows ?? 0, highlights: a.highlights ?? 0,
+      sharpen: a.sharpen ?? 0, smooth: a.smooth ?? 0)
   }
 
   // MARK: Export
@@ -221,6 +240,10 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
     previews.removeValue(forKey: previewId)?.dispose()
   }
 
+  func previewSetMuted(previewId: Int64, muted: Bool) throws {
+    previews[previewId]?.setMuted(muted)
+  }
+
   // MARK: Transcription
 
   func transcribe(path: String, localeId: String?) async throws -> [CaptionWordSpec] {
@@ -251,6 +274,152 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
         hasAudio: false)
     } catch {
       throw PigeonError(code: "import_image_failed", message: error.localizedDescription, details: nil)
+    }
+  }
+
+  // MARK: Sound for the audio lane
+
+  func extractAudio(path: String, outputPath: String) async throws -> Double {
+    do {
+      return try await AudioTools.extractAudio(
+        from: URL(fileURLWithPath: path), to: URL(fileURLWithPath: outputPath))
+    } catch AudioToolError.noSound {
+      throw PigeonError(code: "no_sound", message: AudioToolError.noSound.localizedDescription, details: nil)
+    } catch {
+      throw PigeonError(code: "failed", message: error.localizedDescription, details: nil)
+    }
+  }
+
+  func extractAudioRange(path: String, outputPath: String, start: Double, duration: Double) async throws -> Double {
+    do {
+      return try await AudioTools.extractAudio(
+        from: URL(fileURLWithPath: path), to: URL(fileURLWithPath: outputPath), start: start, duration: duration)
+    } catch AudioToolError.noSound {
+      throw PigeonError(code: "no_sound", message: AudioToolError.noSound.localizedDescription, details: nil)
+    } catch {
+      throw PigeonError(code: "failed", message: error.localizedDescription, details: nil)
+    }
+  }
+
+  func audioDuration(path: String) async throws -> Double {
+    do {
+      return try await AudioTools.duration(of: URL(fileURLWithPath: path))
+    } catch {
+      throw PigeonError(code: "no_sound", message: error.localizedDescription, details: nil)
+    }
+  }
+
+  func speechVoices() throws -> [VoiceSpec] {
+    AudioTools.voices().map {
+      VoiceSpec(id: $0.id, name: $0.name, language: $0.language, quality: Int64($0.quality))
+    }
+  }
+
+  func speak(text: String, voiceId: String?, rate: Double, outputPath: String) async throws -> Double {
+    do {
+      return try await AudioTools.speak(text, voiceId: voiceId, rate: rate, to: URL(fileURLWithPath: outputPath))
+    } catch {
+      throw PigeonError(code: "failed", message: error.localizedDescription, details: nil)
+    }
+  }
+
+  func startVoiceRecording(outputPath: String) async throws {
+    let allowed: Bool
+    if #available(iOS 17.0, *) {
+      allowed = await AVAudioApplication.requestRecordPermission()
+    } else {
+      allowed = await withCheckedContinuation { cont in
+        AVAudioSession.sharedInstance().requestRecordPermission { cont.resume(returning: $0) }
+      }
+    }
+    guard allowed else {
+      throw PigeonError(code: "not_allowed", message: "Reaction Studio can't use the microphone.", details: nil)
+    }
+    do {
+      try configureRecordingAudioSession()
+      try voiceRecorder.start(to: URL(fileURLWithPath: outputPath))
+    } catch let error as PigeonError {
+      throw error
+    } catch {
+      throw PigeonError(code: "failed", message: error.localizedDescription, details: nil)
+    }
+  }
+
+  func stopVoiceRecording() throws -> Double {
+    voiceRecorder.stop()
+  }
+
+  // MARK: Writing posts
+
+  func postWriterStatus() throws -> String {
+    PostWriter.status()
+  }
+
+  func writePost(transcript: String, videoTitle: String) async throws -> PostDraftSpec {
+    do {
+      let draft = try await PostWriter.write(transcript: transcript, videoTitle: videoTitle)
+      return PostDraftSpec(title: draft.title, caption: draft.caption, hashtags: draft.hashtags)
+    } catch let error as PostWriterError {
+      if case .unavailable = error {
+        throw PigeonError(code: "unavailable", message: error.localizedDescription, details: nil)
+      }
+      throw PigeonError(code: "failed", message: error.localizedDescription, details: nil)
+    } catch {
+      throw PigeonError(code: "failed", message: error.localizedDescription, details: nil)
+    }
+  }
+
+  // MARK: Listening and translating
+
+  func analyzeTake(path: String) async throws -> TakeAnalysisSpec {
+    do {
+      let a = try await TakeAnalyzer.analyze(url: URL(fileURLWithPath: path))
+      return TakeAnalysisSpec(
+        step: a.step, loudness: a.loudness,
+        moments: a.moments.map { MomentSpec(start: $0.start, end: $0.end, kind: $0.kind, confidence: $0.confidence) })
+    } catch AudioToolError.noSound {
+      throw PigeonError(code: "no_sound", message: AudioToolError.noSound.localizedDescription, details: nil)
+    } catch {
+      throw PigeonError(code: "failed", message: error.localizedDescription, details: nil)
+    }
+  }
+
+  func translateTexts(texts: [String], from: String?, to: String) async throws -> [String] {
+    do {
+      return try await CaptionTranslator.translate(texts, from: from, to: to)
+    } catch let error as CaptionTranslatorError {
+      let code: String
+      switch error {
+      case .needsDownload: code = "needs_download"
+      case .unsupported: code = "unsupported"
+      case .unavailable: code = "unavailable"
+      case .failed: code = "failed"
+      }
+      throw PigeonError(code: code, message: error.localizedDescription, details: nil)
+    }
+  }
+
+  // MARK: Frames
+
+  func renderFrame(request: ExportRequest, atSec: Double, outputPath: String) async throws -> String {
+    do {
+      try await ReactionComposer.renderFrame(Self.core(request), atSec: atSec, to: URL(fileURLWithPath: outputPath))
+      return outputPath
+    } catch {
+      throw PigeonError(code: "failed", message: error.localizedDescription, details: nil)
+    }
+  }
+
+  // MARK: Picture suggestions
+
+  func suggestAdjust(path: String, atSec: Double, face: Bool) async throws -> AdjustSpec {
+    do {
+      let a = try await Retouch.suggest(url: URL(fileURLWithPath: path), atSec: atSec, face: face)
+      return AdjustSpec(
+        brightness: a.brightness, contrast: a.contrast, saturation: a.saturation, warmth: a.warmth,
+        vibrance: a.vibrance, shadows: a.shadows, highlights: a.highlights, sharpen: a.sharpen, smooth: a.smooth)
+    } catch {
+      throw PigeonError(code: "failed", message: error.localizedDescription, details: nil)
     }
   }
 

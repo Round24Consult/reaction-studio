@@ -384,9 +384,15 @@ class AudioPanel extends StatelessWidget {
     required this.onSync,
     required this.onDuck,
     required this.onDuckLevel,
+    this.onCleanVoice,
+    this.hasElevenLabsKey = false,
   });
 
   final ReactionProject project;
+
+  /// Switches the cleaned-up voice (ElevenLabs) on or off.
+  final ValueChanged<bool>? onCleanVoice;
+  final bool hasElevenLabsKey;
   final ValueChanged<double> onSourceVolume;
   final ValueChanged<double> onMicVolume;
   final ValueChanged<double> onSync;
@@ -414,6 +420,21 @@ class AudioPanel extends StatelessWidget {
           display: '${(project.micVolume * 100).round()}%',
           onChanged: onMicVolume,
         ),
+        if (onCleanVoice != null)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            secondary: hasElevenLabsKey || project.edit.cleanVoiceFile != null
+                ? null
+                : const Tooltip(message: 'Needs an ElevenLabs key', child: Icon(Icons.key_outlined, size: 18)),
+            title: const Text('Clean up my voice'),
+            subtitle: const Text(
+              'Takes background noise and echo out of your mic with ElevenLabs.',
+              style: TextStyle(fontSize: 12),
+            ),
+            value: project.edit.voiceFile != null,
+            onChanged: onCleanVoice,
+          ),
         if (hasVideo) ...[
           SliderRow(
             icon: Icons.sync,
@@ -627,6 +648,7 @@ class CaptionsPanel extends StatelessWidget {
     required this.onTranscribe,
     required this.onChanged,
     required this.onEdit,
+    this.onTranslate,
   });
 
   final Captions captions;
@@ -634,6 +656,9 @@ class CaptionsPanel extends StatelessWidget {
   final VoidCallback onTranscribe;
   final void Function(Captions captions, {String? group}) onChanged;
   final VoidCallback onEdit;
+
+  /// Translates the captions into another language.
+  final VoidCallback? onTranslate;
 
   @override
   Widget build(BuildContext context) {
@@ -711,6 +736,16 @@ class CaptionsPanel extends StatelessWidget {
                 label: const Text('Edit text'),
               ),
             ),
+            if (onTranslate != null) ...[
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: onTranslate,
+                  icon: const Icon(Icons.translate, size: 18),
+                  label: const Text('Translate'),
+                ),
+              ),
+            ],
             const SizedBox(width: 8),
             TextButton(
               onPressed: transcribing ? null : onTranscribe,
@@ -778,6 +813,10 @@ class OverlayPanel extends StatelessWidget {
     required this.onStartHere,
     required this.onEndHere,
     required this.onDelete,
+    this.onAiEdit,
+    this.onAiExpand,
+    this.onAiUpscale,
+    this.aiNeedsKey = false,
   });
 
   final OverlayItem item;
@@ -786,6 +825,14 @@ class OverlayPanel extends StatelessWidget {
   final VoidCallback onStartHere;
   final VoidCallback onEndHere;
   final VoidCallback onDelete;
+
+  /// fal.ai tools for a picture: change it with words, widen it to a new shape, make it sharper.
+  final VoidCallback? onAiEdit;
+  final VoidCallback? onAiExpand;
+  final VoidCallback? onAiUpscale;
+
+  /// No fal.ai key yet: the tools show a key and ask for one.
+  final bool aiNeedsKey;
 
   @override
   Widget build(BuildContext context) {
@@ -851,6 +898,30 @@ class OverlayPanel extends StatelessWidget {
             TextButton(onPressed: onEndHere, child: const Text('End here')),
           ],
         ),
+        if (item.type == OverlayType.image && onAiEdit != null)
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (aiNeedsKey) const Tooltip(message: 'Needs a fal.ai key', child: Icon(Icons.key_outlined, size: 16)),
+              OutlinedButton.icon(
+                onPressed: onAiEdit,
+                icon: const Icon(Icons.auto_fix_high, size: 18),
+                label: const Text('Edit with words'),
+              ),
+              OutlinedButton.icon(
+                onPressed: onAiExpand,
+                icon: const Icon(Icons.open_in_full, size: 18),
+                label: const Text('Expand'),
+              ),
+              OutlinedButton.icon(
+                onPressed: onAiUpscale,
+                icon: const Icon(Icons.hd_outlined, size: 18),
+                label: const Text('Upscale'),
+              ),
+            ],
+          ),
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
@@ -872,6 +943,9 @@ class AdjustPanel extends StatelessWidget {
     required this.adjust,
     required this.onTarget,
     required this.onChanged,
+    this.onAutoEnhance,
+    this.onLightFace,
+    this.analyzing = false,
   });
 
   final PaneKind target;
@@ -879,6 +953,13 @@ class AdjustPanel extends StatelessWidget {
   final Adjust adjust;
   final ValueChanged<PaneKind> onTarget;
   final void Function(Adjust adjust, {String? group}) onChanged;
+
+  /// Looks at the current frame and sets the light, colour and sharpness to suit it.
+  final VoidCallback? onAutoEnhance;
+
+  /// Brightens your face if it sits too dark (camera only).
+  final VoidCallback? onLightFace;
+  final bool analyzing;
 
   @override
   Widget build(BuildContext context) {
@@ -905,10 +986,66 @@ class AdjustPanel extends StatelessWidget {
             for (final e in Adjust.presets.entries)
               ChoiceChip(
                 label: Text(e.key),
-                selected: adjust == e.value,
-                onSelected: (_) => onChanged(e.value),
+                selected: adjust.look == e.value,
+                onSelected: (_) => onChanged(adjust.withLook(e.value)),
               ),
           ],
+        ),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            FilledButton.tonalIcon(
+              onPressed: analyzing ? null : onAutoEnhance,
+              icon: analyzing
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.auto_fix_high, size: 18),
+              label: const Text('Auto enhance'),
+            ),
+            if (target == PaneKind.camera)
+              FilledButton.tonalIcon(
+                onPressed: analyzing ? null : onLightFace,
+                icon: const Icon(Icons.light_mode_outlined, size: 18),
+                label: const Text('Light my face'),
+              ),
+          ],
+        ),
+        if (target == PaneKind.camera)
+          SliderRow(
+            icon: Icons.face_retouching_natural,
+            label: 'Smooth skin',
+            value: adjust.smooth,
+            display: '${(adjust.smooth * 100).round()}%',
+            onChanged: (v) => onChanged(adjust.copyWith(smooth: v), group: 'smooth'),
+          ),
+        SliderRow(
+          icon: Icons.wb_shade_outlined,
+          label: 'Shadows',
+          value: adjust.shadows,
+          display: '${(adjust.shadows * 100).round()}%',
+          onChanged: (v) => onChanged(adjust.copyWith(shadows: v), group: 'shadows'),
+        ),
+        SliderRow(
+          icon: Icons.wb_sunny_outlined,
+          label: 'Highlights',
+          value: adjust.highlights,
+          display: '${(adjust.highlights * 100).round()}%',
+          onChanged: (v) => onChanged(adjust.copyWith(highlights: v), group: 'highlights'),
+        ),
+        SliderRow(
+          icon: Icons.color_lens_outlined,
+          label: 'Vibrance',
+          value: adjust.vibrance,
+          display: '${(adjust.vibrance * 100).round()}%',
+          onChanged: (v) => onChanged(adjust.copyWith(vibrance: v), group: 'vibrance'),
+        ),
+        SliderRow(
+          icon: Icons.details,
+          label: 'Sharpen',
+          value: adjust.sharpen,
+          display: '${(adjust.sharpen * 100).round()}%',
+          onChanged: (v) => onChanged(adjust.copyWith(sharpen: v), group: 'sharpen'),
         ),
         SliderRow(
           icon: Icons.brightness_6_outlined,

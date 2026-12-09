@@ -16,6 +16,10 @@ ROOT = os.path.dirname(HERE)
 CORE = os.path.join(ROOT, "ios/reaction_composer/Sources/reaction_composer/ComposerCore.swift")
 TRANSCRIBER = os.path.join(ROOT, "ios/reaction_composer/Sources/reaction_composer/Transcriber.swift")
 TEXT = os.path.join(ROOT, "ios/reaction_composer/Sources/reaction_composer/TextRenderer.swift")
+AUDIO = os.path.join(ROOT, "ios/reaction_composer/Sources/reaction_composer/AudioTools.swift")
+EFFECTS = os.path.join(ROOT, "ios/reaction_composer/Sources/reaction_composer/FrameEffects.swift")
+RETOUCH = os.path.join(ROOT, "ios/reaction_composer/Sources/reaction_composer/Retouch.swift")
+ANALYSIS = os.path.join(ROOT, "ios/reaction_composer/Sources/reaction_composer/TakeAnalysis.swift")
 BIN = os.path.join(ROOT, "build/composer-harness")
 
 COLORS = {
@@ -167,7 +171,7 @@ def pane(content, x, y, w, h, fill=True, radius=0.0, mirror=False):
 
 def main():
     os.makedirs(os.path.dirname(BIN), exist_ok=True)  # build/ is git-ignored, so absent in CI
-    build = subprocess.run(["swiftc", "-O", CORE, TRANSCRIBER, TEXT, os.path.join(HERE, "main.swift"), "-o", BIN],
+    build = subprocess.run(["swiftc", "-O", CORE, TRANSCRIBER, TEXT, AUDIO, EFFECTS, RETOUCH, ANALYSIS, os.path.join(HERE, "main.swift"), "-o", BIN],
                            capture_output=True, text=True)
     if build.returncode != 0:
         sys.exit(f"swiftc failed:\n{build.stderr}")
@@ -452,6 +456,155 @@ def main():
         after = mean_volume(out, 4.6, 5.6)
         check("about 12 dB lower while ducked", 9 < loud - ducked < 15, f"{loud} -> {ducked}")
         check("back up afterwards", abs(after - loud) < 2, f"{loud} vs {after}")
+
+        print("effects: a flash, black and white, and a zoom punch, on the take clock")
+        full = [pane("source", 0, 0, 1, 1)]
+        out = export(d, "effects", sourcePath=src, cameraPath=cam, width=360, height=640, panes=full, segments=whole,
+                     effects=[{"kind": "flash", "start": 0.5, "end": 1.5, "intensity": 1.0},
+                              {"kind": "mono", "start": 2.5, "end": 3.5, "intensity": 1.0},
+                              {"kind": "zoomPunch", "start": 4.0, "end": 5.0, "intensity": 1.0}])
+        flash = frame_rgb(out, 0.55, 360, 640)
+        r, g, b = pixel(flash, 360, 640, 0.25, 0.5)
+        check("the flash whitens the frame", min(r, g, b) > 200, str((r, g, b)))
+        after = nearest(pixel(frame_rgb(out, 1.8, 360, 640), 360, 640, 0.25, 0.5))
+        check("and is gone after it ends", after == "red", after)
+        r, g, b = pixel(frame_rgb(out, 3.0, 360, 640), 360, 640, 0.25, 0.5)
+        check("black and white has no colour", max(r, g, b) - min(r, g, b) < 25, str((r, g, b)))
+        # A letterboxed picture over magenta: zooming in makes the picture band taller, so a point
+        # just above it turns from background to picture.
+        out = export(d, "zoom_punch", sourcePath=src, cameraPath=cam, width=360, height=640,
+                     panes=[pane("source", 0, 0, 1, 1, fill=False)], segments=whole,
+                     background={"red": 1, "green": 0, "blue": 1, "blur": False},
+                     effects=[{"kind": "zoomPunch", "start": 4.0, "end": 5.0, "intensity": 1.0}])
+        before = nearest(pixel(frame_rgb(out, 5.5, 360, 640), 360, 640, 0.25, 0.33))
+        during = nearest(pixel(frame_rgb(out, 4.15, 360, 640), 360, 640, 0.25, 0.33))
+        check("the zoom punch magnifies the frame", (before, during) == ("magenta", "cyan"), f"{before} -> {during}")
+
+        print("retouch: smoother skin evens out a skin-coloured, speckled picture")
+        speckle = os.path.join(d, "speckle.mp4")
+        ffmpeg("-f", "lavfi", "-i", "color=c=0xC8906E:s=360x640:d=3:r=30",
+               "-f", "lavfi", "-i", "sine=frequency=500:duration=3",
+               "-vf", "noise=alls=60:allf=t", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+               "-c:a", "aac", "-shortest", speckle)
+        cam_only = [pane("camera", 0, 0, 1, 1)]
+        seg3 = [{"camStart": 0, "camEnd": 3, "sourceStart": 0, "freeze": False}]
+        rough = export(d, "skin_plain", sourcePath=src, cameraPath=speckle, width=360, height=640, panes=cam_only, segments=seg3)
+        soft = export(d, "skin_smooth", sourcePath=src, cameraPath=speckle, width=360, height=640, panes=cam_only, segments=seg3,
+                      cameraAdjust={"brightness": 0, "contrast": 1, "saturation": 1, "warmth": 0, "smooth": 1.0})
+
+        def spread(path):
+            px = region(frame_rgb(path, 1.0, 360, 640), 360, 640, 0.3, 0.7, 0.3, 0.7)
+            reds = [p[0] for p in px]
+            mean = sum(reds) / len(reds)
+            return (sum((r - mean) ** 2 for r in reds) / len(reds)) ** 0.5
+
+        check("skin is much smoother", spread(soft) < spread(rough) * 0.5, f"{spread(rough):.1f} -> {spread(soft):.1f}")
+
+        print("auto enhance: a dark frame gets lifted")
+        dark = os.path.join(d, "dark.mp4")
+        ffmpeg("-i", src, "-vf", "eq=brightness=-0.35", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", dark)
+        res = subprocess.run([BIN, "suggest", dark, "1.0"], capture_output=True, text=True)
+        check("suggests settings", res.returncode == 0 and "SUGGEST" in res.stdout, res.stdout + res.stderr)
+        if "SUGGEST" in res.stdout:
+            vals = dict(kv.split("=") for kv in res.stdout.split()[1:])
+            check("brightens or lifts the shadows", float(vals["brightness"]) > 0 or float(vals["shadows"]) > 0, res.stdout)
+
+        print("cover: one frame of the finished video, drawn like the export, with a title")
+        job = {"sourcePath": src, "cameraPath": cam, "width": 360, "height": 640, "fps": 30, "sourceVolume": 1.0,
+               "micVolume": 1.0, "panes": [pane("source", 0, 0, 1, 1)], "segments": whole,
+               "clips": [{"camStart": 0, "camEnd": 2}, {"camStart": 4, "camEnd": 6}],
+               "overlays": [{"id": "t", "kind": "text", "start": 4.0, "end": 5.0, "cx": 0.5, "cy": 0.2, "size": 0.08,
+                             "text": "COVER", "textStyle": "box", "color": 0x0000FF}],
+               "outputPath": os.path.join(d, "cover.jpg")}
+        jp = os.path.join(d, "cover.json")
+        with open(jp, "w") as f:
+            json.dump(job, f)
+        res = subprocess.run([BIN, jp], capture_output=True, text=True, env={**os.environ, "FRAME_AT": "2.5"})
+        check("renders a frame", res.returncode == 0 and os.path.exists(job["outputPath"]), res.stdout + res.stderr)
+        if res.returncode == 0:
+            cover = frame_rgb(job["outputPath"], None, 360, 640)
+            # 2.5 s of the finished video is 4.5 s of the take: cyan on the left, after the cut.
+            check("from the right moment of the take", nearest(pixel(cover, 360, 640, 0.25, 0.6)) == "cyan",
+                  nearest(pixel(cover, 360, 640, 0.25, 0.6)))
+            box = region(cover, 360, 640, 0.3, 0.7, 0.17, 0.23)
+            check("with the title on it", count(box, lambda r, g, b: b > 150 and r < 90 and g < 90) > 50)
+
+        print("transitions: a dip to black at the cut between kept clips")
+        out = export(d, "transition", sourcePath=src, cameraPath=cam, width=360, height=640, panes=full, segments=whole,
+                     clips=[{"camStart": 0, "camEnd": 2}, {"camStart": 4, "camEnd": 6}],
+                     transition="fadeBlack", transitionDuration=0.6)
+        r, g, b = pixel(frame_rgb(out, 2.0, 360, 640), 360, 640, 0.25, 0.5)
+        check("black at the cut", max(r, g, b) < 40, str((r, g, b)))
+        check("normal away from it", nearest(pixel(frame_rgb(out, 1.0, 360, 640), 360, 640, 0.25, 0.5)) == "red")
+        check("and after it", nearest(pixel(frame_rgb(out, 3.0, 360, 640), 360, 640, 0.25, 0.5)) == "cyan")
+
+        print("added sounds: a tone laid on the output timeline at 2-4 s")
+        tone = os.path.join(d, "tone.m4a")
+        ffmpeg("-f", "lavfi", "-i", "sine=frequency=1000:duration=10", "-c:a", "aac", tone)
+        quiet = {"sourcePath": src, "cameraPath": cam, "width": 360, "height": 640, "sourceVolume": 0.0,
+                 "micVolume": 0.0, "panes": [pane("source", 0, 0, 1, 1)], "segments": whole}
+        out = export(d, "sound_clip", **quiet,
+                     audioClips=[{"path": tone, "at": 2, "from": 3, "duration": 2}])
+        check("silent before the sound", mean_volume(out, 0.3, 1.7) < -60, str(mean_volume(out, 0.3, 1.7)))
+        check("heard while it plays", mean_volume(out, 2.3, 3.7) > -30, str(mean_volume(out, 2.3, 3.7)))
+        check("silent after it", mean_volume(out, 4.3, 5.7) < -60, str(mean_volume(out, 4.3, 5.7)))
+
+        print("added sounds: overlapping sounds each get a track, and both are heard")
+        out = export(d, "sound_overlap", **quiet,
+                     audioClips=[{"path": tone, "at": 1, "duration": 3, "volume": 0.5},
+                                 {"path": tone, "at": 2, "duration": 3, "volume": 0.5}])
+        one = mean_volume(out, 1.2, 1.8)
+        both = mean_volume(out, 2.2, 3.8)
+        check("louder where they overlap", both - one > 3, f"{one} -> {both}")
+
+        print("added sounds: fade in, and music lowered while you talk (2-4 s)")
+        out = export(d, "sound_duck", **quiet,
+                     audioClips=[{"path": tone, "at": 0, "duration": 6, "fadeIn": 1.0, "duck": True}],
+                     musicDuck={"intervals": [[2, 4]], "level": 0.25})
+        start = mean_volume(out, 0.0, 0.25)
+        loud = mean_volume(out, 1.2, 1.7)
+        ducked = mean_volume(out, 2.4, 3.7)
+        after = mean_volume(out, 4.6, 5.6)
+        check("starts quiet and fades in", loud - start > 10, f"{start} -> {loud}")
+        check("about 12 dB lower while you talk", 9 < loud - ducked < 15, f"{loud} -> {ducked}")
+        check("back up afterwards", abs(after - loud) < 2, f"{loud} vs {after}")
+
+        print("cleaned-up voice: another file's sound replaces the camera's")
+        hush = os.path.join(d, "hush.m4a")
+        ffmpeg("-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "6", "-c:a", "aac", hush)
+        out = export(d, "mic_replaced", sourcePath=src, cameraPath=cam, width=360, height=640, sourceVolume=0.0,
+                     panes=[pane("camera", 0, 0, 1, 1)], segments=whole, micAudioPath=hush)
+        check("the camera's tone is gone", mean_volume(out, 0.5, 5.5) < -60, str(mean_volume(out, 0.5, 5.5)))
+
+        print("listening to a take: quiet, then loud, then quiet")
+        loudtake = os.path.join(d, "loudtake.mp4")
+        ffmpeg("-f", "lavfi", "-i", "color=c=black:s=160x284:d=6:r=30",
+               "-f", "lavfi", "-i", "sine=frequency=600:duration=6",
+               "-af", "volume='if(between(t,2,4),1,0.02)':eval=frame",
+               "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", loudtake)
+        res = subprocess.run([BIN, "analyze", loudtake], capture_output=True, text=True)
+        check("analysis runs", res.returncode == 0 and "ANALYZED" in res.stdout, res.stdout + res.stderr)
+        if "ANALYZED" in res.stdout:
+            values = [float(v) for v in res.stdout.split("loudness=")[1].split()[0].split(",")]
+            step = float(res.stdout.split("step=")[1].split()[0])
+            mid = values[int(3.0 / step)]
+            edge = values[int(0.5 / step)]
+            check("about 6 s of values", abs(len(values) * step - 6) < 0.6, str(len(values)))
+            check("loud in the middle, quiet before", mid > edge * 10, f"{edge:.4f} vs {mid:.4f}")
+
+        print("taking the sound out of a video")
+        res = subprocess.run([BIN, "extract", src, os.path.join(d, "extracted.m4a")], capture_output=True, text=True)
+        length = float(res.stdout.split()[-1]) if res.returncode == 0 else 0
+        check("the whole 6 s comes out", abs(length - 6) < 0.1, res.stdout + res.stderr)
+
+        print("speaking text with a system voice")
+        res = subprocess.run([BIN, "speak", "Welcome back to the channel.", os.path.join(d, "spoken.caf")],
+                             capture_output=True, text=True)
+        spoken = float(res.stdout.split()[1]) if res.returncode == 0 else 0
+        check("speech is written", spoken > 0.8, res.stdout + res.stderr)
+        if spoken > 0.8:
+            check("and it's audible", mean_volume(os.path.join(d, "spoken.caf"), 0, spoken) > -40,
+                  str(mean_volume(os.path.join(d, "spoken.caf"), 0, spoken)))
 
         print("on-device transcription of a take's sound (macOS 26+, uses `say`)")
         major = int(run(["sw_vers", "-productVersion"]).stdout.split(".")[0])

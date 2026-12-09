@@ -124,6 +124,7 @@ class MetaClient extends SocialClient {
         'upload_type': 'resumable',
         'caption': request.caption,
         'share_to_feed': 'true',
+        'thumb_offset': ?request.coverAtMs?.toString(),
         'access_token': token,
       },
     );

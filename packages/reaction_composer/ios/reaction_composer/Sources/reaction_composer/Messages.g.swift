@@ -211,6 +211,27 @@ enum CaptionStyleKind: Int, CaseIterable {
   case highlight = 2
 }
 
+enum EffectKindSpec: Int, CaseIterable {
+  case flash = 0
+  case shake = 1
+  case zoomPunch = 2
+  case glitch = 3
+  case blur = 4
+  case mono = 5
+  case vignette = 6
+  case pulse = 7
+}
+
+/// How the picture moves across each cut between kept clips.
+enum TransitionKindSpec: Int, CaseIterable {
+  case none = 0
+  case flash = 1
+  case fadeBlack = 2
+  case zoom = 3
+  case blur = 4
+  case glitch = 5
+}
+
 /// A window in the output frame. x/y/width/height are normalized (0..1, origin top-left).
 ///
 /// Generated class from Pigeon that represents data sent in messages.
@@ -748,6 +769,13 @@ struct AdjustSpec: Hashable, CustomStringConvertible {
   var contrast: Double
   var saturation: Double
   var warmth: Double
+  /// 0..1 each; null means 0.
+  var vibrance: Double? = nil
+  var shadows: Double? = nil
+  var highlights: Double? = nil
+  var sharpen: Double? = nil
+  /// Softer skin (Retouch).
+  var smooth: Double? = nil
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -756,12 +784,22 @@ struct AdjustSpec: Hashable, CustomStringConvertible {
     let contrast = pigeonVar_list[1] as! Double
     let saturation = pigeonVar_list[2] as! Double
     let warmth = pigeonVar_list[3] as! Double
+    let vibrance: Double? = nilOrValue(pigeonVar_list[4])
+    let shadows: Double? = nilOrValue(pigeonVar_list[5])
+    let highlights: Double? = nilOrValue(pigeonVar_list[6])
+    let sharpen: Double? = nilOrValue(pigeonVar_list[7])
+    let smooth: Double? = nilOrValue(pigeonVar_list[8])
 
     return AdjustSpec(
       brightness: brightness,
       contrast: contrast,
       saturation: saturation,
-      warmth: warmth
+      warmth: warmth,
+      vibrance: vibrance,
+      shadows: shadows,
+      highlights: highlights,
+      sharpen: sharpen,
+      smooth: smooth
     )
   }
   func toList() -> [Any?] {
@@ -770,13 +808,18 @@ struct AdjustSpec: Hashable, CustomStringConvertible {
       contrast,
       saturation,
       warmth,
+      vibrance,
+      shadows,
+      highlights,
+      sharpen,
+      smooth,
     ]
   }
   static func == (lhs: AdjustSpec, rhs: AdjustSpec) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return MessagesPigeonInternal.deepEquals(lhs.brightness, rhs.brightness) && MessagesPigeonInternal.deepEquals(lhs.contrast, rhs.contrast) && MessagesPigeonInternal.deepEquals(lhs.saturation, rhs.saturation) && MessagesPigeonInternal.deepEquals(lhs.warmth, rhs.warmth)
+    return MessagesPigeonInternal.deepEquals(lhs.brightness, rhs.brightness) && MessagesPigeonInternal.deepEquals(lhs.contrast, rhs.contrast) && MessagesPigeonInternal.deepEquals(lhs.saturation, rhs.saturation) && MessagesPigeonInternal.deepEquals(lhs.warmth, rhs.warmth) && MessagesPigeonInternal.deepEquals(lhs.vibrance, rhs.vibrance) && MessagesPigeonInternal.deepEquals(lhs.shadows, rhs.shadows) && MessagesPigeonInternal.deepEquals(lhs.highlights, rhs.highlights) && MessagesPigeonInternal.deepEquals(lhs.sharpen, rhs.sharpen) && MessagesPigeonInternal.deepEquals(lhs.smooth, rhs.smooth)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -785,10 +828,15 @@ struct AdjustSpec: Hashable, CustomStringConvertible {
     MessagesPigeonInternal.deepHash(value: contrast, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: saturation, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: warmth, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: vibrance, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: shadows, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: highlights, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: sharpen, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: smooth, hasher: &hasher)
   }
 
   public var description: String {
-    return "AdjustSpec(brightness: \(String(describing: brightness)), contrast: \(String(describing: contrast)), saturation: \(String(describing: saturation)), warmth: \(String(describing: warmth)))"
+    return "AdjustSpec(brightness: \(String(describing: brightness)), contrast: \(String(describing: contrast)), saturation: \(String(describing: saturation)), warmth: \(String(describing: warmth)), vibrance: \(String(describing: vibrance)), shadows: \(String(describing: shadows)), highlights: \(String(describing: highlights)), sharpen: \(String(describing: sharpen)), smooth: \(String(describing: smooth)))"
   }
 }
 
@@ -868,6 +916,17 @@ struct ExportRequest: Hashable, CustomStringConvertible {
   /// Cut the person out of the camera picture.
   var cameraCutout: Bool? = nil
   var duck: DuckSpec? = nil
+  /// Sounds laid over the video.
+  var audioClips: [AudioClipSpec]? = nil
+  /// When you talk (take clock) and how low the sounds marked duck go then.
+  var musicDuck: DuckSpec? = nil
+  /// Your voice from this file (on the camera's clock) instead of the camera's own sound.
+  var micAudioPath: String? = nil
+  var effects: [EffectSpec]? = nil
+  /// Null: none.
+  var transition: TransitionKindSpec? = nil
+  /// Seconds, centred on each cut. Null: 0.3.
+  var transitionDuration: Double? = nil
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -893,6 +952,12 @@ struct ExportRequest: Hashable, CustomStringConvertible {
     let cameraAdjust: AdjustSpec? = nilOrValue(pigeonVar_list[18])
     let cameraCutout: Bool? = nilOrValue(pigeonVar_list[19])
     let duck: DuckSpec? = nilOrValue(pigeonVar_list[20])
+    let audioClips: [AudioClipSpec]? = nilOrValue(pigeonVar_list[21])
+    let musicDuck: DuckSpec? = nilOrValue(pigeonVar_list[22])
+    let micAudioPath: String? = nilOrValue(pigeonVar_list[23])
+    let effects: [EffectSpec]? = nilOrValue(pigeonVar_list[24])
+    let transition: TransitionKindSpec? = nilOrValue(pigeonVar_list[25])
+    let transitionDuration: Double? = nilOrValue(pigeonVar_list[26])
 
     return ExportRequest(
       sourcePath: sourcePath,
@@ -915,7 +980,13 @@ struct ExportRequest: Hashable, CustomStringConvertible {
       sourceAdjust: sourceAdjust,
       cameraAdjust: cameraAdjust,
       cameraCutout: cameraCutout,
-      duck: duck
+      duck: duck,
+      audioClips: audioClips,
+      musicDuck: musicDuck,
+      micAudioPath: micAudioPath,
+      effects: effects,
+      transition: transition,
+      transitionDuration: transitionDuration
     )
   }
   func toList() -> [Any?] {
@@ -941,13 +1012,19 @@ struct ExportRequest: Hashable, CustomStringConvertible {
       cameraAdjust,
       cameraCutout,
       duck,
+      audioClips,
+      musicDuck,
+      micAudioPath,
+      effects,
+      transition,
+      transitionDuration,
     ]
   }
   static func == (lhs: ExportRequest, rhs: ExportRequest) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return MessagesPigeonInternal.deepEquals(lhs.sourcePath, rhs.sourcePath) && MessagesPigeonInternal.deepEquals(lhs.cameraPath, rhs.cameraPath) && MessagesPigeonInternal.deepEquals(lhs.outputPath, rhs.outputPath) && MessagesPigeonInternal.deepEquals(lhs.width, rhs.width) && MessagesPigeonInternal.deepEquals(lhs.height, rhs.height) && MessagesPigeonInternal.deepEquals(lhs.fps, rhs.fps) && MessagesPigeonInternal.deepEquals(lhs.panes, rhs.panes) && MessagesPigeonInternal.deepEquals(lhs.segments, rhs.segments) && MessagesPigeonInternal.deepEquals(lhs.sourceVolume, rhs.sourceVolume) && MessagesPigeonInternal.deepEquals(lhs.micVolume, rhs.micVolume) && MessagesPigeonInternal.deepEquals(lhs.sourceIsImage, rhs.sourceIsImage) && MessagesPigeonInternal.deepEquals(lhs.clips, rhs.clips) && MessagesPigeonInternal.deepEquals(lhs.background, rhs.background) && MessagesPigeonInternal.deepEquals(lhs.sourceZoom, rhs.sourceZoom) && MessagesPigeonInternal.deepEquals(lhs.cameraZoom, rhs.cameraZoom) && MessagesPigeonInternal.deepEquals(lhs.overlays, rhs.overlays) && MessagesPigeonInternal.deepEquals(lhs.captions, rhs.captions) && MessagesPigeonInternal.deepEquals(lhs.sourceAdjust, rhs.sourceAdjust) && MessagesPigeonInternal.deepEquals(lhs.cameraAdjust, rhs.cameraAdjust) && MessagesPigeonInternal.deepEquals(lhs.cameraCutout, rhs.cameraCutout) && MessagesPigeonInternal.deepEquals(lhs.duck, rhs.duck)
+    return MessagesPigeonInternal.deepEquals(lhs.sourcePath, rhs.sourcePath) && MessagesPigeonInternal.deepEquals(lhs.cameraPath, rhs.cameraPath) && MessagesPigeonInternal.deepEquals(lhs.outputPath, rhs.outputPath) && MessagesPigeonInternal.deepEquals(lhs.width, rhs.width) && MessagesPigeonInternal.deepEquals(lhs.height, rhs.height) && MessagesPigeonInternal.deepEquals(lhs.fps, rhs.fps) && MessagesPigeonInternal.deepEquals(lhs.panes, rhs.panes) && MessagesPigeonInternal.deepEquals(lhs.segments, rhs.segments) && MessagesPigeonInternal.deepEquals(lhs.sourceVolume, rhs.sourceVolume) && MessagesPigeonInternal.deepEquals(lhs.micVolume, rhs.micVolume) && MessagesPigeonInternal.deepEquals(lhs.sourceIsImage, rhs.sourceIsImage) && MessagesPigeonInternal.deepEquals(lhs.clips, rhs.clips) && MessagesPigeonInternal.deepEquals(lhs.background, rhs.background) && MessagesPigeonInternal.deepEquals(lhs.sourceZoom, rhs.sourceZoom) && MessagesPigeonInternal.deepEquals(lhs.cameraZoom, rhs.cameraZoom) && MessagesPigeonInternal.deepEquals(lhs.overlays, rhs.overlays) && MessagesPigeonInternal.deepEquals(lhs.captions, rhs.captions) && MessagesPigeonInternal.deepEquals(lhs.sourceAdjust, rhs.sourceAdjust) && MessagesPigeonInternal.deepEquals(lhs.cameraAdjust, rhs.cameraAdjust) && MessagesPigeonInternal.deepEquals(lhs.cameraCutout, rhs.cameraCutout) && MessagesPigeonInternal.deepEquals(lhs.duck, rhs.duck) && MessagesPigeonInternal.deepEquals(lhs.audioClips, rhs.audioClips) && MessagesPigeonInternal.deepEquals(lhs.musicDuck, rhs.musicDuck) && MessagesPigeonInternal.deepEquals(lhs.micAudioPath, rhs.micAudioPath) && MessagesPigeonInternal.deepEquals(lhs.effects, rhs.effects) && MessagesPigeonInternal.deepEquals(lhs.transition, rhs.transition) && MessagesPigeonInternal.deepEquals(lhs.transitionDuration, rhs.transitionDuration)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -973,10 +1050,346 @@ struct ExportRequest: Hashable, CustomStringConvertible {
     MessagesPigeonInternal.deepHash(value: cameraAdjust, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: cameraCutout, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: duck, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: audioClips, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: musicDuck, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: micAudioPath, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: effects, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: transition, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: transitionDuration, hasher: &hasher)
   }
 
   public var description: String {
-    return "ExportRequest(sourcePath: \(String(describing: sourcePath)), cameraPath: \(String(describing: cameraPath)), outputPath: \(String(describing: outputPath)), width: \(String(describing: width)), height: \(String(describing: height)), fps: \(String(describing: fps)), panes: \(String(describing: panes)), segments: \(String(describing: segments)), sourceVolume: \(String(describing: sourceVolume)), micVolume: \(String(describing: micVolume)), sourceIsImage: \(String(describing: sourceIsImage)), clips: \(String(describing: clips)), background: \(String(describing: background)), sourceZoom: \(String(describing: sourceZoom)), cameraZoom: \(String(describing: cameraZoom)), overlays: \(String(describing: overlays)), captions: \(String(describing: captions)), sourceAdjust: \(String(describing: sourceAdjust)), cameraAdjust: \(String(describing: cameraAdjust)), cameraCutout: \(String(describing: cameraCutout)), duck: \(String(describing: duck)))"
+    return "ExportRequest(sourcePath: \(String(describing: sourcePath)), cameraPath: \(String(describing: cameraPath)), outputPath: \(String(describing: outputPath)), width: \(String(describing: width)), height: \(String(describing: height)), fps: \(String(describing: fps)), panes: \(String(describing: panes)), segments: \(String(describing: segments)), sourceVolume: \(String(describing: sourceVolume)), micVolume: \(String(describing: micVolume)), sourceIsImage: \(String(describing: sourceIsImage)), clips: \(String(describing: clips)), background: \(String(describing: background)), sourceZoom: \(String(describing: sourceZoom)), cameraZoom: \(String(describing: cameraZoom)), overlays: \(String(describing: overlays)), captions: \(String(describing: captions)), sourceAdjust: \(String(describing: sourceAdjust)), cameraAdjust: \(String(describing: cameraAdjust)), cameraCutout: \(String(describing: cameraCutout)), duck: \(String(describing: duck)), audioClips: \(String(describing: audioClips)), musicDuck: \(String(describing: musicDuck)), micAudioPath: \(String(describing: micAudioPath)), effects: \(String(describing: effects)), transition: \(String(describing: transition)), transitionDuration: \(String(describing: transitionDuration)))"
+  }
+}
+
+/// An effect over the whole frame from [start] to [end] (take clock); [intensity] 0..1.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct EffectSpec: Hashable, CustomStringConvertible {
+  var kind: EffectKindSpec
+  var start: Double
+  var end: Double
+  var intensity: Double
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> EffectSpec? {
+    let kind = pigeonVar_list[0] as! EffectKindSpec
+    let start = pigeonVar_list[1] as! Double
+    let end = pigeonVar_list[2] as! Double
+    let intensity = pigeonVar_list[3] as! Double
+
+    return EffectSpec(
+      kind: kind,
+      start: start,
+      end: end,
+      intensity: intensity
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      kind,
+      start,
+      end,
+      intensity,
+    ]
+  }
+  static func == (lhs: EffectSpec, rhs: EffectSpec) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.kind, rhs.kind) && MessagesPigeonInternal.deepEquals(lhs.start, rhs.start) && MessagesPigeonInternal.deepEquals(lhs.end, rhs.end) && MessagesPigeonInternal.deepEquals(lhs.intensity, rhs.intensity)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("EffectSpec")
+    MessagesPigeonInternal.deepHash(value: kind, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: start, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: end, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: intensity, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "EffectSpec(kind: \(String(describing: kind)), start: \(String(describing: start)), end: \(String(describing: end)), intensity: \(String(describing: intensity)))"
+  }
+}
+
+/// A sound on the finished video's timeline (output clock, seconds): music, a sound effect, a
+/// voice-over or speech. Plays [duration] seconds of the file from [from], starting at [at].
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct AudioClipSpec: Hashable, CustomStringConvertible {
+  var path: String
+  var at: Double
+  var from: Double
+  var duration: Double
+  /// 0..1
+  var volume: Double
+  var fadeIn: Double
+  var fadeOut: Double
+  /// Lowered while you talk (ExportRequest.musicDuck).
+  var duck: Bool
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> AudioClipSpec? {
+    let path = pigeonVar_list[0] as! String
+    let at = pigeonVar_list[1] as! Double
+    let from = pigeonVar_list[2] as! Double
+    let duration = pigeonVar_list[3] as! Double
+    let volume = pigeonVar_list[4] as! Double
+    let fadeIn = pigeonVar_list[5] as! Double
+    let fadeOut = pigeonVar_list[6] as! Double
+    let duck = pigeonVar_list[7] as! Bool
+
+    return AudioClipSpec(
+      path: path,
+      at: at,
+      from: from,
+      duration: duration,
+      volume: volume,
+      fadeIn: fadeIn,
+      fadeOut: fadeOut,
+      duck: duck
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      path,
+      at,
+      from,
+      duration,
+      volume,
+      fadeIn,
+      fadeOut,
+      duck,
+    ]
+  }
+  static func == (lhs: AudioClipSpec, rhs: AudioClipSpec) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.path, rhs.path) && MessagesPigeonInternal.deepEquals(lhs.at, rhs.at) && MessagesPigeonInternal.deepEquals(lhs.from, rhs.from) && MessagesPigeonInternal.deepEquals(lhs.duration, rhs.duration) && MessagesPigeonInternal.deepEquals(lhs.volume, rhs.volume) && MessagesPigeonInternal.deepEquals(lhs.fadeIn, rhs.fadeIn) && MessagesPigeonInternal.deepEquals(lhs.fadeOut, rhs.fadeOut) && MessagesPigeonInternal.deepEquals(lhs.duck, rhs.duck)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("AudioClipSpec")
+    MessagesPigeonInternal.deepHash(value: path, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: at, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: from, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: duration, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: volume, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: fadeIn, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: fadeOut, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: duck, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "AudioClipSpec(path: \(String(describing: path)), at: \(String(describing: at)), from: \(String(describing: from)), duration: \(String(describing: duration)), volume: \(String(describing: volume)), fadeIn: \(String(describing: fadeIn)), fadeOut: \(String(describing: fadeOut)), duck: \(String(describing: duck)))"
+  }
+}
+
+/// One of the device's speech voices.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct VoiceSpec: Hashable, CustomStringConvertible {
+  var id: String
+  var name: String
+  var language: String
+  /// 0 novelty (robot, bells...), 1 default, 2 enhanced, 3 premium.
+  var quality: Int64
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> VoiceSpec? {
+    let id = pigeonVar_list[0] as! String
+    let name = pigeonVar_list[1] as! String
+    let language = pigeonVar_list[2] as! String
+    let quality = pigeonVar_list[3] as! Int64
+
+    return VoiceSpec(
+      id: id,
+      name: name,
+      language: language,
+      quality: quality
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      id,
+      name,
+      language,
+      quality,
+    ]
+  }
+  static func == (lhs: VoiceSpec, rhs: VoiceSpec) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.id, rhs.id) && MessagesPigeonInternal.deepEquals(lhs.name, rhs.name) && MessagesPigeonInternal.deepEquals(lhs.language, rhs.language) && MessagesPigeonInternal.deepEquals(lhs.quality, rhs.quality)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("VoiceSpec")
+    MessagesPigeonInternal.deepHash(value: id, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: name, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: language, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: quality, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "VoiceSpec(id: \(String(describing: id)), name: \(String(describing: name)), language: \(String(describing: language)), quality: \(String(describing: quality)))"
+  }
+}
+
+/// A post's text, written from what was said.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct PostDraftSpec: Hashable, CustomStringConvertible {
+  var title: String
+  var caption: String
+  /// Without the # sign.
+  var hashtags: [String]
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> PostDraftSpec? {
+    let title = pigeonVar_list[0] as! String
+    let caption = pigeonVar_list[1] as! String
+    let hashtags = pigeonVar_list[2] as! [String]
+
+    return PostDraftSpec(
+      title: title,
+      caption: caption,
+      hashtags: hashtags
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      title,
+      caption,
+      hashtags,
+    ]
+  }
+  static func == (lhs: PostDraftSpec, rhs: PostDraftSpec) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.title, rhs.title) && MessagesPigeonInternal.deepEquals(lhs.caption, rhs.caption) && MessagesPigeonInternal.deepEquals(lhs.hashtags, rhs.hashtags)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("PostDraftSpec")
+    MessagesPigeonInternal.deepHash(value: title, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: caption, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: hashtags, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "PostDraftSpec(title: \(String(describing: title)), caption: \(String(describing: caption)), hashtags: \(String(describing: hashtags)))"
+  }
+}
+
+/// A stretch where the take sounds like laughing ("laughter") or cheering, gasps and the like
+/// ("excitement").
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct MomentSpec: Hashable, CustomStringConvertible {
+  var start: Double
+  var end: Double
+  var kind: String
+  var confidence: Double
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> MomentSpec? {
+    let start = pigeonVar_list[0] as! Double
+    let end = pigeonVar_list[1] as! Double
+    let kind = pigeonVar_list[2] as! String
+    let confidence = pigeonVar_list[3] as! Double
+
+    return MomentSpec(
+      start: start,
+      end: end,
+      kind: kind,
+      confidence: confidence
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      start,
+      end,
+      kind,
+      confidence,
+    ]
+  }
+  static func == (lhs: MomentSpec, rhs: MomentSpec) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.start, rhs.start) && MessagesPigeonInternal.deepEquals(lhs.end, rhs.end) && MessagesPigeonInternal.deepEquals(lhs.kind, rhs.kind) && MessagesPigeonInternal.deepEquals(lhs.confidence, rhs.confidence)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("MomentSpec")
+    MessagesPigeonInternal.deepHash(value: start, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: end, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: kind, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: confidence, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "MomentSpec(start: \(String(describing: start)), end: \(String(describing: end)), kind: \(String(describing: kind)), confidence: \(String(describing: confidence)))"
+  }
+}
+
+/// How a take sounds over time.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct TakeAnalysisSpec: Hashable, CustomStringConvertible {
+  /// Seconds between loudness values.
+  var step: Double
+  /// 0..1 every [step] seconds from the start.
+  var loudness: [Double]
+  var moments: [MomentSpec]
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> TakeAnalysisSpec? {
+    let step = pigeonVar_list[0] as! Double
+    let loudness = pigeonVar_list[1] as! [Double]
+    let moments = pigeonVar_list[2] as! [MomentSpec]
+
+    return TakeAnalysisSpec(
+      step: step,
+      loudness: loudness,
+      moments: moments
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      step,
+      loudness,
+      moments,
+    ]
+  }
+  static func == (lhs: TakeAnalysisSpec, rhs: TakeAnalysisSpec) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.step, rhs.step) && MessagesPigeonInternal.deepEquals(lhs.loudness, rhs.loudness) && MessagesPigeonInternal.deepEquals(lhs.moments, rhs.moments)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("TakeAnalysisSpec")
+    MessagesPigeonInternal.deepHash(value: step, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: loudness, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: moments, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "TakeAnalysisSpec(step: \(String(describing: step)), loudness: \(String(describing: loudness)), moments: \(String(describing: moments)))"
   }
 }
 
@@ -1063,30 +1476,54 @@ private class MessagesPigeonCodecReader: FlutterStandardReader {
       }
       return nil
     case 133:
-      return PaneSpec.fromList(self.readValue() as! [Any?])
+      let enumResultAsInt: Int? = nilOrValue(self.readValue() as! Int?)
+      if let enumResultAsInt = enumResultAsInt {
+        return EffectKindSpec(rawValue: enumResultAsInt)
+      }
+      return nil
     case 134:
-      return SegmentSpec.fromList(self.readValue() as! [Any?])
+      let enumResultAsInt: Int? = nilOrValue(self.readValue() as! Int?)
+      if let enumResultAsInt = enumResultAsInt {
+        return TransitionKindSpec(rawValue: enumResultAsInt)
+      }
+      return nil
     case 135:
-      return ClipSpec.fromList(self.readValue() as! [Any?])
+      return PaneSpec.fromList(self.readValue() as! [Any?])
     case 136:
-      return BackgroundSpec.fromList(self.readValue() as! [Any?])
+      return SegmentSpec.fromList(self.readValue() as! [Any?])
     case 137:
-      return ZoomKeySpec.fromList(self.readValue() as! [Any?])
+      return ClipSpec.fromList(self.readValue() as! [Any?])
     case 138:
-      return OverlaySpec.fromList(self.readValue() as! [Any?])
+      return BackgroundSpec.fromList(self.readValue() as! [Any?])
     case 139:
-      return CaptionWordSpec.fromList(self.readValue() as! [Any?])
+      return ZoomKeySpec.fromList(self.readValue() as! [Any?])
     case 140:
-      return CaptionCueSpec.fromList(self.readValue() as! [Any?])
+      return OverlaySpec.fromList(self.readValue() as! [Any?])
     case 141:
-      return CaptionsSpec.fromList(self.readValue() as! [Any?])
+      return CaptionWordSpec.fromList(self.readValue() as! [Any?])
     case 142:
-      return AdjustSpec.fromList(self.readValue() as! [Any?])
+      return CaptionCueSpec.fromList(self.readValue() as! [Any?])
     case 143:
-      return DuckSpec.fromList(self.readValue() as! [Any?])
+      return CaptionsSpec.fromList(self.readValue() as! [Any?])
     case 144:
-      return ExportRequest.fromList(self.readValue() as! [Any?])
+      return AdjustSpec.fromList(self.readValue() as! [Any?])
     case 145:
+      return DuckSpec.fromList(self.readValue() as! [Any?])
+    case 146:
+      return ExportRequest.fromList(self.readValue() as! [Any?])
+    case 147:
+      return EffectSpec.fromList(self.readValue() as! [Any?])
+    case 148:
+      return AudioClipSpec.fromList(self.readValue() as! [Any?])
+    case 149:
+      return VoiceSpec.fromList(self.readValue() as! [Any?])
+    case 150:
+      return PostDraftSpec.fromList(self.readValue() as! [Any?])
+    case 151:
+      return MomentSpec.fromList(self.readValue() as! [Any?])
+    case 152:
+      return TakeAnalysisSpec.fromList(self.readValue() as! [Any?])
+    case 153:
       return MediaInfo.fromList(self.readValue() as! [Any?])
     default:
       return super.readValue(ofType: type)
@@ -1108,44 +1545,68 @@ private class MessagesPigeonCodecWriter: FlutterStandardWriter {
     } else if let value = value as? CaptionStyleKind {
       super.writeByte(132)
       super.writeValue(value.rawValue)
-    } else if let value = value as? PaneSpec {
+    } else if let value = value as? EffectKindSpec {
       super.writeByte(133)
-      super.writeValue(value.toList())
-    } else if let value = value as? SegmentSpec {
+      super.writeValue(value.rawValue)
+    } else if let value = value as? TransitionKindSpec {
       super.writeByte(134)
-      super.writeValue(value.toList())
-    } else if let value = value as? ClipSpec {
+      super.writeValue(value.rawValue)
+    } else if let value = value as? PaneSpec {
       super.writeByte(135)
       super.writeValue(value.toList())
-    } else if let value = value as? BackgroundSpec {
+    } else if let value = value as? SegmentSpec {
       super.writeByte(136)
       super.writeValue(value.toList())
-    } else if let value = value as? ZoomKeySpec {
+    } else if let value = value as? ClipSpec {
       super.writeByte(137)
       super.writeValue(value.toList())
-    } else if let value = value as? OverlaySpec {
+    } else if let value = value as? BackgroundSpec {
       super.writeByte(138)
       super.writeValue(value.toList())
-    } else if let value = value as? CaptionWordSpec {
+    } else if let value = value as? ZoomKeySpec {
       super.writeByte(139)
       super.writeValue(value.toList())
-    } else if let value = value as? CaptionCueSpec {
+    } else if let value = value as? OverlaySpec {
       super.writeByte(140)
       super.writeValue(value.toList())
-    } else if let value = value as? CaptionsSpec {
+    } else if let value = value as? CaptionWordSpec {
       super.writeByte(141)
       super.writeValue(value.toList())
-    } else if let value = value as? AdjustSpec {
+    } else if let value = value as? CaptionCueSpec {
       super.writeByte(142)
       super.writeValue(value.toList())
-    } else if let value = value as? DuckSpec {
+    } else if let value = value as? CaptionsSpec {
       super.writeByte(143)
       super.writeValue(value.toList())
-    } else if let value = value as? ExportRequest {
+    } else if let value = value as? AdjustSpec {
       super.writeByte(144)
       super.writeValue(value.toList())
-    } else if let value = value as? MediaInfo {
+    } else if let value = value as? DuckSpec {
       super.writeByte(145)
+      super.writeValue(value.toList())
+    } else if let value = value as? ExportRequest {
+      super.writeByte(146)
+      super.writeValue(value.toList())
+    } else if let value = value as? EffectSpec {
+      super.writeByte(147)
+      super.writeValue(value.toList())
+    } else if let value = value as? AudioClipSpec {
+      super.writeByte(148)
+      super.writeValue(value.toList())
+    } else if let value = value as? VoiceSpec {
+      super.writeByte(149)
+      super.writeValue(value.toList())
+    } else if let value = value as? PostDraftSpec {
+      super.writeByte(150)
+      super.writeValue(value.toList())
+    } else if let value = value as? MomentSpec {
+      super.writeByte(151)
+      super.writeValue(value.toList())
+    } else if let value = value as? TakeAnalysisSpec {
+      super.writeByte(152)
+      super.writeValue(value.toList())
+    } else if let value = value as? MediaInfo {
+      super.writeByte(153)
       super.writeValue(value.toList())
     } else {
       super.writeValue(value)
@@ -1200,6 +1661,41 @@ protocol ComposerHostApi {
   func configureRecordingAudioSession() throws
   /// True when audio goes to headphones (wired, USB or Bluetooth) rather than the speaker.
   func isHeadphonesConnected() throws -> Bool
+  /// Writes the sound of the video or audio file at [path] to [outputPath] (.m4a) and returns
+  /// its length in seconds. Errors: no_sound, failed.
+  func extractAudio(path: String, outputPath: String) async throws -> Double
+  /// Like [extractAudio], for [duration] seconds from [start].
+  func extractAudioRange(path: String, outputPath: String, start: Double, duration: Double) async throws -> Double
+  /// Length of the sound in [path], in seconds. Errors: no_sound.
+  func audioDuration(path: String) async throws -> Double
+  /// The device's speech voices, best first.
+  func speechVoices() throws -> [VoiceSpec]
+  /// Speaks [text] with [voiceId] (null: the device language's default) at [rate] (0.5 slow,
+  /// 1 normal, 1.5 fast) into [outputPath] (.caf) and returns its length in seconds.
+  func speak(text: String, voiceId: String?, rate: Double, outputPath: String) async throws -> Double
+  /// Starts recording the microphone into [outputPath] (.m4a). Errors: not_allowed, failed.
+  func startVoiceRecording(outputPath: String) async throws
+  /// Stops recording and returns the recording's length in seconds.
+  func stopVoiceRecording() throws -> Double
+  /// Silences the preview (for recording a voice-over over it) or brings its sound back.
+  func previewSetMuted(previewId: Int64, muted: Bool) throws
+  /// "available", or why the on-device model can't write: unsupportedOS, notEligible,
+  /// notEnabled, notReady.
+  func postWriterStatus() throws -> String
+  /// A title, caption and hashtags from [transcript]. Errors: unavailable (message says why),
+  /// failed.
+  func writePost(transcript: String, videoTitle: String) async throws -> PostDraftSpec
+  /// The finished video's frame at [atSec] (output clock), drawn as the export draws it, saved
+  /// as a JPEG at [request]'s size to [outputPath] (its outputPath is ignored).
+  func renderFrame(request: ExportRequest, atSec: Double, outputPath: String) async throws -> String
+  /// Listens to the take at [path]: loudness over time, and where it hears laughing or excitement.
+  func analyzeTake(path: String) async throws -> TakeAnalysisSpec
+  /// [texts] translated on the device into [to] (a language code such as "es"), from [from]
+  /// (null: detect it). Errors: needs_download, unsupported, unavailable, failed.
+  func translateTexts(texts: [String], from: String?, to: String) async throws -> [String]
+  /// Settings that improve the picture at [atSec] of the video at [path] (Apple's automatic
+  /// adjustments). [face]: also brighten a face that sits too dark.
+  func suggestAdjust(path: String, atSec: Double, face: Bool) async throws -> AdjustSpec
 }
 
 /// Generated setup class from Pigeon to handle messages through the `binaryMessenger`.
@@ -1472,6 +1968,266 @@ class ComposerHostApiSetup {
       }
     } else {
       isHeadphonesConnectedChannel.setMessageHandler(nil)
+    }
+    /// Writes the sound of the video or audio file at [path] to [outputPath] (.m4a) and returns
+    /// its length in seconds. Errors: no_sound, failed.
+    let extractAudioChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.extractAudio\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      extractAudioChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let pathArg = args[0] as! String
+        let outputPathArg = args[1] as! String
+        Task { @MainActor in
+          do {
+            let result = try await api.extractAudio(path: pathArg, outputPath: outputPathArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      extractAudioChannel.setMessageHandler(nil)
+    }
+    /// Like [extractAudio], for [duration] seconds from [start].
+    let extractAudioRangeChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.extractAudioRange\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      extractAudioRangeChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let pathArg = args[0] as! String
+        let outputPathArg = args[1] as! String
+        let startArg = args[2] as! Double
+        let durationArg = args[3] as! Double
+        Task { @MainActor in
+          do {
+            let result = try await api.extractAudioRange(path: pathArg, outputPath: outputPathArg, start: startArg, duration: durationArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      extractAudioRangeChannel.setMessageHandler(nil)
+    }
+    /// Length of the sound in [path], in seconds. Errors: no_sound.
+    let audioDurationChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.audioDuration\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      audioDurationChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let pathArg = args[0] as! String
+        Task { @MainActor in
+          do {
+            let result = try await api.audioDuration(path: pathArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      audioDurationChannel.setMessageHandler(nil)
+    }
+    /// The device's speech voices, best first.
+    let speechVoicesChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.speechVoices\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      speechVoicesChannel.setMessageHandler { _, reply in
+        do {
+          let result = try api.speechVoices()
+          reply(wrapResult(result))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      speechVoicesChannel.setMessageHandler(nil)
+    }
+    /// Speaks [text] with [voiceId] (null: the device language's default) at [rate] (0.5 slow,
+    /// 1 normal, 1.5 fast) into [outputPath] (.caf) and returns its length in seconds.
+    let speakChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.speak\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      speakChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let textArg = args[0] as! String
+        let voiceIdArg: String? = nilOrValue(args[1])
+        let rateArg = args[2] as! Double
+        let outputPathArg = args[3] as! String
+        Task { @MainActor in
+          do {
+            let result = try await api.speak(text: textArg, voiceId: voiceIdArg, rate: rateArg, outputPath: outputPathArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      speakChannel.setMessageHandler(nil)
+    }
+    /// Starts recording the microphone into [outputPath] (.m4a). Errors: not_allowed, failed.
+    let startVoiceRecordingChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.startVoiceRecording\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      startVoiceRecordingChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let outputPathArg = args[0] as! String
+        Task { @MainActor in
+          do {
+            try await api.startVoiceRecording(outputPath: outputPathArg)
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      startVoiceRecordingChannel.setMessageHandler(nil)
+    }
+    /// Stops recording and returns the recording's length in seconds.
+    let stopVoiceRecordingChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.stopVoiceRecording\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      stopVoiceRecordingChannel.setMessageHandler { _, reply in
+        do {
+          let result = try api.stopVoiceRecording()
+          reply(wrapResult(result))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      stopVoiceRecordingChannel.setMessageHandler(nil)
+    }
+    /// Silences the preview (for recording a voice-over over it) or brings its sound back.
+    let previewSetMutedChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.previewSetMuted\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      previewSetMutedChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let previewIdArg = args[0] as! Int64
+        let mutedArg = args[1] as! Bool
+        do {
+          try api.previewSetMuted(previewId: previewIdArg, muted: mutedArg)
+          reply(wrapResult(nil))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      previewSetMutedChannel.setMessageHandler(nil)
+    }
+    /// "available", or why the on-device model can't write: unsupportedOS, notEligible,
+    /// notEnabled, notReady.
+    let postWriterStatusChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.postWriterStatus\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      postWriterStatusChannel.setMessageHandler { _, reply in
+        do {
+          let result = try api.postWriterStatus()
+          reply(wrapResult(result))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      postWriterStatusChannel.setMessageHandler(nil)
+    }
+    /// A title, caption and hashtags from [transcript]. Errors: unavailable (message says why),
+    /// failed.
+    let writePostChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.writePost\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      writePostChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let transcriptArg = args[0] as! String
+        let videoTitleArg = args[1] as! String
+        Task { @MainActor in
+          do {
+            let result = try await api.writePost(transcript: transcriptArg, videoTitle: videoTitleArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      writePostChannel.setMessageHandler(nil)
+    }
+    /// The finished video's frame at [atSec] (output clock), drawn as the export draws it, saved
+    /// as a JPEG at [request]'s size to [outputPath] (its outputPath is ignored).
+    let renderFrameChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.renderFrame\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      renderFrameChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let requestArg = args[0] as! ExportRequest
+        let atSecArg = args[1] as! Double
+        let outputPathArg = args[2] as! String
+        Task { @MainActor in
+          do {
+            let result = try await api.renderFrame(request: requestArg, atSec: atSecArg, outputPath: outputPathArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      renderFrameChannel.setMessageHandler(nil)
+    }
+    /// Listens to the take at [path]: loudness over time, and where it hears laughing or excitement.
+    let analyzeTakeChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.analyzeTake\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      analyzeTakeChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let pathArg = args[0] as! String
+        Task { @MainActor in
+          do {
+            let result = try await api.analyzeTake(path: pathArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      analyzeTakeChannel.setMessageHandler(nil)
+    }
+    /// [texts] translated on the device into [to] (a language code such as "es"), from [from]
+    /// (null: detect it). Errors: needs_download, unsupported, unavailable, failed.
+    let translateTextsChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.translateTexts\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      translateTextsChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let textsArg = args[0] as! [String]
+        let fromArg: String? = nilOrValue(args[1])
+        let toArg = args[2] as! String
+        Task { @MainActor in
+          do {
+            let result = try await api.translateTexts(texts: textsArg, from: fromArg, to: toArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      translateTextsChannel.setMessageHandler(nil)
+    }
+    /// Settings that improve the picture at [atSec] of the video at [path] (Apple's automatic
+    /// adjustments). [face]: also brighten a face that sits too dark.
+    let suggestAdjustChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.suggestAdjust\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      suggestAdjustChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let pathArg = args[0] as! String
+        let atSecArg = args[1] as! Double
+        let faceArg = args[2] as! Bool
+        Task { @MainActor in
+          do {
+            let result = try await api.suggestAdjust(path: pathArg, atSec: atSecArg, face: faceArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      suggestAdjustChannel.setMessageHandler(nil)
     }
   }
 }

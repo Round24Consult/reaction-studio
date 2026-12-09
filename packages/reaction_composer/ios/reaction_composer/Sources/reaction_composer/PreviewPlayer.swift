@@ -102,9 +102,29 @@ final class PreviewPlayer: NSObject, FlutterTexture {
   func apply(_ request: ComposerExportRequest) -> Bool {
     guard let built else { return false }
     built.live.look = request.look
+    // The sounds stay where they were placed; their volume, fades and ducking come from the
+    // new request.
+    let lanes = built.audioLanes.map { lane in
+      ReactionComposer.AudioLane(
+        track: lane.track,
+        clips: lane.clips.map { placed in
+          guard
+            let wanted = request.audioClips.first(where: {
+              $0.path == placed.path && abs($0.at - placed.at) < 0.02
+            })
+          else { return placed }
+          var clip = placed
+          clip.volume = wanted.volume
+          clip.fadeIn = wanted.fadeIn
+          clip.fadeOut = wanted.fadeOut
+          clip.duck = wanted.duck
+          return clip
+        })
+    }
     player.currentItem?.audioMix = ReactionComposer.audioMix(
       source: built.sourceAudio, camera: built.cameraAudio, sourceVolume: request.sourceVolume,
-      micVolume: request.micVolume, duck: request.duck, clips: built.clipMap)
+      micVolume: request.micVolume, duck: request.duck, clips: built.clipMap,
+      lanes: lanes, musicDuck: request.musicDuck)
     if player.rate == 0 { redrawPaused() }
     return true
   }
@@ -120,6 +140,11 @@ final class PreviewPlayer: NSObject, FlutterTexture {
     }
     player.play()
     report()
+  }
+
+  /// Silences the preview, for recording a voice-over over it.
+  func setMuted(_ muted: Bool) {
+    player.isMuted = muted
   }
 
   func pause() {
