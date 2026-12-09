@@ -5,6 +5,7 @@ import '../../core/models/export_preset.dart';
 import '../../core/providers.dart';
 import '../../core/services/download_api.dart';
 import '../../core/services/settings_store.dart';
+import 'ai_services_section.dart';
 import 'social_accounts_section.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -133,6 +134,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           const Divider(height: 40),
           const SocialAccountsSection(),
+          const Divider(height: 40),
+          const AiServicesSection(),
           const Divider(height: 40),
           const Text('Recording', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),

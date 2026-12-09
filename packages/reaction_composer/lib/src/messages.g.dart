@@ -883,6 +883,9 @@ class ExportRequest {
     this.cameraAdjust,
     this.cameraCutout,
     this.duck,
+    this.audioClips,
+    this.musicDuck,
+    this.micAudioPath,
   });
 
   String sourcePath;
@@ -933,6 +936,15 @@ class ExportRequest {
 
   DuckSpec? duck;
 
+  /// Sounds laid over the video.
+  List<AudioClipSpec>? audioClips;
+
+  /// When you talk (take clock) and how low the sounds marked duck go then.
+  DuckSpec? musicDuck;
+
+  /// Your voice from this file (on the camera's clock) instead of the camera's own sound.
+  String? micAudioPath;
+
   List<Object?> _toList() {
     return <Object?>[
       sourcePath,
@@ -956,6 +968,9 @@ class ExportRequest {
       cameraAdjust,
       cameraCutout,
       duck,
+      audioClips,
+      musicDuck,
+      micAudioPath,
     ];
   }
 
@@ -986,6 +1001,9 @@ class ExportRequest {
       cameraAdjust: result[18] as AdjustSpec?,
       cameraCutout: result[19] as bool?,
       duck: result[20] as DuckSpec?,
+      audioClips: (result[21] as List<Object?>?)?.cast<AudioClipSpec>(),
+      musicDuck: result[22] as DuckSpec?,
+      micAudioPath: result[23] as String?,
     );
   }
 
@@ -998,7 +1016,7 @@ class ExportRequest {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(sourcePath, other.sourcePath) && _deepEquals(cameraPath, other.cameraPath) && _deepEquals(outputPath, other.outputPath) && _deepEquals(width, other.width) && _deepEquals(height, other.height) && _deepEquals(fps, other.fps) && _deepEquals(panes, other.panes) && _deepEquals(segments, other.segments) && _deepEquals(sourceVolume, other.sourceVolume) && _deepEquals(micVolume, other.micVolume) && _deepEquals(sourceIsImage, other.sourceIsImage) && _deepEquals(clips, other.clips) && _deepEquals(background, other.background) && _deepEquals(sourceZoom, other.sourceZoom) && _deepEquals(cameraZoom, other.cameraZoom) && _deepEquals(overlays, other.overlays) && _deepEquals(captions, other.captions) && _deepEquals(sourceAdjust, other.sourceAdjust) && _deepEquals(cameraAdjust, other.cameraAdjust) && _deepEquals(cameraCutout, other.cameraCutout) && _deepEquals(duck, other.duck);
+    return _deepEquals(sourcePath, other.sourcePath) && _deepEquals(cameraPath, other.cameraPath) && _deepEquals(outputPath, other.outputPath) && _deepEquals(width, other.width) && _deepEquals(height, other.height) && _deepEquals(fps, other.fps) && _deepEquals(panes, other.panes) && _deepEquals(segments, other.segments) && _deepEquals(sourceVolume, other.sourceVolume) && _deepEquals(micVolume, other.micVolume) && _deepEquals(sourceIsImage, other.sourceIsImage) && _deepEquals(clips, other.clips) && _deepEquals(background, other.background) && _deepEquals(sourceZoom, other.sourceZoom) && _deepEquals(cameraZoom, other.cameraZoom) && _deepEquals(overlays, other.overlays) && _deepEquals(captions, other.captions) && _deepEquals(sourceAdjust, other.sourceAdjust) && _deepEquals(cameraAdjust, other.cameraAdjust) && _deepEquals(cameraCutout, other.cameraCutout) && _deepEquals(duck, other.duck) && _deepEquals(audioClips, other.audioClips) && _deepEquals(musicDuck, other.musicDuck) && _deepEquals(micAudioPath, other.micAudioPath);
   }
 
   @override
@@ -1007,7 +1025,153 @@ class ExportRequest {
 
   @override
   String toString() {
-    return 'ExportRequest(sourcePath: $sourcePath, cameraPath: $cameraPath, outputPath: $outputPath, width: $width, height: $height, fps: $fps, panes: $panes, segments: $segments, sourceVolume: $sourceVolume, micVolume: $micVolume, sourceIsImage: $sourceIsImage, clips: $clips, background: $background, sourceZoom: $sourceZoom, cameraZoom: $cameraZoom, overlays: $overlays, captions: $captions, sourceAdjust: $sourceAdjust, cameraAdjust: $cameraAdjust, cameraCutout: $cameraCutout, duck: $duck)';
+    return 'ExportRequest(sourcePath: $sourcePath, cameraPath: $cameraPath, outputPath: $outputPath, width: $width, height: $height, fps: $fps, panes: $panes, segments: $segments, sourceVolume: $sourceVolume, micVolume: $micVolume, sourceIsImage: $sourceIsImage, clips: $clips, background: $background, sourceZoom: $sourceZoom, cameraZoom: $cameraZoom, overlays: $overlays, captions: $captions, sourceAdjust: $sourceAdjust, cameraAdjust: $cameraAdjust, cameraCutout: $cameraCutout, duck: $duck, audioClips: $audioClips, musicDuck: $musicDuck, micAudioPath: $micAudioPath)';
+  }
+}
+
+/// A sound on the finished video's timeline (output clock, seconds): music, a sound effect, a
+/// voice-over or speech. Plays [duration] seconds of the file from [from], starting at [at].
+class AudioClipSpec {
+  AudioClipSpec({
+    required this.path,
+    required this.at,
+    required this.from,
+    required this.duration,
+    required this.volume,
+    required this.fadeIn,
+    required this.fadeOut,
+    required this.duck,
+  });
+
+  String path;
+
+  double at;
+
+  double from;
+
+  double duration;
+
+  /// 0..1
+  double volume;
+
+  double fadeIn;
+
+  double fadeOut;
+
+  /// Lowered while you talk (ExportRequest.musicDuck).
+  bool duck;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      path,
+      at,
+      from,
+      duration,
+      volume,
+      fadeIn,
+      fadeOut,
+      duck,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static AudioClipSpec decode(Object result) {
+    result as List<Object?>;
+    return AudioClipSpec(
+      path: result[0]! as String,
+      at: result[1]! as double,
+      from: result[2]! as double,
+      duration: result[3]! as double,
+      volume: result[4]! as double,
+      fadeIn: result[5]! as double,
+      fadeOut: result[6]! as double,
+      duck: result[7]! as bool,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! AudioClipSpec || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(path, other.path) && _deepEquals(at, other.at) && _deepEquals(from, other.from) && _deepEquals(duration, other.duration) && _deepEquals(volume, other.volume) && _deepEquals(fadeIn, other.fadeIn) && _deepEquals(fadeOut, other.fadeOut) && _deepEquals(duck, other.duck);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'AudioClipSpec(path: $path, at: $at, from: $from, duration: $duration, volume: $volume, fadeIn: $fadeIn, fadeOut: $fadeOut, duck: $duck)';
+  }
+}
+
+/// One of the device's speech voices.
+class VoiceSpec {
+  VoiceSpec({
+    required this.id,
+    required this.name,
+    required this.language,
+    required this.quality,
+  });
+
+  String id;
+
+  String name;
+
+  String language;
+
+  /// 0 novelty (robot, bells...), 1 default, 2 enhanced, 3 premium.
+  int quality;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      id,
+      name,
+      language,
+      quality,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static VoiceSpec decode(Object result) {
+    result as List<Object?>;
+    return VoiceSpec(
+      id: result[0]! as String,
+      name: result[1]! as String,
+      language: result[2]! as String,
+      quality: result[3]! as int,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! VoiceSpec || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(id, other.id) && _deepEquals(name, other.name) && _deepEquals(language, other.language) && _deepEquals(quality, other.quality);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'VoiceSpec(id: $id, name: $name, language: $language, quality: $quality)';
   }
 }
 
@@ -1132,8 +1296,14 @@ class _PigeonCodec extends StandardMessageCodec {
     }    else if (value is ExportRequest) {
       buffer.putUint8(144);
       writeValue(buffer, value.encode());
-    }    else if (value is MediaInfo) {
+    }    else if (value is AudioClipSpec) {
       buffer.putUint8(145);
+      writeValue(buffer, value.encode());
+    }    else if (value is VoiceSpec) {
+      buffer.putUint8(146);
+      writeValue(buffer, value.encode());
+    }    else if (value is MediaInfo) {
+      buffer.putUint8(147);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -1180,6 +1350,10 @@ class _PigeonCodec extends StandardMessageCodec {
       case 144:
         return ExportRequest.decode(readValue(buffer)!);
       case 145:
+        return AudioClipSpec.decode(readValue(buffer)!);
+      case 146:
+        return VoiceSpec.decode(readValue(buffer)!);
+      case 147:
         return MediaInfo.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
@@ -1480,6 +1654,139 @@ class ComposerHostApi {
     )
     ;
     return pigeonVar_replyValue! as bool;
+  }
+
+  /// Writes the sound of the video or audio file at [path] to [outputPath] (.m4a) and returns
+  /// its length in seconds. Errors: no_sound, failed.
+  Future<double> extractAudio(String path, String outputPath) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.extractAudio$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[path, outputPath]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as double;
+  }
+
+  /// Length of the sound in [path], in seconds. Errors: no_sound.
+  Future<double> audioDuration(String path) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.audioDuration$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[path]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as double;
+  }
+
+  /// The device's speech voices, best first.
+  Future<List<VoiceSpec>> speechVoices() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.speechVoices$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return (pigeonVar_replyValue! as List<Object?>).cast<VoiceSpec>();
+  }
+
+  /// Speaks [text] with [voiceId] (null: the device language's default) at [rate] (0.5 slow,
+  /// 1 normal, 1.5 fast) into [outputPath] (.caf) and returns its length in seconds.
+  Future<double> speak(String text, String? voiceId, double rate, String outputPath) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.speak$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[text, voiceId, rate, outputPath]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as double;
+  }
+
+  /// Starts recording the microphone into [outputPath] (.m4a). Errors: not_allowed, failed.
+  Future<void> startVoiceRecording(String outputPath) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.startVoiceRecording$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[outputPath]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  /// Stops recording and returns the recording's length in seconds.
+  Future<double> stopVoiceRecording() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.stopVoiceRecording$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as double;
+  }
+
+  /// Silences the preview (for recording a voice-over over it) or brings its sound back.
+  Future<void> previewSetMuted(int previewId, bool muted) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.previewSetMuted$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[previewId, muted]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
   }
 }
 

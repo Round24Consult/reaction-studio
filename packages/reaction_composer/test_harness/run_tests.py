@@ -16,6 +16,7 @@ ROOT = os.path.dirname(HERE)
 CORE = os.path.join(ROOT, "ios/reaction_composer/Sources/reaction_composer/ComposerCore.swift")
 TRANSCRIBER = os.path.join(ROOT, "ios/reaction_composer/Sources/reaction_composer/Transcriber.swift")
 TEXT = os.path.join(ROOT, "ios/reaction_composer/Sources/reaction_composer/TextRenderer.swift")
+AUDIO = os.path.join(ROOT, "ios/reaction_composer/Sources/reaction_composer/AudioTools.swift")
 BIN = os.path.join(ROOT, "build/composer-harness")
 
 COLORS = {
@@ -167,7 +168,7 @@ def pane(content, x, y, w, h, fill=True, radius=0.0, mirror=False):
 
 def main():
     os.makedirs(os.path.dirname(BIN), exist_ok=True)  # build/ is git-ignored, so absent in CI
-    build = subprocess.run(["swiftc", "-O", CORE, TRANSCRIBER, TEXT, os.path.join(HERE, "main.swift"), "-o", BIN],
+    build = subprocess.run(["swiftc", "-O", CORE, TRANSCRIBER, TEXT, AUDIO, os.path.join(HERE, "main.swift"), "-o", BIN],
                            capture_output=True, text=True)
     if build.returncode != 0:
         sys.exit(f"swiftc failed:\n{build.stderr}")
@@ -452,6 +453,58 @@ def main():
         after = mean_volume(out, 4.6, 5.6)
         check("about 12 dB lower while ducked", 9 < loud - ducked < 15, f"{loud} -> {ducked}")
         check("back up afterwards", abs(after - loud) < 2, f"{loud} vs {after}")
+
+        print("added sounds: a tone laid on the output timeline at 2-4 s")
+        tone = os.path.join(d, "tone.m4a")
+        ffmpeg("-f", "lavfi", "-i", "sine=frequency=1000:duration=10", "-c:a", "aac", tone)
+        quiet = {"sourcePath": src, "cameraPath": cam, "width": 360, "height": 640, "sourceVolume": 0.0,
+                 "micVolume": 0.0, "panes": [pane("source", 0, 0, 1, 1)], "segments": whole}
+        out = export(d, "sound_clip", **quiet,
+                     audioClips=[{"path": tone, "at": 2, "from": 3, "duration": 2}])
+        check("silent before the sound", mean_volume(out, 0.3, 1.7) < -60, str(mean_volume(out, 0.3, 1.7)))
+        check("heard while it plays", mean_volume(out, 2.3, 3.7) > -30, str(mean_volume(out, 2.3, 3.7)))
+        check("silent after it", mean_volume(out, 4.3, 5.7) < -60, str(mean_volume(out, 4.3, 5.7)))
+
+        print("added sounds: overlapping sounds each get a track, and both are heard")
+        out = export(d, "sound_overlap", **quiet,
+                     audioClips=[{"path": tone, "at": 1, "duration": 3, "volume": 0.5},
+                                 {"path": tone, "at": 2, "duration": 3, "volume": 0.5}])
+        one = mean_volume(out, 1.2, 1.8)
+        both = mean_volume(out, 2.2, 3.8)
+        check("louder where they overlap", both - one > 3, f"{one} -> {both}")
+
+        print("added sounds: fade in, and music lowered while you talk (2-4 s)")
+        out = export(d, "sound_duck", **quiet,
+                     audioClips=[{"path": tone, "at": 0, "duration": 6, "fadeIn": 1.0, "duck": True}],
+                     musicDuck={"intervals": [[2, 4]], "level": 0.25})
+        start = mean_volume(out, 0.0, 0.25)
+        loud = mean_volume(out, 1.2, 1.7)
+        ducked = mean_volume(out, 2.4, 3.7)
+        after = mean_volume(out, 4.6, 5.6)
+        check("starts quiet and fades in", loud - start > 10, f"{start} -> {loud}")
+        check("about 12 dB lower while you talk", 9 < loud - ducked < 15, f"{loud} -> {ducked}")
+        check("back up afterwards", abs(after - loud) < 2, f"{loud} vs {after}")
+
+        print("cleaned-up voice: another file's sound replaces the camera's")
+        hush = os.path.join(d, "hush.m4a")
+        ffmpeg("-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "6", "-c:a", "aac", hush)
+        out = export(d, "mic_replaced", sourcePath=src, cameraPath=cam, width=360, height=640, sourceVolume=0.0,
+                     panes=[pane("camera", 0, 0, 1, 1)], segments=whole, micAudioPath=hush)
+        check("the camera's tone is gone", mean_volume(out, 0.5, 5.5) < -60, str(mean_volume(out, 0.5, 5.5)))
+
+        print("taking the sound out of a video")
+        res = subprocess.run([BIN, "extract", src, os.path.join(d, "extracted.m4a")], capture_output=True, text=True)
+        length = float(res.stdout.split()[-1]) if res.returncode == 0 else 0
+        check("the whole 6 s comes out", abs(length - 6) < 0.1, res.stdout + res.stderr)
+
+        print("speaking text with a system voice")
+        res = subprocess.run([BIN, "speak", "Welcome back to the channel.", os.path.join(d, "spoken.caf")],
+                             capture_output=True, text=True)
+        spoken = float(res.stdout.split()[1]) if res.returncode == 0 else 0
+        check("speech is written", spoken > 0.8, res.stdout + res.stderr)
+        if spoken > 0.8:
+            check("and it's audible", mean_volume(os.path.join(d, "spoken.caf"), 0, spoken) > -40,
+                  str(mean_volume(os.path.join(d, "spoken.caf"), 0, spoken)))
 
         print("on-device transcription of a take's sound (macOS 26+, uses `say`)")
         major = int(run(["sw_vers", "-productVersion"]).stdout.split(".")[0])

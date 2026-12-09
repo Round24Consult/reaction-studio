@@ -1,6 +1,7 @@
 import 'package:reaction_composer/reaction_composer.dart';
 
 import 'layout_math.dart';
+import 'models/audio_items.dart';
 import 'models/export_preset.dart';
 import 'models/layout_spec.dart';
 import 'models/overlays.dart';
@@ -41,6 +42,8 @@ ExportRequest buildExportRequest({
   final captions = edit.captions;
   // A photo has no timeline: it is shown for the whole take.
   final segments = sourceSegments(project);
+  final clips = effectiveClips(edit.clips, project.cameraDuration);
+  String abs(String file) => resolve?.call(file) ?? file;
   final panes = computePanes(spec, canvasAspect: aspect.ratio, sourceAspect: project.sourceAspect);
   return ExportRequest(
     sourcePath: sourcePath,
@@ -75,10 +78,7 @@ ExportRequest buildExportRequest({
     sourceVolume: project.sourceVolume,
     micVolume: project.micVolume,
     sourceIsImage: project.sourceIsImage,
-    clips: [
-      for (final c in effectiveClips(project.edit.clips, project.cameraDuration))
-        ClipSpec(camStart: c.start, camEnd: c.end),
-    ],
+    clips: [for (final c in clips) ClipSpec(camStart: c.start, camEnd: c.end)],
     background: BackgroundSpec(
       red: project.edit.background.red,
       green: project.edit.background.green,
@@ -109,7 +109,7 @@ ExportRequest buildExportRequest({
             TextLook.outline => OverlayTextStyle.outline,
           },
           color: o.color,
-          path: o.file.isEmpty ? '' : (resolve?.call(o.file) ?? o.file),
+          path: o.file.isEmpty ? '' : abs(o.file),
         ),
     ],
     captions: captions.show && captions.cues.isNotEmpty
@@ -148,8 +148,36 @@ ExportRequest buildExportRequest({
             );
           }()
         : null,
+    audioClips: [
+      for (final a in edit.audio)
+        for (final piece in audioPieces(a, clips))
+          AudioClipSpec(
+            path: abs(a.file),
+            at: piece.at,
+            from: piece.from,
+            duration: piece.duration,
+            volume: a.volume,
+            fadeIn: piece.fadeIn,
+            fadeOut: piece.fadeOut,
+            duck: a.duck,
+          ),
+    ],
+    musicDuck: captions.hasTranscript && edit.audio.any((a) => a.duck)
+        ? () {
+            final speech = speechIntervals(captions.words);
+            return DuckSpec(
+              starts: [for (final s in speech) s.$1],
+              ends: [for (final s in speech) s.$2],
+              level: kMusicDuckLevel,
+            );
+          }()
+        : null,
+    micAudioPath: edit.voiceFile == null ? null : abs(edit.voiceFile!),
   );
 }
+
+/// How loud music and other background sounds stay while you talk: about 10 dB lower.
+const double kMusicDuckLevel = 0.3;
 
 AdjustSpec? _adjust(Adjust a) => a.isNone
     ? null

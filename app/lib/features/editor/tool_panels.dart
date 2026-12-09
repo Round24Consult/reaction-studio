@@ -384,9 +384,15 @@ class AudioPanel extends StatelessWidget {
     required this.onSync,
     required this.onDuck,
     required this.onDuckLevel,
+    this.onCleanVoice,
+    this.hasElevenLabsKey = false,
   });
 
   final ReactionProject project;
+
+  /// Switches the cleaned-up voice (ElevenLabs) on or off.
+  final ValueChanged<bool>? onCleanVoice;
+  final bool hasElevenLabsKey;
   final ValueChanged<double> onSourceVolume;
   final ValueChanged<double> onMicVolume;
   final ValueChanged<double> onSync;
@@ -414,6 +420,21 @@ class AudioPanel extends StatelessWidget {
           display: '${(project.micVolume * 100).round()}%',
           onChanged: onMicVolume,
         ),
+        if (onCleanVoice != null)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            secondary: hasElevenLabsKey || project.edit.cleanVoiceFile != null
+                ? null
+                : const Tooltip(message: 'Needs an ElevenLabs key', child: Icon(Icons.key_outlined, size: 18)),
+            title: const Text('Clean up my voice'),
+            subtitle: const Text(
+              'Takes background noise and echo out of your mic with ElevenLabs.',
+              style: TextStyle(fontSize: 12),
+            ),
+            value: project.edit.voiceFile != null,
+            onChanged: onCleanVoice,
+          ),
         if (hasVideo) ...[
           SliderRow(
             icon: Icons.sync,

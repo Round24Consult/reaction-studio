@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -12,9 +13,14 @@ import 'package:path/path.dart' as path;
 import 'package:reaction_composer/reaction_composer.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/ai/ai_errors.dart';
+import '../../core/ai/ai_providers.dart';
+import '../../core/ai/ai_services.dart';
+import '../../core/auto_cut.dart';
 import '../../core/edit_history.dart';
 import '../../core/export_builder.dart';
 import '../../core/layout_math.dart';
+import '../../core/models/audio_items.dart';
 import '../../core/models/export_preset.dart';
 import '../../core/models/layout_spec.dart';
 import '../../core/models/overlays.dart';
@@ -30,10 +36,11 @@ import '../export/result_screen.dart';
 import '../studio/widgets/reaction_canvas.dart';
 import 'editor_timeline.dart';
 import 'overlay_layer.dart';
+import 'sound_tools.dart';
 import 'tool_panels.dart';
 import 'zoom_layer.dart';
 
-enum EditorTool { none, layout, zoom, background, audio, captions, adjust, overlay, video }
+enum EditorTool { none, layout, zoom, background, audio, captions, adjust, overlay, video, autoCut, sound }
 
 /// Edits a take after recording: a live preview drawn by the export engine, a timeline to
 /// split, trim and delete, and tools for the layout, zoom, background and sound. Then exports.
@@ -62,6 +69,15 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   PaneKind _adjustTarget = PaneKind.source;
   int? _selectedClip;
   String? _selectedOverlay;
+  String? _selectedSound;
+  AutoCutOptions _autoCut = const AutoCutOptions();
+
+  // A voice-over being recorded: where it started (output clock) and when.
+  bool _recordingVoice = false;
+  String? _voiceFile;
+  double _voiceStart = 0;
+  DateTime _voiceStartedAt = DateTime(0);
+  Timer? _voiceTicker;
 
   /// Take time inside the selected stretch of the video's strip.
   double? _videoSelection;
@@ -124,6 +140,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
 
   @override
   void dispose() {
+    _voiceTicker?.cancel();
+    if (_recordingVoice) unawaited(_composer.stopVoiceRecording());
     _saveDebounce?.cancel();
     final project = _project;
     if (project != null && _dirty) _library.upsertProject(project);
@@ -165,6 +183,17 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     );
   }
 
+  /// Added sounds are composition tracks: moving one, or changing its file, needs a reload
+  /// (volume, fades and ducking don't).
+  static String _soundTiming(ReactionProject p) {
+    final clips = effectiveClips(p.edit.clips, p.cameraDuration);
+    return [
+      for (final a in p.edit.audio)
+        '${a.file}:${audioPieces(a, clips).map((x) => '${x.at},${x.from},${x.duration}').join('/')}',
+      'voice=${p.edit.voiceFile}',
+    ].join(';');
+  }
+
   /// Video overlays become composition tracks, so changing one needs a reload.
   static String _videoOverlays(ReactionProject p) => [
     for (final o in p.edit.overlays)
@@ -186,7 +215,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         prev.syncOffset != next.syncOffset ||
         !listEquals(prev.edit.clips, next.edit.clips) ||
         !listEquals(prev.edit.sourceTiming, next.edit.sourceTiming) ||
-        _videoOverlays(prev) != _videoOverlays(next);
+        _videoOverlays(prev) != _videoOverlays(next) ||
+        _soundTiming(prev) != _soundTiming(next);
     var position = _position;
     if (rebuild) {
       final take = takeTime ?? outputToTake(effectiveClips(prev.edit.clips, prev.cameraDuration), _position);
@@ -292,6 +322,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       _selectedOverlay = null;
       if (_tool == EditorTool.overlay) _tool = EditorTool.none;
     }
+    if (next.edit.sound(_selectedSound) == null) {
+      _selectedSound = null;
+      if (_tool == EditorTool.sound) _tool = EditorTool.none;
+    }
     _apply(next);
   }
 
@@ -383,6 +417,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       _selectedClip = null;
       _videoSelection = null;
       if (tool != EditorTool.overlay) _selectedOverlay = null;
+      if (tool != EditorTool.sound) _selectedSound = null;
       if (_spec.type == LayoutType.cameraOnly) {
         _zoomTarget = PaneKind.camera;
         _adjustTarget = PaneKind.camera;
@@ -395,6 +430,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   void _selectOverlay(String? id) {
     setState(() {
       _selectedOverlay = id;
+      _selectedSound = null;
       _selectedClip = null;
       _videoSelection = null;
       _tool = id == null ? EditorTool.none : EditorTool.overlay;
@@ -642,7 +678,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
 
   // MARK: Captions
 
-  Future<void> _transcribe() async {
+  /// Finds the words you say and their times. [showCaptions]: turn captions on as well
+  /// (AutoCut and ducking only need the times).
+  Future<void> _transcribe({bool showCaptions = true}) async {
     setState(() => _transcribing = true);
     try {
       final paths = ref.read(appPathsProvider);
@@ -655,7 +693,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         _snack('No speech was heard in this take.');
         return;
       }
-      final captions = _p.edit.captions.copyWith(words: words, cues: buildCues(words), show: true);
+      final captions = _p.edit.captions.copyWith(
+        words: words,
+        cues: buildCues(words),
+        show: showCaptions || (_p.edit.captions.show && _p.edit.captions.hasTranscript),
+      );
       _change(_p.copyWith(edit: _p.edit.copyWith(captions: captions)));
     } on PlatformException catch (e) {
       _snack(e.message ?? 'Transcription failed.');
@@ -679,6 +721,370 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     );
     if (cues == null || !mounted) return;
     _setCaptions(_p.edit.captions.copyWith(cues: cues));
+  }
+
+  // MARK: AutoCut
+
+  AutoCutResult? _autoCutResult(ReactionProject p) {
+    final words = p.edit.captions.words;
+    if (words.isEmpty) return null;
+    return autoCut(words, p.edit.clips, p.cameraDuration, _autoCut);
+  }
+
+  void _applyAutoCut() {
+    final r = _autoCutResult(_p);
+    if (r == null || !r.changes) return;
+    _change(_p.copyWith(edit: _p.edit.copyWith(clips: r.clips)), takeTime: r.clips.first.start);
+    setState(() {
+      _tool = EditorTool.none;
+      _selectedClip = null;
+    });
+    _snack('Cut ${formatDuration(r.secondsSaved)} of pauses and slips. Undo brings them back.');
+  }
+
+  // MARK: Sounds
+
+  String get _soundsDir => path.join(ref.read(appPathsProvider).projectDir(_p.id), 'sounds');
+
+  String _newSoundPath(String ext) => path.join(_soundsDir, '${const Uuid().v4()}$ext');
+
+  /// Adds a sound file at the playhead (take clock for effects, else the finished video's).
+  Future<void> _addSoundFile(String file, AudioKind kind, String name, {double? duration}) async {
+    final length = duration ?? await _composer.audioDuration(file);
+    if (!mounted) return;
+    final clips = _clips;
+    final total = outputDuration(clips);
+    final music = kind == AudioKind.music;
+    // At the playhead, moved earlier when the playhead is near the end so the sound is heard.
+    // Music starts from the top then, filling the video.
+    var at = _position;
+    if (music && total - at < 3) at = 0;
+    if (!music && total - at < math.min(length, 1)) at = math.max(0, total - length);
+    final start = kind == AudioKind.effect ? outputToTake(clips, at) : at;
+    // Music fills the rest of the video, looping; other sounds play once.
+    final playFor = music ? math.max(AudioItem.minDuration, total - at) : length;
+    final item = AudioItem.added(
+      id: const Uuid().v4(),
+      kind: kind,
+      file: ref.read(appPathsProvider).rel(file),
+      name: name,
+      start: start,
+      fileDuration: length,
+      duration: playFor,
+    );
+    _change(_p.copyWith(edit: _p.edit.copyWith(audio: [..._p.edit.audio, item])));
+    _selectSound(item.id);
+  }
+
+  void _selectSound(String? id) {
+    setState(() {
+      _selectedSound = id;
+      _selectedOverlay = null;
+      _selectedClip = null;
+      _videoSelection = null;
+      _tool = id == null ? EditorTool.none : EditorTool.sound;
+    });
+  }
+
+  void _setSound(AudioItem item, {String? group}) =>
+      _change(_p.copyWith(edit: _p.edit.withSound(item)), group: group);
+
+  void _deleteSound(String id) {
+    _change(_p.copyWith(edit: _p.edit.copyWith(audio: [for (final a in _p.edit.audio) if (a.id != id) a])));
+    _selectSound(null);
+  }
+
+  /// The playhead on the sound's own clock.
+  double _soundClock(AudioItem item) => item.followsCuts ? _takePosition : _position;
+
+  void _soundStartHere(AudioItem item) {
+    final t = _soundClock(item);
+    // Keeps its end where it was when it can; otherwise moves the whole sound.
+    final end = item.end;
+    if (end - t >= AudioItem.minDuration && t >= item.start) {
+      final cut = t - item.start;
+      final into = item.trimStart + cut;
+      _setSound(item.copyWith(start: t, duration: end - t, trimStart: item.loop ? into % item.fileDuration : into));
+    } else {
+      _setSound(item.copyWith(start: t));
+    }
+  }
+
+  void _soundEndHere(AudioItem item) {
+    final t = _soundClock(item);
+    if (t - item.start < AudioItem.minDuration) {
+      _snack('Move the playhead after where it starts.');
+      return;
+    }
+    final longest = item.loop ? double.infinity : item.available;
+    _setSound(item.copyWith(duration: math.min(t - item.start, longest)));
+  }
+
+  Future<void> _openSounds() async {
+    final action = await showModalBottomSheet<SoundAction>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => const FractionallySizedBox(heightFactor: 0.75, child: SoundMenu()),
+    );
+    if (action == null || !mounted) return;
+    try {
+      switch (action) {
+        case SoundAction.effects:
+          await _addFromLibrary(AudioKind.effect);
+        case SoundAction.music:
+          await _addFromLibrary(AudioKind.music);
+        case SoundAction.record:
+          await _startVoiceover();
+        case SoundAction.fromVideo:
+          await _soundFromVideo();
+        case SoundAction.fromFiles:
+          await _soundFromFiles();
+        case SoundAction.speech:
+          await _addSpeech();
+        case SoundAction.naturalVoice:
+          await _addNaturalVoice();
+        case SoundAction.generateEffect:
+          await _generateEffect();
+        case SoundAction.generateMusic:
+          await _generateMusic();
+      }
+    } on PlatformException catch (e) {
+      _snack(e.message ?? 'That sound could not be added.');
+    } on AiException catch (e) {
+      _snack(e.message);
+    } on FileSystemException {
+      _snack('That sound could not be saved.');
+    }
+  }
+
+  Future<void> _addFromLibrary(AudioKind kind) async {
+    final pick = await showModalBottomSheet<LibrarySound>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => FractionallySizedBox(heightFactor: 0.7, child: LibraryPicker(kind: kind)),
+    );
+    if (pick == null || !mounted) return;
+    // App sounds are copied into the project once, so the engine can read them as files.
+    final out = path.join(_soundsDir, pick.asset);
+    if (!File(out).existsSync()) {
+      final data = await rootBundle.load(pick.assetPath);
+      await Directory(_soundsDir).create(recursive: true);
+      await File(out).writeAsBytes(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes), flush: true);
+    }
+    await _addSoundFile(out, kind, pick.name);
+  }
+
+  Future<void> _soundFromVideo() async {
+    final picked = await ImagePicker().pickVideo(source: ImageSource.gallery);
+    if (picked == null || !mounted) return;
+    final out = _newSoundPath('.m4a');
+    final length = await withBusy(context, 'Taking out the sound…', () => _composer.extractAudio(picked.path, out));
+    if (length == null || !mounted) return;
+    await _addSoundFile(out, AudioKind.extracted, path.basenameWithoutExtension(picked.name), duration: length);
+  }
+
+  Future<void> _soundFromFiles() async {
+    final file = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'Audio', uniformTypeIdentifiers: ['public.audio']),
+      ],
+    );
+    if (file == null || !mounted) return;
+    await Directory(_soundsDir).create(recursive: true);
+    final out = _newSoundPath(path.extension(file.name).toLowerCase());
+    await File(out).writeAsBytes(await file.readAsBytes(), flush: true);
+    await _addSoundFile(out, AudioKind.music, path.basenameWithoutExtension(file.name));
+  }
+
+  Future<void> _addSpeech() async {
+    final voices = await _composer.speechVoices();
+    if (!mounted) return;
+    final req = await showModalBottomSheet<(String, String?, double)>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => SpeechSheet(voices: voices),
+    );
+    if (req == null || !mounted) return;
+    final out = _newSoundPath('.caf');
+    final length = await withBusy(
+      context,
+      'Speaking…',
+      () => _composer.speak(req.$1, out, voiceId: req.$2, rate: req.$3),
+    );
+    if (length == null || !mounted) return;
+    await _addSoundFile(out, AudioKind.speech, _shortName(req.$1), duration: length);
+  }
+
+  static String _shortName(String text) => text.length <= 24 ? text : '${text.substring(0, 23)}…';
+
+  Future<void> _addNaturalVoice() async {
+    final key = await keyFor(context, ref, AiService.elevenLabs, 'Natural voice');
+    if (key == null || !mounted) return;
+    final req = await showModalBottomSheet<(String, String, String)>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => NaturalVoiceSheet(apiKey: key),
+    );
+    if (req == null || !mounted) return;
+    final out = _newSoundPath('.mp3');
+    final client = ref.read(elevenLabsProvider);
+    await withBusy(context, 'Making the voice…', () => client.speak(key, voiceId: req.$2, text: req.$1, outPath: out));
+    if (!mounted) return;
+    await _addSoundFile(out, AudioKind.speech, '${req.$3}: ${_shortName(req.$1)}');
+  }
+
+  Future<void> _generateEffect() async {
+    final key = await keyFor(context, ref, AiService.elevenLabs, 'Sound effect from words');
+    if (key == null || !mounted) return;
+    final req = await showModalBottomSheet<(String, double?)>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => const PromptSheet(
+        title: 'Sound effect from words',
+        hint: 'Describe the sound',
+        suggestions: ['Crowd gasps', 'Studio audience laughing', 'Record scratch', 'Applause', 'Dramatic drum hit'],
+        lengths: [null, 1, 2, 4, 8],
+        initialLength: null,
+      ),
+    );
+    if (req == null || !mounted) return;
+    final out = _newSoundPath('.mp3');
+    final client = ref.read(elevenLabsProvider);
+    await withBusy(
+      context,
+      'Making the sound…',
+      () => client.soundEffect(key, prompt: req.$1, seconds: req.$2, outPath: out),
+    );
+    if (!mounted) return;
+    await _addSoundFile(out, AudioKind.effect, _shortName(req.$1));
+  }
+
+  Future<void> _generateMusic() async {
+    final key = await keyFor(context, ref, AiService.elevenLabs, 'Music from words');
+    if (key == null || !mounted) return;
+    final remaining = outputDuration(_clips) - _position;
+    final fit = remaining.clamp(10.0, 300.0).roundToDouble();
+    final req = await showModalBottomSheet<(String, double?)>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => PromptSheet(
+        title: 'Music from words',
+        hint: 'Describe the music',
+        suggestions: const [
+          'Chill lo-fi beat, warm and relaxed',
+          'Upbeat pop, bright and fun',
+          'Tense cinematic suspense',
+          'Funny bouncy cartoon music',
+          'Calm acoustic guitar',
+        ],
+        lengths: [fit, 15, 30, 60],
+        initialLength: fit,
+      ),
+    );
+    if (req == null || !mounted) return;
+    final out = _newSoundPath('.mp3');
+    final client = ref.read(elevenLabsProvider);
+    await withBusy(
+      context,
+      'Composing… this can take a minute.',
+      () => client.music(key, prompt: req.$1, seconds: req.$2 ?? fit, outPath: out),
+    );
+    if (!mounted) return;
+    await _addSoundFile(out, AudioKind.music, _shortName(req.$1));
+  }
+
+  // MARK: Voice-over
+
+  Future<void> _startVoiceover() async {
+    final id = _previewId;
+    if (id == null) return;
+    final total = outputDuration(_clips);
+    if (total - _position < 0.5) await _composer.previewSeek(id, 0).then((_) => setState(() => _position = 0));
+    await _composer.previewPause(id);
+    final out = _newSoundPath('.m4a');
+    await _composer.startVoiceRecording(out);
+    await _composer.previewSetMuted(id, true);
+    await _composer.previewPlay(id);
+    setState(() {
+      _recordingVoice = true;
+      _voiceFile = out;
+      _voiceStart = _position;
+      _voiceStartedAt = DateTime.now();
+      _tool = EditorTool.none;
+      _selectedClip = null;
+      _selectedOverlay = null;
+      _selectedSound = null;
+      _videoSelection = null;
+    });
+    _voiceTicker = Timer.periodic(const Duration(milliseconds: 250), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  Future<void> _stopVoiceover() async {
+    final id = _previewId;
+    _voiceTicker?.cancel();
+    final length = await _composer.stopVoiceRecording();
+    if (id != null) {
+      await _composer.previewPause(id);
+      await _composer.previewSetMuted(id, false);
+    }
+    final file = _voiceFile;
+    setState(() {
+      _recordingVoice = false;
+      _voiceFile = null;
+    });
+    if (file == null || length < 0.3 || !File(file).existsSync()) {
+      _snack('Nothing was recorded.');
+      return;
+    }
+    final item = AudioItem.added(
+      id: const Uuid().v4(),
+      kind: AudioKind.voiceover,
+      file: ref.read(appPathsProvider).rel(file),
+      name: 'Voice-over',
+      start: _voiceStart,
+      fileDuration: length,
+    );
+    _change(_p.copyWith(edit: _p.edit.copyWith(audio: [..._p.edit.audio, item])));
+    _selectSound(item.id);
+  }
+
+  // MARK: Clean voice (ElevenLabs)
+
+  Future<void> _setCleanVoice(bool on) async {
+    final edit = _p.edit;
+    if (!on || edit.cleanVoiceFile != null && File(ref.read(appPathsProvider).abs(edit.cleanVoiceFile!)).existsSync()) {
+      _change(_p.copyWith(edit: edit.withCleanVoice(edit.cleanVoiceFile, on: on)));
+      return;
+    }
+    final key = await keyFor(context, ref, AiService.elevenLabs, 'Clean up my voice');
+    if (key == null || !mounted) return;
+    final paths = ref.read(appPathsProvider);
+    final dir = paths.projectDir(_p.id);
+    final client = ref.read(elevenLabsProvider);
+    try {
+      final written = await withBusy(context, 'Cleaning up your voice…', () async {
+        final raw = path.join(dir, 'voice_raw.m4a');
+        await _composer.extractAudio(paths.abs(_p.cameraFile), raw);
+        final out = await client.isolateVoice(key, inPath: raw, outPath: path.join(dir, 'voice_clean.mp3'));
+        await File(raw).delete().catchError((_) => File(raw));
+        return out;
+      });
+      if (written == null || !mounted) return;
+      _change(_p.copyWith(edit: _p.edit.withCleanVoice(paths.rel(written), on: true)));
+      _snack('Your voice is cleaned up. Switch it off to hear the original.');
+    } on AiException catch (e) {
+      _snack(e.message);
+    } on PlatformException catch (e) {
+      _snack(e.message ?? "Your voice couldn't be cleaned up.");
+    }
   }
 
   // MARK: Thumbnails
@@ -798,6 +1204,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   Widget build(BuildContext context) {
     final project = _project;
     return Scaffold(
+      // Text is typed in sheets and dialogs, which move above the keyboard themselves; the
+      // preview and timeline stay put.
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(
         title: Text(project?.sourceTitle ?? 'Edit', overflow: TextOverflow.ellipsis),
         actions: project == null
@@ -901,6 +1310,13 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             onSelectOverlay: _selectOverlay,
             onSelectVideo: project.sourceIsImage ? null : _selectVideo,
             videoHighlights: _videoHighlights(project, clips),
+            sounds: [
+              for (final a in project.edit.audio)
+                if (audioSpan(a, clips) case final span?)
+                  TimelineSound(a.id, span.$1, span.$2, a.name, a.kind),
+            ],
+            selectedSound: _selectedSound,
+            onSelectSound: _selectSound,
           ),
           const SizedBox(height: 4),
           _bottom(project),
@@ -1012,6 +1428,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             onSync: (v) => _change(_p.copyWith(syncOffset: v), group: 'sync'),
             onDuck: (v) => _setCaptions(_p.edit.captions.copyWith(duck: v)),
             onDuckLevel: (v) => _setCaptions(_p.edit.captions.copyWith(duckLevel: v), group: 'duckLevel'),
+            onCleanVoice: _setCleanVoice,
+            hasElevenLabsKey: ref.watch(aiKeysProvider).value?.containsKey(AiService.elevenLabs) ?? false,
           ),
         );
       case EditorTool.captions:
@@ -1078,7 +1496,65 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             onReset: () => _change(_p.copyWith(edit: _p.edit.withSourceTiming(null))),
           ),
         );
+      case EditorTool.autoCut:
+        return ToolPanel(
+          title: 'AutoCut',
+          onDone: () => _openTool(EditorTool.none),
+          child: AutoCutPanel(
+            hasTranscript: project.edit.captions.hasTranscript,
+            transcribing: _transcribing,
+            options: _autoCut,
+            result: _autoCutResult(project),
+            durationBefore: outputDuration(_clips),
+            onOptions: (o) => setState(() => _autoCut = o),
+            onTranscribe: () => _transcribe(showCaptions: false),
+            onApply: _applyAutoCut,
+          ),
+        );
+      case EditorTool.sound:
+        final item = project.edit.sound(_selectedSound);
+        if (item == null) return const SizedBox(height: 72);
+        return ToolPanel(
+          title: switch (item.kind) {
+            AudioKind.music => 'Music',
+            AudioKind.effect => 'Sound effect',
+            AudioKind.voiceover => 'Voice-over',
+            AudioKind.speech => 'Speech',
+            AudioKind.extracted => 'Sound',
+          },
+          onDone: () => _selectSound(null),
+          child: SoundPanel(
+            item: item,
+            hasTranscript: project.edit.captions.hasTranscript,
+            onChanged: (a, {group}) => _setSound(a, group: group),
+            onStartHere: () => _soundStartHere(item),
+            onEndHere: () => _soundEndHere(item),
+            onDelete: () => _deleteSound(item.id),
+            onFindSpeech: () => _transcribe(showCaptions: false),
+          ),
+        );
       case EditorTool.none:
+        if (_recordingVoice) {
+          final elapsed = DateTime.now().difference(_voiceStartedAt).inMilliseconds / 1000;
+          return SizedBox(
+            height: 72,
+            child: Row(
+              children: [
+                const SizedBox(width: 16),
+                const Icon(Icons.fiber_manual_record, color: Colors.redAccent),
+                const SizedBox(width: 8),
+                Text('Recording ${formatDuration(elapsed)}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                const Spacer(),
+                FilledButton.icon(
+                  onPressed: _stopVoiceover,
+                  icon: const Icon(Icons.stop),
+                  label: const Text('Stop'),
+                ),
+                const SizedBox(width: 16),
+              ],
+            ),
+          );
+        }
         if (_videoSelection != null && !project.sourceIsImage) {
           final piece = baseTiming(project)[_selectedPiece];
           return ToolBar(
@@ -1104,6 +1580,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                 ]
               : [
                   ToolItem(Icons.content_cut, 'Split', _split),
+                  ToolItem(Icons.auto_fix_high, 'AutoCut', () => _openTool(EditorTool.autoCut)),
+                  ToolItem(Icons.library_music_outlined, 'Sounds', _openSounds),
                   ToolItem(Icons.dashboard_outlined, 'Layout', () => _openTool(EditorTool.layout)),
                   if (!project.sourceIsImage)
                     ToolItem(Icons.video_settings, 'Video', () => _openTool(EditorTool.video)),

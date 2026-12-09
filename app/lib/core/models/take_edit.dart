@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'audio_items.dart';
 import 'overlays.dart';
 import 'segment.dart';
 
@@ -230,7 +231,22 @@ class TakeEdit {
     this.cameraAdjust = Adjust.none,
     this.cameraCutout = false,
     this.sourceTiming,
+    this.audio = const [],
+    this.cleanVoiceFile,
+    this.cleanVoice = false,
   });
+
+  /// Sounds added over the take.
+  final List<AudioItem> audio;
+
+  /// Your voice with the background noise taken out (relative path), once made.
+  final String? cleanVoiceFile;
+
+  /// Use [cleanVoiceFile] instead of the camera's own sound.
+  final bool cleanVoice;
+
+  /// The camera sound to use: the cleaned-up voice when it's on and made.
+  String? get voiceFile => cleanVoice ? cleanVoiceFile : null;
 
   /// When the video plays and holds, if you changed it (take clock, before the sync offset).
   /// Null: as recorded.
@@ -261,6 +277,8 @@ class TakeEdit {
     Adjust? sourceAdjust,
     Adjust? cameraAdjust,
     bool? cameraCutout,
+    List<AudioItem>? audio,
+    bool? cleanVoice,
   }) => TakeEdit(
     clips: clips ?? this.clips,
     sourceZoom: sourceZoom ?? this.sourceZoom,
@@ -272,21 +290,45 @@ class TakeEdit {
     cameraAdjust: cameraAdjust ?? this.cameraAdjust,
     cameraCutout: cameraCutout ?? this.cameraCutout,
     sourceTiming: sourceTiming,
+    audio: audio ?? this.audio,
+    cleanVoiceFile: cleanVoiceFile,
+    cleanVoice: cleanVoice ?? this.cleanVoice,
   );
 
   /// The same edit with the video's timing changed; null goes back to the recording.
-  TakeEdit withSourceTiming(List<Segment>? timing) => TakeEdit(
-    clips: clips,
-    sourceZoom: sourceZoom,
-    cameraZoom: cameraZoom,
-    background: background,
-    overlays: overlays,
-    captions: captions,
-    sourceAdjust: sourceAdjust,
-    cameraAdjust: cameraAdjust,
-    cameraCutout: cameraCutout,
-    sourceTiming: timing,
-  );
+  TakeEdit withSourceTiming(List<Segment>? timing) => _with(sourceTiming: () => timing);
+
+  /// The same edit with a cleaned-up voice file (null: none) switched on or off.
+  TakeEdit withCleanVoice(String? file, {required bool on}) =>
+      _with(cleanVoiceFile: () => file, cleanVoice: on && file != null);
+
+  TakeEdit _with({List<Segment>? Function()? sourceTiming, String? Function()? cleanVoiceFile, bool? cleanVoice}) =>
+      TakeEdit(
+        clips: clips,
+        sourceZoom: sourceZoom,
+        cameraZoom: cameraZoom,
+        background: background,
+        overlays: overlays,
+        captions: captions,
+        sourceAdjust: sourceAdjust,
+        cameraAdjust: cameraAdjust,
+        cameraCutout: cameraCutout,
+        sourceTiming: sourceTiming == null ? this.sourceTiming : sourceTiming(),
+        audio: audio,
+        cleanVoiceFile: cleanVoiceFile == null ? this.cleanVoiceFile : cleanVoiceFile(),
+        cleanVoice: cleanVoice ?? this.cleanVoice,
+      );
+
+  /// The added sound with [id], or null.
+  AudioItem? sound(String? id) {
+    for (final a in audio) {
+      if (a.id == id) return a;
+    }
+    return null;
+  }
+
+  /// Replaces the added sound with the same id.
+  TakeEdit withSound(AudioItem item) => copyWith(audio: [for (final a in audio) a.id == item.id ? item : a]);
 
   /// The overlay with [id], or null.
   OverlayItem? overlay(String? id) {
@@ -311,6 +353,9 @@ class TakeEdit {
     'cameraAdjust': cameraAdjust.toJson(),
     'cameraCutout': cameraCutout,
     if (sourceTiming != null) 'sourceTiming': [for (final s in sourceTiming!) s.toJson()],
+    if (audio.isNotEmpty) 'audio': [for (final a in audio) a.toJson()],
+    if (cleanVoiceFile != null) 'cleanVoiceFile': cleanVoiceFile,
+    if (cleanVoice) 'cleanVoice': cleanVoice,
   };
 
   factory TakeEdit.fromJson(Map<String, dynamic>? j) => j == null
@@ -330,6 +375,9 @@ class TakeEdit {
           sourceTiming: (j['sourceTiming'] as List?)
               ?.map((s) => Segment.fromJson(s as Map<String, dynamic>))
               .toList(),
+          audio: [for (final a in j['audio'] as List? ?? const []) AudioItem.fromJson(a as Map<String, dynamic>)],
+          cleanVoiceFile: j['cleanVoiceFile'] as String?,
+          cleanVoice: j['cleanVoice'] as bool? ?? false,
         );
 
   @override
@@ -342,10 +390,16 @@ class TakeEdit {
         other.sourceAdjust != sourceAdjust ||
         other.cameraAdjust != cameraAdjust ||
         other.cameraCutout != cameraCutout ||
+        other.cleanVoiceFile != cleanVoiceFile ||
+        other.cleanVoice != cleanVoice ||
         !_sameTiming(other.sourceTiming, sourceTiming) ||
         other.clips.length != clips.length ||
-        other.overlays.length != overlays.length) {
+        other.overlays.length != overlays.length ||
+        other.audio.length != audio.length) {
       return false;
+    }
+    for (var i = 0; i < audio.length; i++) {
+      if (other.audio[i] != audio[i]) return false;
     }
     for (var i = 0; i < clips.length; i++) {
       if (other.clips[i] != clips[i]) return false;
@@ -368,6 +422,9 @@ class TakeEdit {
     cameraAdjust,
     cameraCutout,
     sourceTiming == null ? null : Object.hashAll(sourceTiming!),
+    Object.hashAll(audio),
+    cleanVoiceFile,
+    cleanVoice,
   );
 
   static bool _sameTiming(List<Segment>? a, List<Segment>? b) {

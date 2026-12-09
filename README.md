@@ -49,6 +49,15 @@ Export the result for TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook
 - **Cut yourself out.** Remove your background so only you stay in the camera window; in the
   bubble layout you appear right over the video.
 - **Lower the video while you talk.** Uses the times you speak from your captions.
+- **AutoCut.** Listens to your take on the iPhone and cuts the long pauses, "um"s and repeated
+  words in one tap. You see how much shorter it gets first, and Undo brings it all back.
+- **Sounds.** Sound effects (whoosh, pop, ding, boom, sad trombone and more) and music beds that
+  come with the app, a voice-over recorded over the video, text read by the iPhone's voices, the
+  sound of another video, or your own audio file. Music loops and dips while you talk.
+- **AI tools with your own key (optional).** Add an ElevenLabs API key in Settings → AI services
+  for lifelike voices, sound effects and music from a description, and cleaning background noise
+  out of your voice. Tools that need a key say so and stay off until it's added; keys stay in the
+  iPhone's Keychain.
 - **One take, every platform.** Export the same take as 9:16, 16:9, 1:1 and 4:5 in 1080p H.264.
 - **React to photos too.** Import a picture (JPEG, HEIC, PNG and more) from Photos or Files. It
   stays on screen for the whole take, and the sound is just your mic.
@@ -181,9 +190,9 @@ To run it on a server with Docker and HTTPS instead, see [docs/self-hosting.md](
 4. Tap the red button. After 3-2-1 the video starts. Tap the video to pause it and talk. (A photo
    just stays on screen.)
 5. Tap stop. In the editor, split, trim and delete parts on the timeline (tap the video's strip
-   to pause, skip or speed up just the video), and use **Layout**, **Video**, **Captions**,
-   **Text**, **Media**, **Zoom**, **Adjust**, **Background** and **Audio** to finish it. Then tap
-   **Export**.
+   to pause, skip or speed up just the video), and use **AutoCut**, **Sounds**, **Layout**,
+   **Video**, **Captions**, **Text**, **Media**, **Zoom**, **Adjust**, **Background** and **Audio**
+   to finish it. Then tap **Export**.
 6. **Save to Photos** or **Share** it to the app you post with.
 
 ## Project layout
@@ -224,7 +233,7 @@ Integration tests run on an iOS simulator:
 cd app
 flutter test integration_test/export_pipeline_test.dart -d <simulator> --dart-define=FIXTURE_DIR=<dir>
 # the editor: preview, play, scrub, split, delete, trim, background, zoom, undo, captions, text,
-# colour, ducking, cut-out, export
+# colour, ducking, cut-out, sounds, AutoCut, export
 flutter test integration_test/editor_flow_test.dart -d <simulator> --dart-define=FIXTURE_DIR=<dir2>
 flutter test integration_test/download_flow_test.dart -d <simulator> \
   --dart-define=SERVER_URL=http://127.0.0.1:8787 --dart-define=TOKEN=<token>

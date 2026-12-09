@@ -16,6 +16,7 @@ import 'package:go_router/go_router.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:reaction_composer/reaction_composer.dart';
 import 'package:reaction_studio/app/theme.dart';
+import 'package:reaction_studio/core/models/audio_items.dart';
 import 'package:reaction_studio/core/models/export_preset.dart';
 import 'package:reaction_studio/core/models/overlays.dart';
 import 'package:reaction_studio/core/models/reaction_project.dart';
@@ -255,6 +256,73 @@ void main() {
     await tester.tap(find.byTooltip('Redo'));
     await pause(tester, 1200);
     expect((await saved()).edit.sourceZoom.isEmpty, isFalse, reason: 'redo');
+    await tester.tap(find.byTooltip('Done'));
+    await pause(tester, 300);
+
+    // Sounds: a sound effect and music from the app's library, then text read aloud.
+    Future<void> addFromLibrary(String menu, String name) async {
+      await tapTool(tester, 'Sounds');
+      await tester.tap(find.text(menu));
+      await pause(tester, 800);
+      await tester.tap(find.descendant(of: find.widgetWithText(ListTile, name), matching: find.text('Add')));
+      await pause(tester, 1500);
+    }
+
+    await addFromLibrary('Sound effects', 'Pop');
+    await pumpUntil(tester, () => find.text('Sound effect').evaluate().isNotEmpty, reason: 'sound panel');
+    await pause(tester, 900);
+    var audio = (await saved()).edit.audio;
+    expect(audio.single.kind, AudioKind.effect);
+    expect(audio.single.name, 'Pop');
+    expect(File(paths.abs(audio.single.file)).existsSync(), isTrue, reason: 'the app sound was copied into the project');
+    await tester.tap(find.byTooltip('Done'));
+    await pause(tester, 300);
+
+    await addFromLibrary('Music', 'Lo-fi chill');
+    await pumpUntil(tester, () => find.text('Music').evaluate().isNotEmpty, reason: 'music panel');
+    await pause(tester, 900);
+    audio = (await saved()).edit.audio;
+    final music = audio.firstWhere((a) => a.kind == AudioKind.music);
+    expect((music.loop, music.duck, music.volume < 0.5), (true, true, true));
+    // ignore: avoid_print
+    print('STEP sounds added: ${audio.map((a) => '${a.name} ${a.start.toStringAsFixed(1)}+${a.duration.toStringAsFixed(1)}').join(', ')}');
+    await pause(tester, 2500); // screenshot: the sounds on the timeline
+    await tester.tap(find.byTooltip('Done'));
+    await pause(tester, 300);
+
+    // A paid tool without its key says so, and stays off.
+    await tapTool(tester, 'Sounds');
+    await tester.tap(find.text('Natural voice'));
+    await pause(tester, 800);
+    expect(find.text('Natural voice needs your ElevenLabs API key'), findsOneWidget);
+    await pause(tester, 1500); // screenshot: the key prompt
+    await tester.tap(find.text('Not now'));
+    await pause(tester, 500);
+    expect((await saved()).edit.audio, hasLength(2));
+
+    // Text to speech with the iPhone's voices (the simulator may have none that can write).
+    await tapTool(tester, 'Sounds');
+    await tester.tap(find.text('Text to speech'));
+    await pause(tester, 800);
+    await tester.enterText(find.byType(TextField), 'Watch this part closely.');
+    await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+    await pumpUntil(
+      tester,
+      () => find.text('Speech').evaluate().isNotEmpty || find.byType(SnackBar).evaluate().isNotEmpty,
+      timeout: const Duration(seconds: 30),
+      reason: 'speech added or refused',
+    );
+    final spoke = find.text('Speech').evaluate().isNotEmpty;
+    // ignore: avoid_print
+    print('STEP text to speech: ${spoke ? 'added' : 'not available here'}');
+    if (spoke) await tester.tap(find.byTooltip('Done'));
+    await pause(tester, 600);
+
+    // AutoCut (applied cuts are covered by the unit tests).
+    await tapTool(tester, 'AutoCut');
+    // No transcript yet: it offers to listen first.
+    expect(find.text('Listen to my take'), findsOneWidget);
+    await pause(tester, 1500); // screenshot: AutoCut
     await tester.tap(find.byTooltip('Done'));
     await pause(tester, 300);
 

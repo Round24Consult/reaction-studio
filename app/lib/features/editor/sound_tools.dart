@@ -1,0 +1,755 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:reaction_composer/reaction_composer.dart';
+import 'package:video_player/video_player.dart';
+
+import '../../core/ai/ai_errors.dart';
+import '../../core/ai/ai_providers.dart';
+import '../../core/ai/ai_services.dart';
+import '../../core/ai/elevenlabs_client.dart';
+import '../../core/auto_cut.dart';
+import '../../core/models/audio_items.dart';
+import '../common/format.dart';
+import '../settings/ai_services_section.dart';
+import 'tool_panels.dart';
+
+/// A sound that comes with the app (made by tools/make_sounds.py).
+class LibrarySound {
+  const LibrarySound(this.asset, this.name, this.kind, this.icon);
+
+  /// File name in assets/sounds/.
+  final String asset;
+  final String name;
+  final AudioKind kind;
+  final IconData icon;
+
+  String get assetPath => 'assets/sounds/$asset';
+}
+
+const kSoundLibrary = [
+  LibrarySound('whoosh.m4a', 'Whoosh', AudioKind.effect, Icons.air),
+  LibrarySound('swoosh.m4a', 'Swoosh', AudioKind.effect, Icons.air),
+  LibrarySound('pop.m4a', 'Pop', AudioKind.effect, Icons.bubble_chart_outlined),
+  LibrarySound('bubble.m4a', 'Bubble', AudioKind.effect, Icons.bubble_chart_outlined),
+  LibrarySound('ding.m4a', 'Ding', AudioKind.effect, Icons.notifications_none),
+  LibrarySound('chime.m4a', 'Success chime', AudioKind.effect, Icons.celebration_outlined),
+  LibrarySound('click.m4a', 'Click', AudioKind.effect, Icons.mouse_outlined),
+  LibrarySound('shutter.m4a', 'Camera shutter', AudioKind.effect, Icons.camera_outlined),
+  LibrarySound('boom.m4a', 'Boom', AudioKind.effect, Icons.flash_on_outlined),
+  LibrarySound('riser.m4a', 'Riser', AudioKind.effect, Icons.trending_up),
+  LibrarySound('glitch.m4a', 'Glitch', AudioKind.effect, Icons.blur_on),
+  LibrarySound('heartbeat.m4a', 'Heartbeat', AudioKind.effect, Icons.favorite_border),
+  LibrarySound('sad_trombone.m4a', 'Sad trombone', AudioKind.effect, Icons.sentiment_dissatisfied_outlined),
+  LibrarySound('music_lofi.m4a', 'Lo-fi chill', AudioKind.music, Icons.nightlife_outlined),
+  LibrarySound('music_upbeat.m4a', 'Upbeat', AudioKind.music, Icons.directions_run),
+  LibrarySound('music_ambient.m4a', 'Calm ambient', AudioKind.music, Icons.spa_outlined),
+  LibrarySound('music_suspense.m4a', 'Suspense', AudioKind.music, Icons.visibility_outlined),
+];
+
+/// What the Sounds menu asked for.
+enum SoundAction { effects, music, record, fromVideo, fromFiles, speech, naturalVoice, generateEffect, generateMusic }
+
+/// The Sounds menu: free sounds made on the iPhone, then ElevenLabs tools (marked with a key
+/// until its key is added).
+class SoundMenu extends ConsumerWidget {
+  const SoundMenu({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final hasEleven = ref.watch(aiKeysProvider).value?.containsKey(AiService.elevenLabs) ?? false;
+    Widget item(SoundAction a, IconData icon, String title, String subtitle, {bool paid = false}) => ListTile(
+      leading: Icon(icon),
+      title: Text(title),
+      subtitle: Text(subtitle, style: const TextStyle(fontSize: 12)),
+      trailing: paid && !hasEleven
+          ? const Tooltip(message: 'Needs an ElevenLabs key', child: Icon(Icons.key_outlined, size: 18))
+          : null,
+      onTap: () => Navigator.pop(context, a),
+    );
+    return SafeArea(
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 4),
+              child: Text('Add sound', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            ),
+            item(SoundAction.effects, Icons.auto_awesome_outlined, 'Sound effects', 'Whoosh, pop, ding, boom and more'),
+            item(SoundAction.music, Icons.library_music_outlined, 'Music', 'Background beds that loop and duck under your voice'),
+            item(SoundAction.record, Icons.mic_none, 'Record voice-over', 'Talk over the video as it plays'),
+            item(SoundAction.speech, Icons.record_voice_over_outlined, 'Text to speech', "Your words, read by the iPhone's voices"),
+            item(SoundAction.fromVideo, Icons.video_library_outlined, 'From a video', 'Use the sound of a video in Photos'),
+            item(SoundAction.fromFiles, Icons.folder_outlined, 'From Files', 'An audio file of your own'),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: Text('ElevenLabs (your API key)', style: TextStyle(color: Colors.white60, fontSize: 13)),
+            ),
+            item(SoundAction.naturalVoice, Icons.graphic_eq, 'Natural voice', 'Lifelike voices read your text', paid: true),
+            item(SoundAction.generateEffect, Icons.bolt_outlined, 'Sound effect from words', 'Describe it: "crowd gasps"', paid: true),
+            item(SoundAction.generateMusic, Icons.queue_music, 'Music from words', 'Describe it: "chill lo-fi beat"', paid: true),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Plays one sound at a time for previews: an app sound, a file or a web address.
+class _Previewer {
+  VideoPlayerController? _controller;
+  String? playing;
+
+  Future<void> play(String id, VideoPlayerController Function() make, VoidCallback changed) async {
+    await stop();
+    final c = make();
+    _controller = c;
+    playing = id;
+    changed();
+    try {
+      await c.initialize();
+      if (_controller != c) return;
+      c.addListener(() {
+        if (_controller == c && c.value.isInitialized && !c.value.isPlaying && c.value.position >= c.value.duration) {
+          playing = null;
+          changed();
+        }
+      });
+      await c.play();
+    } catch (_) {
+      if (_controller == c) {
+        playing = null;
+        changed();
+      }
+    }
+  }
+
+  Future<void> stop() async {
+    final c = _controller;
+    _controller = null;
+    playing = null;
+    await c?.dispose();
+  }
+}
+
+/// Picks one of the app's sounds of [kind]; tap the play button to hear it first.
+class LibraryPicker extends StatefulWidget {
+  const LibraryPicker({super.key, required this.kind});
+
+  final AudioKind kind;
+
+  @override
+  State<LibraryPicker> createState() => _LibraryPickerState();
+}
+
+class _LibraryPickerState extends State<LibraryPicker> {
+  final _preview = _Previewer();
+
+  @override
+  void dispose() {
+    _preview.stop();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sounds = kSoundLibrary.where((s) => s.kind == widget.kind).toList();
+    return SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: Text(
+              widget.kind == AudioKind.music ? 'Music' : 'Sound effects',
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+            ),
+          ),
+          Flexible(
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final s in sounds)
+                  ListTile(
+                    leading: IconButton(
+                      tooltip: _preview.playing == s.asset ? 'Stop' : 'Play',
+                      icon: Icon(_preview.playing == s.asset ? Icons.stop_circle_outlined : Icons.play_circle_outline),
+                      onPressed: () => _preview.playing == s.asset
+                          ? _preview.stop().then((_) => setState(() {}))
+                          : _preview.play(s.asset, () => VideoPlayerController.asset(s.assetPath), () {
+                              if (mounted) setState(() {});
+                            }),
+                    ),
+                    title: Text(s.name),
+                    trailing: FilledButton.tonal(onPressed: () => Navigator.pop(context, s), child: const Text('Add')),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Text to speak, with the iPhone's voices: returns (text, voice id, rate).
+class SpeechSheet extends ConsumerStatefulWidget {
+  const SpeechSheet({super.key, required this.voices});
+
+  final List<VoiceSpec> voices;
+
+  @override
+  ConsumerState<SpeechSheet> createState() => _SpeechSheetState();
+}
+
+class _SpeechSheetState extends ConsumerState<SpeechSheet> {
+  final _text = TextEditingController();
+  String? _voice;
+  double _rate = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    final lang = WidgetsBinding.instance.platformDispatcher.locale.languageCode;
+    final mine = widget.voices.where((v) => v.language.startsWith(lang)).toList();
+    _voice = (mine.isNotEmpty ? mine : widget.voices).firstOrNull?.id;
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final lang = WidgetsBinding.instance.platformDispatcher.locale.languageCode;
+    final voices = [
+      ...widget.voices.where((v) => v.language.startsWith(lang)),
+      ...widget.voices.where((v) => !v.language.startsWith(lang)),
+    ];
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, 0, 20, 16 + MediaQuery.viewInsetsOf(context).bottom),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('Text to speech', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _text,
+            autofocus: true,
+            minLines: 2,
+            maxLines: 5,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(hintText: 'What should it say?'),
+          ),
+          const SizedBox(height: 8),
+          DropdownButtonFormField<String>(
+            initialValue: _voice,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Voice'),
+            items: [
+              for (final v in voices)
+                DropdownMenuItem(
+                  value: v.id,
+                  child: Text(
+                    '${v.name} (${v.language})${v.quality >= 2 ? ' ★' : v.quality == 0 ? ' · fun' : ''}',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+            onChanged: (v) => setState(() => _voice = v),
+          ),
+          SliderRow(
+            icon: Icons.speed,
+            label: 'Speed',
+            value: _rate,
+            min: 0.5,
+            max: 1.5,
+            divisions: 10,
+            display: '${_rate.toStringAsFixed(1)}×',
+            onChanged: (v) => setState(() => _rate = v),
+          ),
+          const Text(
+            '★ voices sound best. Download more in iPhone Settings → Accessibility → Spoken Content → Voices.',
+            style: TextStyle(fontSize: 12, color: Colors.white54),
+          ),
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: () {
+              final text = _text.text.trim();
+              if (text.isEmpty) return;
+              Navigator.pop(context, (text, _voice, _rate));
+            },
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Text read by an ElevenLabs voice: returns (text, voice id, voice name).
+class NaturalVoiceSheet extends ConsumerStatefulWidget {
+  const NaturalVoiceSheet({super.key, required this.apiKey});
+
+  final String apiKey;
+
+  @override
+  ConsumerState<NaturalVoiceSheet> createState() => _NaturalVoiceSheetState();
+}
+
+class _NaturalVoiceSheetState extends ConsumerState<NaturalVoiceSheet> {
+  final _text = TextEditingController();
+  final _preview = _Previewer();
+  List<ElevenVoice>? _voices;
+  String? _error;
+  String? _voice;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final voices = await ref.read(elevenLabsProvider).voices(widget.apiKey);
+      if (!mounted) return;
+      setState(() {
+        _voices = voices;
+        _voice = voices.firstOrNull?.id;
+      });
+    } on AiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    }
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    _preview.stop();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final voices = _voices;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, 0, 20, 16 + MediaQuery.viewInsetsOf(context).bottom),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('Natural voice', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _text,
+            autofocus: true,
+            minLines: 2,
+            maxLines: 5,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(hintText: 'What should it say?'),
+          ),
+          const SizedBox(height: 10),
+          if (_error != null)
+            Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))
+          else if (voices == null)
+            const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator()))
+          else
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 220),
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final v in voices)
+                    RadioListTile<String>(
+                      value: v.id,
+                      // ignore: deprecated_member_use
+                      groupValue: _voice,
+                      // ignore: deprecated_member_use
+                      onChanged: (id) => setState(() => _voice = id),
+                      dense: true,
+                      title: Text(v.name),
+                      subtitle: v.description.isEmpty ? null : Text(v.description, style: const TextStyle(fontSize: 11)),
+                      secondary: v.previewUrl == null
+                          ? null
+                          : IconButton(
+                              tooltip: 'Hear it',
+                              icon: Icon(_preview.playing == v.id ? Icons.stop_circle_outlined : Icons.play_circle_outline),
+                              onPressed: () => _preview.playing == v.id
+                                  ? _preview.stop().then((_) => setState(() {}))
+                                  : _preview.play(
+                                      v.id,
+                                      () => VideoPlayerController.networkUrl(Uri.parse(v.previewUrl!)),
+                                      () {
+                                        if (mounted) setState(() {});
+                                      },
+                                    ),
+                            ),
+                    ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: voices == null || _voice == null
+                ? null
+                : () {
+                    final text = _text.text.trim();
+                    if (text.isEmpty) return;
+                    final name = voices.firstWhere((v) => v.id == _voice).name;
+                    Navigator.pop(context, (text, _voice!, name));
+                  },
+            child: const Text('Make it'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A description and a length for a generated sound: returns (prompt, seconds).
+class PromptSheet extends StatefulWidget {
+  const PromptSheet({
+    super.key,
+    required this.title,
+    required this.hint,
+    required this.suggestions,
+    required this.lengths,
+    required this.initialLength,
+  });
+
+  final String title;
+  final String hint;
+  final List<String> suggestions;
+
+  /// Lengths to choose from, in seconds; null means "let it choose".
+  final List<double?> lengths;
+  final double? initialLength;
+
+  @override
+  State<PromptSheet> createState() => _PromptSheetState();
+}
+
+class _PromptSheetState extends State<PromptSheet> {
+  final _text = TextEditingController();
+  late double? _length = widget.initialLength;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, 0, 20, 16 + MediaQuery.viewInsetsOf(context).bottom),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(widget.title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _text,
+            autofocus: true,
+            minLines: 1,
+            maxLines: 3,
+            decoration: InputDecoration(hintText: widget.hint),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final s in widget.suggestions)
+                ActionChip(label: Text(s, style: const TextStyle(fontSize: 12)), onPressed: () => setState(() => _text.text = s)),
+            ],
+          ),
+          const SizedBox(height: 12),
+          const Text('Length', style: TextStyle(color: Colors.white70)),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 6,
+            children: [
+              for (final l in widget.lengths)
+                ChoiceChip(
+                  label: Text(l == null ? 'Auto' : formatDuration(l)),
+                  selected: l == _length,
+                  onSelected: (_) => setState(() => _length = l),
+                ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          FilledButton(
+            onPressed: () {
+              final text = _text.text.trim();
+              if (text.isEmpty) return;
+              Navigator.pop(context, (text, _length));
+            },
+            child: const Text('Make it'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Settings for the selected added sound.
+class SoundPanel extends StatelessWidget {
+  const SoundPanel({
+    super.key,
+    required this.item,
+    required this.hasTranscript,
+    required this.onChanged,
+    required this.onStartHere,
+    required this.onEndHere,
+    required this.onDelete,
+    required this.onFindSpeech,
+  });
+
+  final AudioItem item;
+  final bool hasTranscript;
+  final void Function(AudioItem item, {String? group}) onChanged;
+  final VoidCallback onStartHere;
+  final VoidCallback onEndHere;
+  final VoidCallback onDelete;
+
+  /// Transcribes the take so the sound knows when you talk.
+  final VoidCallback onFindSpeech;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          '${item.name} · ${formatDuration(item.duration)}',
+          style: const TextStyle(color: Colors.white70, fontSize: 12),
+          overflow: TextOverflow.ellipsis,
+        ),
+        SliderRow(
+          icon: Icons.volume_up_outlined,
+          label: 'Volume',
+          value: item.volume,
+          display: '${(item.volume * 100).round()}%',
+          onChanged: (v) => onChanged(item.copyWith(volume: v), group: 'soundVolume'),
+        ),
+        Row(
+          children: [
+            const Icon(Icons.trending_up, size: 20, color: Colors.white70),
+            const SizedBox(width: 8),
+            const SizedBox(width: 76, child: Text('Fade in')),
+            for (final v in const [0.0, 0.5, 1.5])
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  label: Text(v == 0 ? 'Off' : '${v}s'),
+                  selected: item.fadeIn == v,
+                  onSelected: (_) => onChanged(item.copyWith(fadeIn: v)),
+                ),
+              ),
+          ],
+        ),
+        Row(
+          children: [
+            const Icon(Icons.trending_down, size: 20, color: Colors.white70),
+            const SizedBox(width: 8),
+            const SizedBox(width: 76, child: Text('Fade out')),
+            for (final v in const [0.0, 1.0, 3.0])
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  label: Text(v == 0 ? 'Off' : '${v}s'),
+                  selected: item.fadeOut == v,
+                  onSelected: (_) => onChanged(item.copyWith(fadeOut: v)),
+                ),
+              ),
+          ],
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: const Text('Lower it while I talk'),
+          subtitle: hasTranscript ? null : const Text('Needs to know when you talk.', style: TextStyle(fontSize: 12)),
+          value: item.duck,
+          onChanged: (v) => onChanged(item.copyWith(duck: v)),
+        ),
+        if (item.duck && !hasTranscript)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: onFindSpeech,
+              icon: const Icon(Icons.hearing, size: 18),
+              label: const Text('Find when I talk'),
+            ),
+          ),
+        if (item.kind == AudioKind.music || item.kind == AudioKind.extracted)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: const Text('Loop'),
+            subtitle: const Text('Start again when it runs out.', style: TextStyle(fontSize: 12)),
+            value: item.loop,
+            onChanged: (v) => onChanged(
+              item.copyWith(loop: v, duration: v ? item.duration : item.duration.clamp(AudioItem.minDuration, item.available)),
+            ),
+          ),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            OutlinedButton.icon(onPressed: onStartHere, icon: const Icon(Icons.first_page, size: 18), label: const Text('Start here')),
+            OutlinedButton.icon(onPressed: onEndHere, icon: const Icon(Icons.last_page, size: 18), label: const Text('End here')),
+            OutlinedButton.icon(
+              onPressed: onDelete,
+              icon: const Icon(Icons.delete_outline, size: 18),
+              label: const Text('Delete'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// AutoCut: takes the pauses, "um"s and repeated words out using the words' times.
+class AutoCutPanel extends StatelessWidget {
+  const AutoCutPanel({
+    super.key,
+    required this.hasTranscript,
+    required this.transcribing,
+    required this.options,
+    required this.result,
+    required this.durationBefore,
+    required this.onOptions,
+    required this.onTranscribe,
+    required this.onApply,
+  });
+
+  final bool hasTranscript;
+  final bool transcribing;
+  final AutoCutOptions options;
+  final AutoCutResult? result;
+  final double durationBefore;
+  final ValueChanged<AutoCutOptions> onOptions;
+  final VoidCallback onTranscribe;
+  final VoidCallback onApply;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!hasTranscript) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'AutoCut listens to your take on this iPhone, then cuts the long pauses, "um"s and '
+            'repeated words. Nothing leaves the phone.',
+            style: TextStyle(color: Colors.white70),
+          ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: transcribing ? null : onTranscribe,
+            icon: transcribing
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.hearing),
+            label: Text(transcribing ? 'Listening…' : 'Listen to my take'),
+          ),
+        ],
+      );
+    }
+    final r = result;
+    final after = durationBefore - (r?.secondsSaved ?? 0);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const SizedBox(width: 92, child: Text('Cut pauses over')),
+            for (final v in const [0.3, 0.6, 1.0, 2.0])
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  label: Text('${v}s'),
+                  selected: options.maxPause == v,
+                  onSelected: (_) => onOptions(options.copyWith(maxPause: v)),
+                ),
+              ),
+          ],
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: const Text('Remove "um", "uh" and similar'),
+          value: options.fillers,
+          onChanged: (v) => onOptions(options.copyWith(fillers: v)),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: const Text('Remove repeated words'),
+          subtitle: const Text('"the the best" keeps the last "the".', style: TextStyle(fontSize: 12)),
+          value: options.repeats,
+          onChanged: (v) => onOptions(options.copyWith(repeats: v)),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          r == null || !r.changes
+              ? 'Nothing to cut with these settings.'
+              : '${r.cuts} cut${r.cuts == 1 ? '' : 's'}'
+                    '${r.fillers > 0 ? ' · ${r.fillers} filler${r.fillers == 1 ? '' : 's'}' : ''}'
+                    '${r.repeats > 0 ? ' · ${r.repeats} repeat${r.repeats == 1 ? '' : 's'}' : ''}'
+                    ' · ${formatDuration(durationBefore)} → ${formatDuration(after)}',
+          style: const TextStyle(color: Colors.white70),
+        ),
+        const SizedBox(height: 8),
+        FilledButton.icon(
+          onPressed: r != null && r.changes ? onApply : null,
+          icon: const Icon(Icons.content_cut),
+          label: const Text('Cut them'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Runs [work] behind a "please wait" overlay with [message], returning its result.
+Future<T?> withBusy<T>(BuildContext context, String message, Future<T> Function() work) async {
+  final done = Completer<void>();
+  unawaited(
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: Row(
+            children: [
+              const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
+              const SizedBox(width: 16),
+              Expanded(child: Text(message)),
+            ],
+          ),
+        ),
+      ),
+    ).then((_) => done.complete()),
+  );
+  try {
+    return await work();
+  } finally {
+    if (context.mounted) Navigator.of(context, rootNavigator: true).pop();
+    await done.future;
+  }
+}
+
+/// The key for [service], asking for it if it's missing. Shown with the feature's name.
+Future<String?> keyFor(BuildContext context, WidgetRef ref, AiService service, String feature) =>
+    requireAiKey(context, ref, service, feature: feature);

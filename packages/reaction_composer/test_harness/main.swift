@@ -34,6 +34,10 @@ struct JobCaptions: Decodable {
 }
 struct JobAdjust: Decodable { let brightness: Double, contrast: Double, saturation: Double, warmth: Double }
 struct JobDuck: Decodable { let intervals: [[Double]], level: Float }
+struct JobAudioClip: Decodable {
+  let path: String, at: Double, from: Double?, duration: Double
+  let volume: Float?, fadeIn: Double?, fadeOut: Double?, duck: Bool?
+}
 struct Job: Decodable {
   let sourcePath: String, cameraPath: String, outputPath: String
   let width: Int, height: Int, fps: Int
@@ -51,6 +55,9 @@ struct Job: Decodable {
   let cameraAdjust: JobAdjust?
   let cameraCutout: Bool?
   let duck: JobDuck?
+  let audioClips: [JobAudioClip]?
+  let musicDuck: JobDuck?
+  let micAudioPath: String?
 }
 
 func adjust(_ a: JobAdjust?) -> ComposerAdjust {
@@ -67,6 +74,28 @@ if args.count == 3 && args[1] == "transcribe" {
     exit(0)
   } catch {
     print("TRANSCRIBE FAILED: \(error.localizedDescription)")
+    exit(1)
+  }
+}
+if args.count == 4 && args[1] == "extract" {
+  // composer-harness extract <in> <out.m4a>
+  do {
+    let length = try await AudioTools.extractAudio(from: URL(fileURLWithPath: args[2]), to: URL(fileURLWithPath: args[3]))
+    print("EXTRACTED \(String(format: "%.2f", length))")
+    exit(0)
+  } catch {
+    print("EXTRACT FAILED: \(error.localizedDescription)")
+    exit(1)
+  }
+}
+if args.count == 4 && args[1] == "speak" {
+  // composer-harness speak <text> <out.caf>
+  do {
+    let length = try await AudioTools.speak(args[2], voiceId: nil, rate: 1, to: URL(fileURLWithPath: args[3]))
+    print("SPOKE \(String(format: "%.2f", length)) voices=\(AudioTools.voices().count)")
+    exit(0)
+  } catch {
+    print("SPEAK FAILED: \(error.localizedDescription)")
     exit(1)
   }
 }
@@ -124,7 +153,14 @@ let request = ComposerExportRequest(
   },
   sourceAdjust: adjust(job.sourceAdjust), cameraAdjust: adjust(job.cameraAdjust),
   cameraCutout: job.cameraCutout ?? false,
-  duck: job.duck.map { d in ComposerDuck(intervals: d.intervals.map { (start: $0[0], end: $0[1]) }, level: d.level) })
+  duck: job.duck.map { d in ComposerDuck(intervals: d.intervals.map { (start: $0[0], end: $0[1]) }, level: d.level) },
+  audioClips: (job.audioClips ?? []).map {
+    ComposerAudioClip(
+      path: $0.path, at: $0.at, from: $0.from ?? 0, duration: $0.duration, volume: $0.volume ?? 1,
+      fadeIn: $0.fadeIn ?? 0, fadeOut: $0.fadeOut ?? 0, duck: $0.duck ?? false)
+  },
+  musicDuck: job.musicDuck.map { d in ComposerDuck(intervals: d.intervals.map { (start: $0[0], end: $0[1]) }, level: d.level) },
+  micAudioURL: job.micAudioPath.map { URL(fileURLWithPath: $0) })
 
 let composer = ReactionComposer()
 let done = DispatchSemaphore(value: 0)

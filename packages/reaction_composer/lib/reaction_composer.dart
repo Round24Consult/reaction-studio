@@ -8,6 +8,7 @@ import 'src/messages.g.dart';
 export 'src/messages.g.dart'
     show
         AdjustSpec,
+        AudioClipSpec,
         BackgroundSpec,
         CaptionCueSpec,
         CaptionStyleKind,
@@ -23,6 +24,7 @@ export 'src/messages.g.dart'
         PaneContent,
         PaneSpec,
         SegmentSpec,
+        VoiceSpec,
         ZoomKeySpec;
 
 /// Where a live preview is: output-clock seconds.
@@ -123,4 +125,30 @@ class ReactionComposer implements ComposerFlutterApi {
       _host.configureRecordingAudioSession();
 
   Future<bool> isHeadphonesConnected() => _host.isHeadphonesConnected();
+
+  // Sound for the audio lane, all on-device.
+
+  /// Writes the sound of a video or audio file to [outputPath] (.m4a) and returns its length.
+  /// Throws a PlatformException (codes no_sound, failed).
+  Future<double> extractAudio(String path, String outputPath) => _host.extractAudio(path, outputPath);
+
+  /// Length of the sound in [path], in seconds.
+  Future<double> audioDuration(String path) => _host.audioDuration(path);
+
+  /// The device's speech voices, best first.
+  Future<List<VoiceSpec>> speechVoices() => _host.speechVoices();
+
+  /// Speaks [text] into [outputPath] (.caf) and returns its length. [rate]: 0.5 slow, 1 normal,
+  /// 1.5 fast.
+  Future<double> speak(String text, String outputPath, {String? voiceId, double rate = 1}) =>
+      _host.speak(text, voiceId, rate, outputPath);
+
+  /// Records the microphone into [outputPath] (.m4a). Throws a PlatformException (codes
+  /// not_allowed, failed).
+  Future<void> startVoiceRecording(String outputPath) => _host.startVoiceRecording(outputPath);
+
+  /// Stops recording; returns the recording's length in seconds.
+  Future<double> stopVoiceRecording() => _host.stopVoiceRecording();
+
+  Future<void> previewSetMuted(int previewId, bool muted) => _host.previewSetMuted(previewId, muted);
 }

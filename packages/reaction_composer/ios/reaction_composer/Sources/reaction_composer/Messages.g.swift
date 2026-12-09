@@ -868,6 +868,12 @@ struct ExportRequest: Hashable, CustomStringConvertible {
   /// Cut the person out of the camera picture.
   var cameraCutout: Bool? = nil
   var duck: DuckSpec? = nil
+  /// Sounds laid over the video.
+  var audioClips: [AudioClipSpec]? = nil
+  /// When you talk (take clock) and how low the sounds marked duck go then.
+  var musicDuck: DuckSpec? = nil
+  /// Your voice from this file (on the camera's clock) instead of the camera's own sound.
+  var micAudioPath: String? = nil
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -893,6 +899,9 @@ struct ExportRequest: Hashable, CustomStringConvertible {
     let cameraAdjust: AdjustSpec? = nilOrValue(pigeonVar_list[18])
     let cameraCutout: Bool? = nilOrValue(pigeonVar_list[19])
     let duck: DuckSpec? = nilOrValue(pigeonVar_list[20])
+    let audioClips: [AudioClipSpec]? = nilOrValue(pigeonVar_list[21])
+    let musicDuck: DuckSpec? = nilOrValue(pigeonVar_list[22])
+    let micAudioPath: String? = nilOrValue(pigeonVar_list[23])
 
     return ExportRequest(
       sourcePath: sourcePath,
@@ -915,7 +924,10 @@ struct ExportRequest: Hashable, CustomStringConvertible {
       sourceAdjust: sourceAdjust,
       cameraAdjust: cameraAdjust,
       cameraCutout: cameraCutout,
-      duck: duck
+      duck: duck,
+      audioClips: audioClips,
+      musicDuck: musicDuck,
+      micAudioPath: micAudioPath
     )
   }
   func toList() -> [Any?] {
@@ -941,13 +953,16 @@ struct ExportRequest: Hashable, CustomStringConvertible {
       cameraAdjust,
       cameraCutout,
       duck,
+      audioClips,
+      musicDuck,
+      micAudioPath,
     ]
   }
   static func == (lhs: ExportRequest, rhs: ExportRequest) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return MessagesPigeonInternal.deepEquals(lhs.sourcePath, rhs.sourcePath) && MessagesPigeonInternal.deepEquals(lhs.cameraPath, rhs.cameraPath) && MessagesPigeonInternal.deepEquals(lhs.outputPath, rhs.outputPath) && MessagesPigeonInternal.deepEquals(lhs.width, rhs.width) && MessagesPigeonInternal.deepEquals(lhs.height, rhs.height) && MessagesPigeonInternal.deepEquals(lhs.fps, rhs.fps) && MessagesPigeonInternal.deepEquals(lhs.panes, rhs.panes) && MessagesPigeonInternal.deepEquals(lhs.segments, rhs.segments) && MessagesPigeonInternal.deepEquals(lhs.sourceVolume, rhs.sourceVolume) && MessagesPigeonInternal.deepEquals(lhs.micVolume, rhs.micVolume) && MessagesPigeonInternal.deepEquals(lhs.sourceIsImage, rhs.sourceIsImage) && MessagesPigeonInternal.deepEquals(lhs.clips, rhs.clips) && MessagesPigeonInternal.deepEquals(lhs.background, rhs.background) && MessagesPigeonInternal.deepEquals(lhs.sourceZoom, rhs.sourceZoom) && MessagesPigeonInternal.deepEquals(lhs.cameraZoom, rhs.cameraZoom) && MessagesPigeonInternal.deepEquals(lhs.overlays, rhs.overlays) && MessagesPigeonInternal.deepEquals(lhs.captions, rhs.captions) && MessagesPigeonInternal.deepEquals(lhs.sourceAdjust, rhs.sourceAdjust) && MessagesPigeonInternal.deepEquals(lhs.cameraAdjust, rhs.cameraAdjust) && MessagesPigeonInternal.deepEquals(lhs.cameraCutout, rhs.cameraCutout) && MessagesPigeonInternal.deepEquals(lhs.duck, rhs.duck)
+    return MessagesPigeonInternal.deepEquals(lhs.sourcePath, rhs.sourcePath) && MessagesPigeonInternal.deepEquals(lhs.cameraPath, rhs.cameraPath) && MessagesPigeonInternal.deepEquals(lhs.outputPath, rhs.outputPath) && MessagesPigeonInternal.deepEquals(lhs.width, rhs.width) && MessagesPigeonInternal.deepEquals(lhs.height, rhs.height) && MessagesPigeonInternal.deepEquals(lhs.fps, rhs.fps) && MessagesPigeonInternal.deepEquals(lhs.panes, rhs.panes) && MessagesPigeonInternal.deepEquals(lhs.segments, rhs.segments) && MessagesPigeonInternal.deepEquals(lhs.sourceVolume, rhs.sourceVolume) && MessagesPigeonInternal.deepEquals(lhs.micVolume, rhs.micVolume) && MessagesPigeonInternal.deepEquals(lhs.sourceIsImage, rhs.sourceIsImage) && MessagesPigeonInternal.deepEquals(lhs.clips, rhs.clips) && MessagesPigeonInternal.deepEquals(lhs.background, rhs.background) && MessagesPigeonInternal.deepEquals(lhs.sourceZoom, rhs.sourceZoom) && MessagesPigeonInternal.deepEquals(lhs.cameraZoom, rhs.cameraZoom) && MessagesPigeonInternal.deepEquals(lhs.overlays, rhs.overlays) && MessagesPigeonInternal.deepEquals(lhs.captions, rhs.captions) && MessagesPigeonInternal.deepEquals(lhs.sourceAdjust, rhs.sourceAdjust) && MessagesPigeonInternal.deepEquals(lhs.cameraAdjust, rhs.cameraAdjust) && MessagesPigeonInternal.deepEquals(lhs.cameraCutout, rhs.cameraCutout) && MessagesPigeonInternal.deepEquals(lhs.duck, rhs.duck) && MessagesPigeonInternal.deepEquals(lhs.audioClips, rhs.audioClips) && MessagesPigeonInternal.deepEquals(lhs.musicDuck, rhs.musicDuck) && MessagesPigeonInternal.deepEquals(lhs.micAudioPath, rhs.micAudioPath)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -973,10 +988,141 @@ struct ExportRequest: Hashable, CustomStringConvertible {
     MessagesPigeonInternal.deepHash(value: cameraAdjust, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: cameraCutout, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: duck, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: audioClips, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: musicDuck, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: micAudioPath, hasher: &hasher)
   }
 
   public var description: String {
-    return "ExportRequest(sourcePath: \(String(describing: sourcePath)), cameraPath: \(String(describing: cameraPath)), outputPath: \(String(describing: outputPath)), width: \(String(describing: width)), height: \(String(describing: height)), fps: \(String(describing: fps)), panes: \(String(describing: panes)), segments: \(String(describing: segments)), sourceVolume: \(String(describing: sourceVolume)), micVolume: \(String(describing: micVolume)), sourceIsImage: \(String(describing: sourceIsImage)), clips: \(String(describing: clips)), background: \(String(describing: background)), sourceZoom: \(String(describing: sourceZoom)), cameraZoom: \(String(describing: cameraZoom)), overlays: \(String(describing: overlays)), captions: \(String(describing: captions)), sourceAdjust: \(String(describing: sourceAdjust)), cameraAdjust: \(String(describing: cameraAdjust)), cameraCutout: \(String(describing: cameraCutout)), duck: \(String(describing: duck)))"
+    return "ExportRequest(sourcePath: \(String(describing: sourcePath)), cameraPath: \(String(describing: cameraPath)), outputPath: \(String(describing: outputPath)), width: \(String(describing: width)), height: \(String(describing: height)), fps: \(String(describing: fps)), panes: \(String(describing: panes)), segments: \(String(describing: segments)), sourceVolume: \(String(describing: sourceVolume)), micVolume: \(String(describing: micVolume)), sourceIsImage: \(String(describing: sourceIsImage)), clips: \(String(describing: clips)), background: \(String(describing: background)), sourceZoom: \(String(describing: sourceZoom)), cameraZoom: \(String(describing: cameraZoom)), overlays: \(String(describing: overlays)), captions: \(String(describing: captions)), sourceAdjust: \(String(describing: sourceAdjust)), cameraAdjust: \(String(describing: cameraAdjust)), cameraCutout: \(String(describing: cameraCutout)), duck: \(String(describing: duck)), audioClips: \(String(describing: audioClips)), musicDuck: \(String(describing: musicDuck)), micAudioPath: \(String(describing: micAudioPath)))"
+  }
+}
+
+/// A sound on the finished video's timeline (output clock, seconds): music, a sound effect, a
+/// voice-over or speech. Plays [duration] seconds of the file from [from], starting at [at].
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct AudioClipSpec: Hashable, CustomStringConvertible {
+  var path: String
+  var at: Double
+  var from: Double
+  var duration: Double
+  /// 0..1
+  var volume: Double
+  var fadeIn: Double
+  var fadeOut: Double
+  /// Lowered while you talk (ExportRequest.musicDuck).
+  var duck: Bool
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> AudioClipSpec? {
+    let path = pigeonVar_list[0] as! String
+    let at = pigeonVar_list[1] as! Double
+    let from = pigeonVar_list[2] as! Double
+    let duration = pigeonVar_list[3] as! Double
+    let volume = pigeonVar_list[4] as! Double
+    let fadeIn = pigeonVar_list[5] as! Double
+    let fadeOut = pigeonVar_list[6] as! Double
+    let duck = pigeonVar_list[7] as! Bool
+
+    return AudioClipSpec(
+      path: path,
+      at: at,
+      from: from,
+      duration: duration,
+      volume: volume,
+      fadeIn: fadeIn,
+      fadeOut: fadeOut,
+      duck: duck
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      path,
+      at,
+      from,
+      duration,
+      volume,
+      fadeIn,
+      fadeOut,
+      duck,
+    ]
+  }
+  static func == (lhs: AudioClipSpec, rhs: AudioClipSpec) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.path, rhs.path) && MessagesPigeonInternal.deepEquals(lhs.at, rhs.at) && MessagesPigeonInternal.deepEquals(lhs.from, rhs.from) && MessagesPigeonInternal.deepEquals(lhs.duration, rhs.duration) && MessagesPigeonInternal.deepEquals(lhs.volume, rhs.volume) && MessagesPigeonInternal.deepEquals(lhs.fadeIn, rhs.fadeIn) && MessagesPigeonInternal.deepEquals(lhs.fadeOut, rhs.fadeOut) && MessagesPigeonInternal.deepEquals(lhs.duck, rhs.duck)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("AudioClipSpec")
+    MessagesPigeonInternal.deepHash(value: path, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: at, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: from, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: duration, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: volume, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: fadeIn, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: fadeOut, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: duck, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "AudioClipSpec(path: \(String(describing: path)), at: \(String(describing: at)), from: \(String(describing: from)), duration: \(String(describing: duration)), volume: \(String(describing: volume)), fadeIn: \(String(describing: fadeIn)), fadeOut: \(String(describing: fadeOut)), duck: \(String(describing: duck)))"
+  }
+}
+
+/// One of the device's speech voices.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct VoiceSpec: Hashable, CustomStringConvertible {
+  var id: String
+  var name: String
+  var language: String
+  /// 0 novelty (robot, bells...), 1 default, 2 enhanced, 3 premium.
+  var quality: Int64
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> VoiceSpec? {
+    let id = pigeonVar_list[0] as! String
+    let name = pigeonVar_list[1] as! String
+    let language = pigeonVar_list[2] as! String
+    let quality = pigeonVar_list[3] as! Int64
+
+    return VoiceSpec(
+      id: id,
+      name: name,
+      language: language,
+      quality: quality
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      id,
+      name,
+      language,
+      quality,
+    ]
+  }
+  static func == (lhs: VoiceSpec, rhs: VoiceSpec) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.id, rhs.id) && MessagesPigeonInternal.deepEquals(lhs.name, rhs.name) && MessagesPigeonInternal.deepEquals(lhs.language, rhs.language) && MessagesPigeonInternal.deepEquals(lhs.quality, rhs.quality)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("VoiceSpec")
+    MessagesPigeonInternal.deepHash(value: id, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: name, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: language, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: quality, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "VoiceSpec(id: \(String(describing: id)), name: \(String(describing: name)), language: \(String(describing: language)), quality: \(String(describing: quality)))"
   }
 }
 
@@ -1087,6 +1233,10 @@ private class MessagesPigeonCodecReader: FlutterStandardReader {
     case 144:
       return ExportRequest.fromList(self.readValue() as! [Any?])
     case 145:
+      return AudioClipSpec.fromList(self.readValue() as! [Any?])
+    case 146:
+      return VoiceSpec.fromList(self.readValue() as! [Any?])
+    case 147:
       return MediaInfo.fromList(self.readValue() as! [Any?])
     default:
       return super.readValue(ofType: type)
@@ -1144,8 +1294,14 @@ private class MessagesPigeonCodecWriter: FlutterStandardWriter {
     } else if let value = value as? ExportRequest {
       super.writeByte(144)
       super.writeValue(value.toList())
-    } else if let value = value as? MediaInfo {
+    } else if let value = value as? AudioClipSpec {
       super.writeByte(145)
+      super.writeValue(value.toList())
+    } else if let value = value as? VoiceSpec {
+      super.writeByte(146)
+      super.writeValue(value.toList())
+    } else if let value = value as? MediaInfo {
+      super.writeByte(147)
       super.writeValue(value.toList())
     } else {
       super.writeValue(value)
@@ -1200,6 +1356,22 @@ protocol ComposerHostApi {
   func configureRecordingAudioSession() throws
   /// True when audio goes to headphones (wired, USB or Bluetooth) rather than the speaker.
   func isHeadphonesConnected() throws -> Bool
+  /// Writes the sound of the video or audio file at [path] to [outputPath] (.m4a) and returns
+  /// its length in seconds. Errors: no_sound, failed.
+  func extractAudio(path: String, outputPath: String) async throws -> Double
+  /// Length of the sound in [path], in seconds. Errors: no_sound.
+  func audioDuration(path: String) async throws -> Double
+  /// The device's speech voices, best first.
+  func speechVoices() throws -> [VoiceSpec]
+  /// Speaks [text] with [voiceId] (null: the device language's default) at [rate] (0.5 slow,
+  /// 1 normal, 1.5 fast) into [outputPath] (.caf) and returns its length in seconds.
+  func speak(text: String, voiceId: String?, rate: Double, outputPath: String) async throws -> Double
+  /// Starts recording the microphone into [outputPath] (.m4a). Errors: not_allowed, failed.
+  func startVoiceRecording(outputPath: String) async throws
+  /// Stops recording and returns the recording's length in seconds.
+  func stopVoiceRecording() throws -> Double
+  /// Silences the preview (for recording a voice-over over it) or brings its sound back.
+  func previewSetMuted(previewId: Int64, muted: Bool) throws
 }
 
 /// Generated setup class from Pigeon to handle messages through the `binaryMessenger`.
@@ -1472,6 +1644,129 @@ class ComposerHostApiSetup {
       }
     } else {
       isHeadphonesConnectedChannel.setMessageHandler(nil)
+    }
+    /// Writes the sound of the video or audio file at [path] to [outputPath] (.m4a) and returns
+    /// its length in seconds. Errors: no_sound, failed.
+    let extractAudioChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.extractAudio\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      extractAudioChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let pathArg = args[0] as! String
+        let outputPathArg = args[1] as! String
+        Task { @MainActor in
+          do {
+            let result = try await api.extractAudio(path: pathArg, outputPath: outputPathArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      extractAudioChannel.setMessageHandler(nil)
+    }
+    /// Length of the sound in [path], in seconds. Errors: no_sound.
+    let audioDurationChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.audioDuration\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      audioDurationChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let pathArg = args[0] as! String
+        Task { @MainActor in
+          do {
+            let result = try await api.audioDuration(path: pathArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      audioDurationChannel.setMessageHandler(nil)
+    }
+    /// The device's speech voices, best first.
+    let speechVoicesChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.speechVoices\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      speechVoicesChannel.setMessageHandler { _, reply in
+        do {
+          let result = try api.speechVoices()
+          reply(wrapResult(result))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      speechVoicesChannel.setMessageHandler(nil)
+    }
+    /// Speaks [text] with [voiceId] (null: the device language's default) at [rate] (0.5 slow,
+    /// 1 normal, 1.5 fast) into [outputPath] (.caf) and returns its length in seconds.
+    let speakChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.speak\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      speakChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let textArg = args[0] as! String
+        let voiceIdArg: String? = nilOrValue(args[1])
+        let rateArg = args[2] as! Double
+        let outputPathArg = args[3] as! String
+        Task { @MainActor in
+          do {
+            let result = try await api.speak(text: textArg, voiceId: voiceIdArg, rate: rateArg, outputPath: outputPathArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      speakChannel.setMessageHandler(nil)
+    }
+    /// Starts recording the microphone into [outputPath] (.m4a). Errors: not_allowed, failed.
+    let startVoiceRecordingChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.startVoiceRecording\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      startVoiceRecordingChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let outputPathArg = args[0] as! String
+        Task { @MainActor in
+          do {
+            try await api.startVoiceRecording(outputPath: outputPathArg)
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      startVoiceRecordingChannel.setMessageHandler(nil)
+    }
+    /// Stops recording and returns the recording's length in seconds.
+    let stopVoiceRecordingChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.stopVoiceRecording\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      stopVoiceRecordingChannel.setMessageHandler { _, reply in
+        do {
+          let result = try api.stopVoiceRecording()
+          reply(wrapResult(result))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      stopVoiceRecordingChannel.setMessageHandler(nil)
+    }
+    /// Silences the preview (for recording a voice-over over it) or brings its sound back.
+    let previewSetMutedChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.previewSetMuted\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      previewSetMutedChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let previewIdArg = args[0] as! Int64
+        let mutedArg = args[1] as! Bool
+        do {
+          try api.previewSetMuted(previewId: previewIdArg, muted: mutedArg)
+          reply(wrapResult(nil))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      previewSetMutedChannel.setMessageHandler(nil)
     }
   }
 }

@@ -223,6 +223,35 @@ public struct ComposerDuck {
   }
 }
 
+/// A sound on the finished video's timeline: music, a sound effect, a voice-over or speech.
+public struct ComposerAudioClip {
+  public var path: String
+  /// Where it starts in the finished video, and where in its file it starts (seconds).
+  public var at: Double
+  public var from: Double
+  public var duration: Double
+  /// 0...1
+  public var volume: Float
+  public var fadeIn: Double
+  public var fadeOut: Double
+  /// Lowered while you talk, by `ComposerExportRequest.musicDuck`.
+  public var duck: Bool
+
+  public init(
+    path: String, at: Double, from: Double = 0, duration: Double, volume: Float = 1,
+    fadeIn: Double = 0, fadeOut: Double = 0, duck: Bool = false
+  ) {
+    self.path = path
+    self.at = at
+    self.from = from
+    self.duration = duration
+    self.volume = volume
+    self.fadeIn = fadeIn
+    self.fadeOut = fadeOut
+    self.duck = duck
+  }
+}
+
 public struct ComposerExportRequest {
   public var sourceURL: URL
   public var cameraURL: URL
@@ -250,6 +279,13 @@ public struct ComposerExportRequest {
   /// Cut the person out of the camera picture, so what's behind it shows.
   public var cameraCutout: Bool
   public var duck: ComposerDuck?
+  /// Sounds laid over the video, on the output clock.
+  public var audioClips: [ComposerAudioClip]
+  /// When you talk (take clock) and how low the sounds marked `duck` go then.
+  public var musicDuck: ComposerDuck?
+  /// Your voice from this file instead of the camera's sound (for example after a clean-up);
+  /// it runs on the camera's clock.
+  public var micAudioURL: URL?
 
   public init(
     sourceURL: URL, cameraURL: URL, outputURL: URL, width: Int, height: Int, fps: Int,
@@ -258,7 +294,8 @@ public struct ComposerExportRequest {
     background: ComposerBackground = .blurred, sourceZoom: [ComposerZoomKey] = [],
     cameraZoom: [ComposerZoomKey] = [], overlays: [ComposerOverlay] = [],
     captions: ComposerCaptions? = nil, sourceAdjust: ComposerAdjust = .none,
-    cameraAdjust: ComposerAdjust = .none, cameraCutout: Bool = false, duck: ComposerDuck? = nil
+    cameraAdjust: ComposerAdjust = .none, cameraCutout: Bool = false, duck: ComposerDuck? = nil,
+    audioClips: [ComposerAudioClip] = [], musicDuck: ComposerDuck? = nil, micAudioURL: URL? = nil
   ) {
     self.sourceURL = sourceURL
     self.cameraURL = cameraURL
@@ -281,6 +318,9 @@ public struct ComposerExportRequest {
     self.cameraAdjust = cameraAdjust
     self.cameraCutout = cameraCutout
     self.duck = duck
+    self.audioClips = audioClips
+    self.musicDuck = musicDuck
+    self.micAudioURL = micAudioURL
   }
 
   /// What can change without rebuilding the composition.
@@ -434,6 +474,14 @@ public final class ReactionComposer {
     let cameraAudio: AVMutableCompositionTrack?
     /// Where each kept clip landed: output start, take start, length (seconds).
     let clipMap: [ClipPlacement]
+    /// The added sounds, packed onto as few tracks as don't overlap.
+    let audioLanes: [AudioLane]
+  }
+
+  /// A composition track holding added sounds that don't overlap, as placed.
+  struct AudioLane {
+    let track: AVMutableCompositionTrack
+    var clips: [ComposerAudioClip]
   }
 
   /// A video overlay's composition track.
@@ -508,7 +556,8 @@ public final class ReactionComposer {
 
   static func audioMix(
     source: AVMutableCompositionTrack?, camera: AVMutableCompositionTrack?, sourceVolume: Float,
-    micVolume: Float, duck: ComposerDuck? = nil, clips: [ClipPlacement] = []
+    micVolume: Float, duck: ComposerDuck? = nil, clips: [ClipPlacement] = [],
+    lanes: [AudioLane] = [], musicDuck: ComposerDuck? = nil
   ) -> AVMutableAudioMix {
     let mix = AVMutableAudioMix()
     var params: [AVMutableAudioMixInputParameters] = []
@@ -534,8 +583,60 @@ public final class ReactionComposer {
       p.setVolume(max(0, min(1, micVolume)), at: .zero)
       params.append(p)
     }
+    let talking = musicDuck.map { duckRanges($0.intervals, clips: clips) } ?? []
+    let low = Double(max(0, min(1, musicDuck?.level ?? 1)))
+    for lane in lanes {
+      let p = AVMutableAudioMixInputParameters(track: lane.track)
+      p.setVolume(0, at: .zero)
+      for clip in lane.clips {
+        let points = envelope(clip, talking: clip.duck ? talking : [], low: low)
+        for (a, b) in zip(points, points.dropFirst()) where b.t - a.t > 0.0005 {
+          p.setVolumeRamp(
+            fromStartVolume: Float(a.v), toEndVolume: Float(b.v),
+            timeRange: CMTimeRange(start: time(a.t), end: time(b.t)))
+        }
+      }
+      params.append(p)
+    }
     mix.inputParameters = params
     return mix
+  }
+
+  /// A sound's volume over its stretch, as points to ramp between: its level, faded in and out,
+  /// and lowered to `low` times that while you talk (`talking`: output clock, merged).
+  static func envelope(
+    _ clip: ComposerAudioClip, talking: [(start: Double, end: Double)], low: Double
+  ) -> [(t: Double, v: Double)] {
+    let start = clip.at
+    let end = clip.at + clip.duration
+    let level = Double(max(0, min(1, clip.volume)))
+    let fadeIn = min(max(0, clip.fadeIn), clip.duration / 2)
+    let fadeOut = min(max(0, clip.fadeOut), clip.duration / 2)
+    func fade(_ t: Double) -> Double {
+      var g = 1.0
+      if fadeIn > 0, t < start + fadeIn { g = min(g, (t - start) / fadeIn) }
+      if fadeOut > 0, t > end - fadeOut { g = min(g, (end - t) / fadeOut) }
+      return max(0, g)
+    }
+    func duckGain(_ t: Double) -> Double {
+      for r in talking {
+        if t >= r.start && t <= r.end { return low }
+        if t >= r.start - duckFall && t < r.start {
+          return 1 + (low - 1) * (t - (r.start - duckFall)) / duckFall
+        }
+        if t > r.end && t <= r.end + duckRise { return low + (1 - low) * (t - r.end) / duckRise }
+      }
+      return 1
+    }
+    var times: Set<Double> = [start, end, start + fadeIn, end - fadeOut]
+    for r in talking {
+      for t in [r.start - duckFall, r.start, r.end, r.end + duckRise] where t > start && t < end {
+        times.insert(t)
+      }
+    }
+    return times.filter { $0 >= start && $0 <= end }.sorted().map { t in
+      (t: t, v: level * fade(t) * duckGain(t))
+    }
   }
 
   static func build(_ request: ComposerExportRequest, live: ComposerLiveLook? = nil) async throws -> Built {
@@ -546,7 +647,9 @@ public final class ReactionComposer {
     guard let camVideo = try await cameraAsset.loadTracks(withMediaType: .video).first else {
       throw ComposerError.missingVideoTrack("camera")
     }
-    let camAudio = try await cameraAsset.loadTracks(withMediaType: .audio).first
+    let micAsset = request.micAudioURL.map { AVURLAsset(url: $0) }
+    var camAudio = try await micAsset?.loadTracks(withMediaType: .audio).first
+    if camAudio == nil { camAudio = try await cameraAsset.loadTracks(withMediaType: .audio).first }
     let camTrackRange = try await camVideo.load(.timeRange)
     let camTransform = try await camVideo.load(.preferredTransform)
 
@@ -705,6 +808,41 @@ public final class ReactionComposer {
       overlayTracks[overlay.id] = OverlayTrack(trackID: comp.trackID, orientation: orientation(for: transform))
     }
 
+    // Added sounds: each on the first track that's free when it starts.
+    var lanes: [AudioLane] = []
+    for clip in request.audioClips.sorted(by: { $0.at < $1.at }) {
+      let asset = AVURLAsset(url: URL(fileURLWithPath: clip.path))
+      guard let media = try? await asset.loadTracks(withMediaType: .audio).first,
+        let mediaRange = try? await media.load(.timeRange)
+      else { continue }
+      let start = max(0, clip.at)
+      let from = max(0, clip.from + (start - clip.at))
+      let length = min(clip.at + clip.duration, outDuration.seconds) - start
+      let placed = min(length, mediaRange.duration.seconds - from)
+      guard placed > 0.01 else { continue }
+      let index: Int
+      if let free = lanes.firstIndex(where: { trackEnd($0.track).seconds <= start + 0.0005 }) {
+        index = free
+      } else {
+        guard
+          let track = composition.addMutableTrack(
+            withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+        else { continue }
+        lanes.append(AudioLane(track: track, clips: []))
+        index = lanes.count - 1
+      }
+      let track = lanes[index].track
+      try padTo(time(start), track)
+      let at = CMTimeMaximum(time(start), trackEnd(track))
+      try track.insertTimeRange(
+        CMTimeRange(start: CMTimeAdd(mediaRange.start, time(from)), duration: time(placed)),
+        of: media, at: at)
+      lanes[index].clips.append(
+        ComposerAudioClip(
+          path: clip.path, at: at.seconds, from: from, duration: placed, volume: clip.volume,
+          fadeIn: clip.fadeIn, fadeOut: clip.fadeOut, duck: clip.duck))
+    }
+
     if ProcessInfo.processInfo.environment["COMPOSER_DEBUG"] != nil {
       for (name, track) in [("srcV", compSrcVideo), ("srcA", compSrcAudio), ("camV", Optional(compCamVideo)), ("camA", compCamAudio)] {
         guard let track else { continue }
@@ -744,12 +882,14 @@ public final class ReactionComposer {
       videoComposition: videoComposition,
       audioMix: audioMix(
         source: compSrcAudio, camera: compCamAudio, sourceVolume: request.sourceVolume,
-        micVolume: request.micVolume, duck: request.duck, clips: placements),
+        micVolume: request.micVolume, duck: request.duck, clips: placements, lanes: lanes,
+        musicDuck: request.musicDuck),
       timeRange: CMTimeRange(start: .zero, duration: outDuration),
       live: liveLook,
       sourceAudio: compSrcAudio,
       cameraAudio: compCamAudio,
-      clipMap: placements
+      clipMap: placements,
+      audioLanes: lanes
     )
   }
 

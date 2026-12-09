@@ -206,6 +206,9 @@ class ExportRequest {
     this.cameraAdjust,
     this.cameraCutout,
     this.duck,
+    this.audioClips,
+    this.musicDuck,
+    this.micAudioPath,
   });
   String sourcePath;
   String cameraPath;
@@ -240,6 +243,53 @@ class ExportRequest {
   /// Cut the person out of the camera picture.
   bool? cameraCutout;
   DuckSpec? duck;
+
+  /// Sounds laid over the video.
+  List<AudioClipSpec>? audioClips;
+
+  /// When you talk (take clock) and how low the sounds marked duck go then.
+  DuckSpec? musicDuck;
+
+  /// Your voice from this file (on the camera's clock) instead of the camera's own sound.
+  String? micAudioPath;
+}
+
+/// A sound on the finished video's timeline (output clock, seconds): music, a sound effect, a
+/// voice-over or speech. Plays [duration] seconds of the file from [from], starting at [at].
+class AudioClipSpec {
+  AudioClipSpec({
+    required this.path,
+    required this.at,
+    required this.from,
+    required this.duration,
+    required this.volume,
+    required this.fadeIn,
+    required this.fadeOut,
+    required this.duck,
+  });
+  String path;
+  double at;
+  double from;
+  double duration;
+
+  /// 0..1
+  double volume;
+  double fadeIn;
+  double fadeOut;
+
+  /// Lowered while you talk (ExportRequest.musicDuck).
+  bool duck;
+}
+
+/// One of the device's speech voices.
+class VoiceSpec {
+  VoiceSpec({required this.id, required this.name, required this.language, required this.quality});
+  String id;
+  String name;
+  String language;
+
+  /// 0 novelty (robot, bells...), 1 default, 2 enhanced, 3 premium.
+  int quality;
 }
 
 class MediaInfo {
@@ -313,6 +363,35 @@ abstract class ComposerHostApi {
 
   /// True when audio goes to headphones (wired, USB or Bluetooth) rather than the speaker.
   bool isHeadphonesConnected();
+
+  // Sound for the audio lane, all on-device.
+
+  /// Writes the sound of the video or audio file at [path] to [outputPath] (.m4a) and returns
+  /// its length in seconds. Errors: no_sound, failed.
+  @async
+  double extractAudio(String path, String outputPath);
+
+  /// Length of the sound in [path], in seconds. Errors: no_sound.
+  @async
+  double audioDuration(String path);
+
+  /// The device's speech voices, best first.
+  List<VoiceSpec> speechVoices();
+
+  /// Speaks [text] with [voiceId] (null: the device language's default) at [rate] (0.5 slow,
+  /// 1 normal, 1.5 fast) into [outputPath] (.caf) and returns its length in seconds.
+  @async
+  double speak(String text, String? voiceId, double rate, String outputPath);
+
+  /// Starts recording the microphone into [outputPath] (.m4a). Errors: not_allowed, failed.
+  @async
+  void startVoiceRecording(String outputPath);
+
+  /// Stops recording and returns the recording's length in seconds.
+  double stopVoiceRecording();
+
+  /// Silences the preview (for recording a voice-over over it) or brings its sound back.
+  void previewSetMuted(int previewId, bool muted);
 }
 
 @FlutterApi()

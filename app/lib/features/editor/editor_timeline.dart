@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/models/audio_items.dart';
 import '../../core/models/overlays.dart';
 import '../../core/models/take_edit.dart';
 import '../../core/timeline.dart';
@@ -15,6 +16,17 @@ class TimelineThumb {
 
   final double takeTime;
   final String path;
+}
+
+/// An added sound on the timeline (output clock).
+class TimelineSound {
+  const TimelineSound(this.id, this.start, this.end, this.name, this.kind);
+
+  final String id;
+  final double start;
+  final double end;
+  final String name;
+  final AudioKind kind;
 }
 
 /// Which edge of a clip is being trimmed.
@@ -48,7 +60,15 @@ class EditorTimeline extends StatefulWidget {
     this.onSelectOverlay,
     this.onSelectVideo,
     this.videoHighlights = const [],
+    this.sounds = const [],
+    this.selectedSound,
+    this.onSelectSound,
   });
+
+  /// Added sounds, on the output clock.
+  final List<TimelineSound> sounds;
+  final String? selectedSound;
+  final ValueChanged<String?>? onSelectSound;
 
   /// Kept clips (take clock), in order.
   final List<TakeClip> clips;
@@ -137,7 +157,24 @@ class _EditorTimelineState extends State<EditorTimeline> {
   List<int> get _rows => [for (final r in overlayRows(widget.overlays)) math.min(r, _maxRows - 1)];
   int get _rowCount => widget.overlays.isEmpty ? 0 : _rows.reduce(math.max) + 1;
   double get _overlaysSpace => _rowCount == 0 ? 0 : _rowCount * _rowH + _gap;
-  double get _zoomTop => _overlaysTop + _overlaysSpace;
+  double get _soundsTop => _overlaysTop + _overlaysSpace;
+  List<int> get _soundRows => [
+    for (final r in packRows([for (final s in widget.sounds) (s.start, s.end)])) math.min(r, _maxRows - 1),
+  ];
+  int get _soundRowCount => widget.sounds.isEmpty ? 0 : _soundRows.reduce(math.max) + 1;
+  double get _soundsSpace => _soundRowCount == 0 ? 0 : _soundRowCount * _rowH + _gap;
+  double get _zoomTop => _soundsTop + _soundsSpace;
+
+  String? _soundAt(double x, int row) {
+    final t = x / _pps;
+    final rows = _soundRows;
+    for (var i = widget.sounds.length - 1; i >= 0; i--) {
+      final s = widget.sounds[i];
+      if (rows[i] != row) continue;
+      if (t >= s.start && t <= math.max(s.start + 0.3, s.end)) return s.id;
+    }
+    return null;
+  }
 
   @override
   void didUpdateWidget(EditorTimeline old) {
@@ -273,6 +310,12 @@ class _EditorTimelineState extends State<EditorTimeline> {
                             widget.onSelectOverlay?.call(hit == widget.selectedOverlay ? null : hit);
                             return;
                           }
+                          if (y >= _soundsTop && y < _soundsTop + _soundRowCount * _rowH) {
+                            final row = ((y - _soundsTop) / _rowH).floor();
+                            final hit = _soundAt(x, row);
+                            widget.onSelectSound?.call(hit == widget.selectedSound ? null : hit);
+                            return;
+                          }
                           const top = _rulerH + _videoH + _gap;
                           final onCamera = y >= top && y <= top + _cameraH;
                           final i = onCamera ? _clipAtX(x) : null;
@@ -323,6 +366,11 @@ class _EditorTimelineState extends State<EditorTimeline> {
                                   overlaysTop: _overlaysTop,
                                   rowH: _rowH,
                                   highlights: widget.videoHighlights,
+                                  sounds: [
+                                    for (var i = 0; i < widget.sounds.length; i++)
+                                      (widget.sounds[i], _soundRows[i], widget.sounds[i].id == widget.selectedSound),
+                                  ],
+                                  soundsTop: _soundsTop,
                                 ),
                               ),
                             ),
@@ -361,6 +409,12 @@ class _EditorTimelineState extends State<EditorTimeline> {
                   left: 8,
                   top: _overlaysTop + 1,
                   child: const Icon(Icons.layers_outlined, size: 15, color: Colors.white38),
+                ),
+              if (_soundRowCount > 0)
+                Positioned(
+                  left: 8,
+                  top: _soundsTop + 1,
+                  child: const Icon(Icons.music_note_outlined, size: 15, color: Colors.white38),
                 ),
               Positioned(
                 left: half - 1,
@@ -564,7 +618,13 @@ class _LanesPainter extends CustomPainter {
     required this.overlaysTop,
     required this.rowH,
     required this.highlights,
+    this.sounds = const [],
+    this.soundsTop = 0,
   });
+
+  /// (sound, row, selected)
+  final List<(TimelineSound, int, bool)> sounds;
+  final double soundsTop;
 
   final List<(double, double)> highlights;
   final double zoomTop;
@@ -604,7 +664,53 @@ class _LanesPainter extends CustomPainter {
     _video(canvas);
     _captions(canvas);
     _overlays(canvas);
+    _sounds(canvas);
     _keys(canvas);
+  }
+
+  static const _musicColor = Color(0xFF3F9E5A);
+  static const _effectColor = Color(0xFFB0457A);
+  static const _voiceColor = Color(0xFF3C7FC4);
+
+  void _sounds(Canvas canvas) {
+    for (final (sound, row, selected) in sounds) {
+      final top = soundsTop + row * rowH;
+      final rect = Rect.fromLTWH(sound.start * pps + 0.5, top + 1, math.max(8, (sound.end - sound.start) * pps - 1), rowH - 2);
+      final color = switch (sound.kind) {
+        AudioKind.music || AudioKind.extracted => _musicColor,
+        AudioKind.effect => _effectColor,
+        AudioKind.voiceover || AudioKind.speech => _voiceColor,
+      };
+      final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(4));
+      canvas.drawRRect(rrect, Paint()..color = color.withValues(alpha: 0.85));
+      // A light wave pattern, so sounds read as sound at a glance.
+      final wave = Paint()
+        ..color = Colors.white24
+        ..strokeWidth = 1;
+      for (var x = rect.left + 3; x < rect.right - 2; x += 4) {
+        final h = (rowH - 8) * (0.35 + 0.65 * ((math.sin(x * 0.37) + math.sin(x * 0.11)) / 4 + 0.5));
+        canvas.drawLine(Offset(x, rect.center.dy - h / 2), Offset(x, rect.center.dy + h / 2), wave);
+      }
+      if (selected) {
+        canvas.drawRRect(
+          rrect,
+          Paint()
+            ..color = Colors.white
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2,
+        );
+      }
+      if (rect.width > 20) {
+        canvas.save();
+        canvas.clipRect(rect.deflate(2));
+        (TextPainter(
+          text: TextSpan(text: sound.name, style: const TextStyle(fontSize: 10, color: Colors.white)),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+        )..layout()).paint(canvas, Offset(rect.left + 5, rect.top + 2));
+        canvas.restore();
+      }
+    }
   }
 
   void _captions(Canvas canvas) {
