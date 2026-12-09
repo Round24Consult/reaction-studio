@@ -11,6 +11,7 @@ import '../../core/ai/ai_providers.dart';
 import '../../core/ai/ai_services.dart';
 import '../../core/ai/elevenlabs_client.dart';
 import '../../core/auto_cut.dart';
+import '../../core/highlights.dart';
 import '../../core/models/audio_items.dart';
 import '../../core/models/effects.dart';
 import '../common/format.dart';
@@ -888,7 +889,11 @@ class CoverPanel extends StatelessWidget {
     required this.onChanged,
     required this.onSave,
     required this.onRemove,
+    this.onCarousel,
   });
+
+  /// Saves frames across the video to Photos, for a carousel post.
+  final VoidCallback? onCarousel;
 
   final CoverSettings? cover;
 
@@ -971,14 +976,20 @@ class CoverPanel extends StatelessWidget {
                   onChanged: (v) => onChanged(c.copyWith(cy: v)),
                 ),
               ],
-              if (c != null)
-                Wrap(
-                  spacing: 8,
-                  children: [
+              Wrap(
+                spacing: 8,
+                children: [
+                  if (c != null)
                     TextButton.icon(onPressed: onSave, icon: const Icon(Icons.download, size: 18), label: const Text('Save to Photos')),
-                    TextButton(onPressed: onRemove, child: const Text('Remove')),
-                  ],
-                ),
+                  if (onCarousel != null)
+                    TextButton.icon(
+                      onPressed: onCarousel,
+                      icon: const Icon(Icons.view_carousel_outlined, size: 18),
+                      label: const Text('Carousel'),
+                    ),
+                  if (c != null) TextButton(onPressed: onRemove, child: const Text('Remove')),
+                ],
+              ),
             ],
           ),
         ),
@@ -1042,3 +1053,98 @@ class EffectPanel extends StatelessWidget {
     );
   }
 }
+
+/// AI clipper: finds the best stretches of the take and makes one of them the video.
+class ClipperPanel extends StatelessWidget {
+  const ClipperPanel({
+    super.key,
+    required this.length,
+    required this.busy,
+    required this.picks,
+    required this.onLength,
+    required this.onFind,
+    required this.onPreview,
+    required this.onUse,
+  });
+
+  final double length;
+  final bool busy;
+
+  /// Null before the first search.
+  final List<Highlight>? picks;
+  final ValueChanged<double> onLength;
+  final VoidCallback onFind;
+  final ValueChanged<Highlight> onPreview;
+  final ValueChanged<Highlight> onUse;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = picks;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text(
+          'Listens for laughing, cheering and loud moments, and what you say, then picks the best part. On the iPhone.',
+          style: TextStyle(fontSize: 12, color: Colors.white60),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            const SizedBox(width: 64, child: Text('Length')),
+            for (final v in const [15.0, 30.0, 60.0])
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(label: Text('${v.round()}s'), selected: length == v, onSelected: (_) => onLength(v)),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        FilledButton.icon(
+          onPressed: busy ? null : onFind,
+          icon: busy
+              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.content_cut),
+          label: Text(busy ? 'Listening…' : (p == null ? 'Find the best part' : 'Find again')),
+        ),
+        if (p != null && p.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text('Nothing stood out. Try a shorter length.', style: TextStyle(color: Colors.white70)),
+          ),
+        if (p != null)
+          for (final (i, h) in p.indexed)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              leading: CircleAvatar(radius: 12, child: Text('${i + 1}', style: const TextStyle(fontSize: 12))),
+              title: Text('${formatDuration(h.start)} – ${formatDuration(h.end)} of the take'),
+              subtitle: Text(h.reason, style: const TextStyle(fontSize: 12)),
+              onTap: () => onPreview(h),
+              trailing: FilledButton.tonal(onPressed: () => onUse(h), child: const Text('Use it')),
+            ),
+      ],
+    );
+  }
+}
+
+/// Languages offered for translating captions: code and name.
+const kCaptionLanguages = [
+  ('en', 'English'),
+  ('es', 'Spanish'),
+  ('fr', 'French'),
+  ('pt', 'Portuguese'),
+  ('de', 'German'),
+  ('it', 'Italian'),
+  ('nl', 'Dutch'),
+  ('ar', 'Arabic'),
+  ('hi', 'Hindi'),
+  ('zh', 'Chinese'),
+  ('ja', 'Japanese'),
+  ('ko', 'Korean'),
+  ('tr', 'Turkish'),
+  ('ru', 'Russian'),
+  ('yo', 'Yoruba'),
+  ('ha', 'Hausa'),
+  ('ig', 'Igbo'),
+  ('sw', 'Swahili'),
+];

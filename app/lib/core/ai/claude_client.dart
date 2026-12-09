@@ -114,6 +114,61 @@ class ClaudeClient {
         }
       });
 
+  /// [texts] translated into [language] (its English name), one for one.
+  Future<List<String>> translate(String key, {required List<String> texts, required String language}) =>
+      _call(() async {
+        final options = _options(key);
+        options.headers!['anthropic-beta'] = fallbackBeta;
+        final r = await http.post<dynamic>(
+          '$base/v1/messages',
+          options: options,
+          data: {
+            'model': model,
+            'max_tokens': 16000,
+            'fallbacks': 'default',
+            'system':
+                'You translate video captions. Keep each caption short and natural for on-screen text, '
+                'keep names and slang sensible, and return exactly one translation per caption, in order.',
+            'output_config': {
+              'effort': 'low',
+              'format': {
+                'type': 'json_schema',
+                'schema': {
+                  'type': 'object',
+                  'properties': {
+                    'captions': {
+                      'type': 'array',
+                      'items': {'type': 'string'},
+                    },
+                  },
+                  'required': ['captions'],
+                  'additionalProperties': false,
+                },
+              },
+            },
+            'messages': [
+              {
+                'role': 'user',
+                'content': 'Translate these ${texts.length} captions into $language:\n${jsonEncode(texts)}',
+              },
+            ],
+          },
+        );
+        final body = r.data is Map ? r.data as Map : const {};
+        if (body['stop_reason'] == 'refusal') throw AiException('Claude declined to translate these captions.');
+        final text = [
+          for (final block in body['content'] as List? ?? const [])
+            if (block is Map && block['type'] == 'text') block['text'] as String? ?? '',
+        ].join();
+        try {
+          final out = [for (final t in (jsonDecode(text) as Map)['captions'] as List) '$t'];
+          if (out.length != texts.length) throw AiException('Claude returned a different number of captions. Try again.');
+          return out;
+        } on FormatException {
+          throw AiException('Claude sent back something unexpected. Try again.');
+        }
+      });
+
   static Future<T> _call<T>(Future<T> Function() body) async {
     try {
       return await body();

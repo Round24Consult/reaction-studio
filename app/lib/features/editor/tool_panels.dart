@@ -648,6 +648,7 @@ class CaptionsPanel extends StatelessWidget {
     required this.onTranscribe,
     required this.onChanged,
     required this.onEdit,
+    this.onTranslate,
   });
 
   final Captions captions;
@@ -655,6 +656,9 @@ class CaptionsPanel extends StatelessWidget {
   final VoidCallback onTranscribe;
   final void Function(Captions captions, {String? group}) onChanged;
   final VoidCallback onEdit;
+
+  /// Translates the captions into another language.
+  final VoidCallback? onTranslate;
 
   @override
   Widget build(BuildContext context) {
@@ -732,6 +736,16 @@ class CaptionsPanel extends StatelessWidget {
                 label: const Text('Edit text'),
               ),
             ),
+            if (onTranslate != null) ...[
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: onTranslate,
+                  icon: const Icon(Icons.translate, size: 18),
+                  label: const Text('Translate'),
+                ),
+              ),
+            ],
             const SizedBox(width: 8),
             TextButton(
               onPressed: transcribing ? null : onTranscribe,

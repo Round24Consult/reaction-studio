@@ -118,6 +118,12 @@ if args.count == 4 && args[1] == "suggest" {
                a.brightness, a.vibrance, a.shadows, a.highlights, a.sharpen))
   exit(0)
 }
+if args.count == 3 && args[1] == "analyze" {
+  // composer-harness analyze <take>
+  let a = try await TakeAnalyzer.analyze(url: URL(fileURLWithPath: args[2]))
+  print("ANALYZED step=\(a.step) loudness=\(a.loudness.map { String(format: "%.3f", $0) }.joined(separator: ",")) moments=\(a.moments.count)")
+  exit(0)
+}
 if args.count == 5 && args[1] == "import" {
   // composer-harness import <in> <out> <maxSide>
   let info = try ReactionComposer.importImage(

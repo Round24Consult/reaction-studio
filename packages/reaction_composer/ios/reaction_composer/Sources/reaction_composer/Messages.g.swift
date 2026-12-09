@@ -1291,6 +1291,108 @@ struct PostDraftSpec: Hashable, CustomStringConvertible {
   }
 }
 
+/// A stretch where the take sounds like laughing ("laughter") or cheering, gasps and the like
+/// ("excitement").
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct MomentSpec: Hashable, CustomStringConvertible {
+  var start: Double
+  var end: Double
+  var kind: String
+  var confidence: Double
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> MomentSpec? {
+    let start = pigeonVar_list[0] as! Double
+    let end = pigeonVar_list[1] as! Double
+    let kind = pigeonVar_list[2] as! String
+    let confidence = pigeonVar_list[3] as! Double
+
+    return MomentSpec(
+      start: start,
+      end: end,
+      kind: kind,
+      confidence: confidence
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      start,
+      end,
+      kind,
+      confidence,
+    ]
+  }
+  static func == (lhs: MomentSpec, rhs: MomentSpec) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.start, rhs.start) && MessagesPigeonInternal.deepEquals(lhs.end, rhs.end) && MessagesPigeonInternal.deepEquals(lhs.kind, rhs.kind) && MessagesPigeonInternal.deepEquals(lhs.confidence, rhs.confidence)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("MomentSpec")
+    MessagesPigeonInternal.deepHash(value: start, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: end, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: kind, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: confidence, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "MomentSpec(start: \(String(describing: start)), end: \(String(describing: end)), kind: \(String(describing: kind)), confidence: \(String(describing: confidence)))"
+  }
+}
+
+/// How a take sounds over time.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct TakeAnalysisSpec: Hashable, CustomStringConvertible {
+  /// Seconds between loudness values.
+  var step: Double
+  /// 0..1 every [step] seconds from the start.
+  var loudness: [Double]
+  var moments: [MomentSpec]
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> TakeAnalysisSpec? {
+    let step = pigeonVar_list[0] as! Double
+    let loudness = pigeonVar_list[1] as! [Double]
+    let moments = pigeonVar_list[2] as! [MomentSpec]
+
+    return TakeAnalysisSpec(
+      step: step,
+      loudness: loudness,
+      moments: moments
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      step,
+      loudness,
+      moments,
+    ]
+  }
+  static func == (lhs: TakeAnalysisSpec, rhs: TakeAnalysisSpec) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.step, rhs.step) && MessagesPigeonInternal.deepEquals(lhs.loudness, rhs.loudness) && MessagesPigeonInternal.deepEquals(lhs.moments, rhs.moments)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("TakeAnalysisSpec")
+    MessagesPigeonInternal.deepHash(value: step, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: loudness, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: moments, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "TakeAnalysisSpec(step: \(String(describing: step)), loudness: \(String(describing: loudness)), moments: \(String(describing: moments)))"
+  }
+}
+
 /// Generated class from Pigeon that represents data sent in messages.
 struct MediaInfo: Hashable, CustomStringConvertible {
   var durationSec: Double
@@ -1418,6 +1520,10 @@ private class MessagesPigeonCodecReader: FlutterStandardReader {
     case 150:
       return PostDraftSpec.fromList(self.readValue() as! [Any?])
     case 151:
+      return MomentSpec.fromList(self.readValue() as! [Any?])
+    case 152:
+      return TakeAnalysisSpec.fromList(self.readValue() as! [Any?])
+    case 153:
       return MediaInfo.fromList(self.readValue() as! [Any?])
     default:
       return super.readValue(ofType: type)
@@ -1493,8 +1599,14 @@ private class MessagesPigeonCodecWriter: FlutterStandardWriter {
     } else if let value = value as? PostDraftSpec {
       super.writeByte(150)
       super.writeValue(value.toList())
-    } else if let value = value as? MediaInfo {
+    } else if let value = value as? MomentSpec {
       super.writeByte(151)
+      super.writeValue(value.toList())
+    } else if let value = value as? TakeAnalysisSpec {
+      super.writeByte(152)
+      super.writeValue(value.toList())
+    } else if let value = value as? MediaInfo {
+      super.writeByte(153)
       super.writeValue(value.toList())
     } else {
       super.writeValue(value)
@@ -1574,6 +1686,11 @@ protocol ComposerHostApi {
   /// The finished video's frame at [atSec] (output clock), drawn as the export draws it, saved
   /// as a JPEG at [request]'s size to [outputPath] (its outputPath is ignored).
   func renderFrame(request: ExportRequest, atSec: Double, outputPath: String) async throws -> String
+  /// Listens to the take at [path]: loudness over time, and where it hears laughing or excitement.
+  func analyzeTake(path: String) async throws -> TakeAnalysisSpec
+  /// [texts] translated on the device into [to] (a language code such as "es"), from [from]
+  /// (null: detect it). Errors: needs_download, unsupported, unavailable, failed.
+  func translateTexts(texts: [String], from: String?, to: String) async throws -> [String]
   /// Settings that improve the picture at [atSec] of the video at [path] (Apple's automatic
   /// adjustments). [face]: also brighten a face that sits too dark.
   func suggestAdjust(path: String, atSec: Double, face: Bool) async throws -> AdjustSpec
@@ -2028,6 +2145,45 @@ class ComposerHostApiSetup {
       }
     } else {
       renderFrameChannel.setMessageHandler(nil)
+    }
+    /// Listens to the take at [path]: loudness over time, and where it hears laughing or excitement.
+    let analyzeTakeChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.analyzeTake\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      analyzeTakeChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let pathArg = args[0] as! String
+        Task { @MainActor in
+          do {
+            let result = try await api.analyzeTake(path: pathArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      analyzeTakeChannel.setMessageHandler(nil)
+    }
+    /// [texts] translated on the device into [to] (a language code such as "es"), from [from]
+    /// (null: detect it). Errors: needs_download, unsupported, unavailable, failed.
+    let translateTextsChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.translateTexts\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      translateTextsChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let textsArg = args[0] as! [String]
+        let fromArg: String? = nilOrValue(args[1])
+        let toArg = args[2] as! String
+        Task { @MainActor in
+          do {
+            let result = try await api.translateTexts(texts: textsArg, from: fromArg, to: toArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      translateTextsChannel.setMessageHandler(nil)
     }
     /// Settings that improve the picture at [atSec] of the video at [path] (Apple's automatic
     /// adjustments). [face]: also brighten a face that sits too dark.

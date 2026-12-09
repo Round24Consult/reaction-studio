@@ -340,6 +340,28 @@ class PostDraftSpec {
   List<String> hashtags;
 }
 
+/// A stretch where the take sounds like laughing ("laughter") or cheering, gasps and the like
+/// ("excitement").
+class MomentSpec {
+  MomentSpec({required this.start, required this.end, required this.kind, required this.confidence});
+  double start;
+  double end;
+  String kind;
+  double confidence;
+}
+
+/// How a take sounds over time.
+class TakeAnalysisSpec {
+  TakeAnalysisSpec({required this.step, required this.loudness, required this.moments});
+
+  /// Seconds between loudness values.
+  double step;
+
+  /// 0..1 every [step] seconds from the start.
+  List<double> loudness;
+  List<MomentSpec> moments;
+}
+
 class MediaInfo {
   MediaInfo({
     required this.durationSec,
@@ -456,6 +478,15 @@ abstract class ComposerHostApi {
   /// as a JPEG at [request]'s size to [outputPath] (its outputPath is ignored).
   @async
   String renderFrame(ExportRequest request, double atSec, String outputPath);
+
+  /// Listens to the take at [path]: loudness over time, and where it hears laughing or excitement.
+  @async
+  TakeAnalysisSpec analyzeTake(String path);
+
+  /// [texts] translated on the device into [to] (a language code such as "es"), from [from]
+  /// (null: detect it). Errors: needs_download, unsupported, unavailable, failed.
+  @async
+  List<String> translateTexts(List<String> texts, String? from, String to);
 
   /// Settings that improve the picture at [atSec] of the video at [path] (Apple's automatic
   /// adjustments). [face]: also brighten a face that sits too dark.

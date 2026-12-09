@@ -64,6 +64,12 @@ Export the result for TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook
 - **AI pictures and video (fal.ai key).** Media → AI picture draws a picture or sticker from a
   description; AI video makes a short clip from words or from the frame you're on. A picture on
   the video can be edited with words ("add sunglasses"), expanded to a new shape or upscaled.
+- **AI clipper.** Listens to the take on the iPhone (laughing, cheering, loud moments and what you
+  say) and suggests the best 15, 30 or 60 seconds; one tap makes it the video.
+- **Translate captions** on the iPhone (iOS 26, with the language downloaded), or with a Claude
+  key for other languages.
+- **Teleprompter.** Your script scrolls near the camera while you record; it isn't in the video.
+- **Carousel.** Saves frames spread across the finished video to Photos for a carousel post.
 - **Write the post for me.** In Publish, Apple Intelligence writes the caption, hashtags and
   YouTube title from what you said, on the iPhone (iOS 26). Without it, a Claude key does it.
 - **AI tools with your own key (optional).** Add an ElevenLabs API key in Settings → AI services

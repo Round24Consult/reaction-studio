@@ -327,6 +327,18 @@ void main() {
     await tester.tap(find.byTooltip('Done'));
     await pause(tester, 300);
 
+    // The AI clipper listens to the take and suggests clips (using one is covered by unit tests).
+    await tapTool(tester, 'AI clipper');
+    await tester.tap(find.widgetWithText(ChoiceChip, '15s'));
+    await pause(tester, 300);
+    await tester.tap(find.text('Find the best part'));
+    await pumpUntil(tester, () => find.text('Use it').evaluate().isNotEmpty, timeout: const Duration(seconds: 60), reason: 'clips suggested');
+    // ignore: avoid_print
+    print('STEP clipper suggested ${find.text('Use it').evaluate().length} clips');
+    await pause(tester, 1500); // screenshot: the clipper
+    await tester.tap(find.byTooltip('Done'));
+    await pause(tester, 300);
+
     // Media made by fal.ai needs its key, and says so.
     await tapTool(tester, 'Media');
     await tester.tap(find.text('AI picture'));

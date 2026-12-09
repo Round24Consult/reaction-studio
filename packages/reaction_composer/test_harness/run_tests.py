@@ -19,6 +19,7 @@ TEXT = os.path.join(ROOT, "ios/reaction_composer/Sources/reaction_composer/TextR
 AUDIO = os.path.join(ROOT, "ios/reaction_composer/Sources/reaction_composer/AudioTools.swift")
 EFFECTS = os.path.join(ROOT, "ios/reaction_composer/Sources/reaction_composer/FrameEffects.swift")
 RETOUCH = os.path.join(ROOT, "ios/reaction_composer/Sources/reaction_composer/Retouch.swift")
+ANALYSIS = os.path.join(ROOT, "ios/reaction_composer/Sources/reaction_composer/TakeAnalysis.swift")
 BIN = os.path.join(ROOT, "build/composer-harness")
 
 COLORS = {
@@ -170,7 +171,7 @@ def pane(content, x, y, w, h, fill=True, radius=0.0, mirror=False):
 
 def main():
     os.makedirs(os.path.dirname(BIN), exist_ok=True)  # build/ is git-ignored, so absent in CI
-    build = subprocess.run(["swiftc", "-O", CORE, TRANSCRIBER, TEXT, AUDIO, EFFECTS, RETOUCH, os.path.join(HERE, "main.swift"), "-o", BIN],
+    build = subprocess.run(["swiftc", "-O", CORE, TRANSCRIBER, TEXT, AUDIO, EFFECTS, RETOUCH, ANALYSIS, os.path.join(HERE, "main.swift"), "-o", BIN],
                            capture_output=True, text=True)
     if build.returncode != 0:
         sys.exit(f"swiftc failed:\n{build.stderr}")
@@ -574,6 +575,22 @@ def main():
         out = export(d, "mic_replaced", sourcePath=src, cameraPath=cam, width=360, height=640, sourceVolume=0.0,
                      panes=[pane("camera", 0, 0, 1, 1)], segments=whole, micAudioPath=hush)
         check("the camera's tone is gone", mean_volume(out, 0.5, 5.5) < -60, str(mean_volume(out, 0.5, 5.5)))
+
+        print("listening to a take: quiet, then loud, then quiet")
+        loudtake = os.path.join(d, "loudtake.mp4")
+        ffmpeg("-f", "lavfi", "-i", "color=c=black:s=160x284:d=6:r=30",
+               "-f", "lavfi", "-i", "sine=frequency=600:duration=6",
+               "-af", "volume='if(between(t,2,4),1,0.02)':eval=frame",
+               "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", loudtake)
+        res = subprocess.run([BIN, "analyze", loudtake], capture_output=True, text=True)
+        check("analysis runs", res.returncode == 0 and "ANALYZED" in res.stdout, res.stdout + res.stderr)
+        if "ANALYZED" in res.stdout:
+            values = [float(v) for v in res.stdout.split("loudness=")[1].split()[0].split(",")]
+            step = float(res.stdout.split("step=")[1].split()[0])
+            mid = values[int(3.0 / step)]
+            edge = values[int(0.5 / step)]
+            check("about 6 s of values", abs(len(values) * step - 6) < 0.6, str(len(values)))
+            check("loud in the middle, quiet before", mid > edge * 10, f"{edge:.4f} vs {mid:.4f}")
 
         print("taking the sound out of a video")
         res = subprocess.run([BIN, "extract", src, os.path.join(d, "extracted.m4a")], capture_output=True, text=True)

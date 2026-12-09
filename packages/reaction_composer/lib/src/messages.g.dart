@@ -1358,6 +1358,126 @@ class PostDraftSpec {
   }
 }
 
+/// A stretch where the take sounds like laughing ("laughter") or cheering, gasps and the like
+/// ("excitement").
+class MomentSpec {
+  MomentSpec({
+    required this.start,
+    required this.end,
+    required this.kind,
+    required this.confidence,
+  });
+
+  double start;
+
+  double end;
+
+  String kind;
+
+  double confidence;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      start,
+      end,
+      kind,
+      confidence,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static MomentSpec decode(Object result) {
+    result as List<Object?>;
+    return MomentSpec(
+      start: result[0]! as double,
+      end: result[1]! as double,
+      kind: result[2]! as String,
+      confidence: result[3]! as double,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! MomentSpec || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(start, other.start) && _deepEquals(end, other.end) && _deepEquals(kind, other.kind) && _deepEquals(confidence, other.confidence);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'MomentSpec(start: $start, end: $end, kind: $kind, confidence: $confidence)';
+  }
+}
+
+/// How a take sounds over time.
+class TakeAnalysisSpec {
+  TakeAnalysisSpec({
+    required this.step,
+    required this.loudness,
+    required this.moments,
+  });
+
+  /// Seconds between loudness values.
+  double step;
+
+  /// 0..1 every [step] seconds from the start.
+  List<double> loudness;
+
+  List<MomentSpec> moments;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      step,
+      loudness,
+      moments,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static TakeAnalysisSpec decode(Object result) {
+    result as List<Object?>;
+    return TakeAnalysisSpec(
+      step: result[0]! as double,
+      loudness: (result[1]! as List<Object?>).cast<double>(),
+      moments: (result[2]! as List<Object?>).cast<MomentSpec>(),
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! TakeAnalysisSpec || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(step, other.step) && _deepEquals(loudness, other.loudness) && _deepEquals(moments, other.moments);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'TakeAnalysisSpec(step: $step, loudness: $loudness, moments: $moments)';
+  }
+}
+
 class MediaInfo {
   MediaInfo({
     required this.durationSec,
@@ -1497,8 +1617,14 @@ class _PigeonCodec extends StandardMessageCodec {
     }    else if (value is PostDraftSpec) {
       buffer.putUint8(150);
       writeValue(buffer, value.encode());
-    }    else if (value is MediaInfo) {
+    }    else if (value is MomentSpec) {
       buffer.putUint8(151);
+      writeValue(buffer, value.encode());
+    }    else if (value is TakeAnalysisSpec) {
+      buffer.putUint8(152);
+      writeValue(buffer, value.encode());
+    }    else if (value is MediaInfo) {
+      buffer.putUint8(153);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -1559,6 +1685,10 @@ class _PigeonCodec extends StandardMessageCodec {
       case 150:
         return PostDraftSpec.decode(readValue(buffer)!);
       case 151:
+        return MomentSpec.decode(readValue(buffer)!);
+      case 152:
+        return TakeAnalysisSpec.decode(readValue(buffer)!);
+      case 153:
         return MediaInfo.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
@@ -2052,6 +2182,45 @@ class ComposerHostApi {
     )
     ;
     return pigeonVar_replyValue! as String;
+  }
+
+  /// Listens to the take at [path]: loudness over time, and where it hears laughing or excitement.
+  Future<TakeAnalysisSpec> analyzeTake(String path) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.analyzeTake$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[path]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as TakeAnalysisSpec;
+  }
+
+  /// [texts] translated on the device into [to] (a language code such as "es"), from [from]
+  /// (null: detect it). Errors: needs_download, unsupported, unavailable, failed.
+  Future<List<String>> translateTexts(List<String> texts, String? from, String to) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.translateTexts$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[texts, from, to]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return (pigeonVar_replyValue! as List<Object?>).cast<String>();
   }
 
   /// Settings that improve the picture at [atSec] of the video at [path] (Apple's automatic

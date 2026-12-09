@@ -20,6 +20,7 @@ export 'src/messages.g.dart'
         EffectSpec,
         ExportRequest,
         MediaInfo,
+        MomentSpec,
         OverlayKind,
         OverlaySpec,
         OverlayTextStyle,
@@ -27,6 +28,7 @@ export 'src/messages.g.dart'
         PaneSpec,
         PostDraftSpec,
         SegmentSpec,
+        TakeAnalysisSpec,
         TransitionKindSpec,
         VoiceSpec,
         ZoomKeySpec;
@@ -162,6 +164,14 @@ class ReactionComposer implements ComposerFlutterApi {
   /// A post's title, caption and hashtags from what was said, written on the device. Throws a
   /// PlatformException (codes unavailable, failed).
   Future<PostDraftSpec> writePost(String transcript, String videoTitle) => _host.writePost(transcript, videoTitle);
+
+  /// Loudness over time and where the take at [path] sounds like laughing or excitement.
+  Future<TakeAnalysisSpec> analyzeTake(String path) => _host.analyzeTake(path);
+
+  /// [texts] translated on the device into [to] ("es"...). Throws a PlatformException (codes
+  /// needs_download, unsupported, unavailable, failed).
+  Future<List<String>> translateTexts(List<String> texts, String to, {String? from}) =>
+      _host.translateTexts(texts, from, to);
 
   /// The finished video's frame at [atSec] (output clock) as a JPEG at [request]'s size.
   Future<String> renderFrame(ExportRequest request, double atSec, String outputPath) =>

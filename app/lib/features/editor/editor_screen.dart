@@ -21,6 +21,7 @@ import '../../core/ai/ai_services.dart';
 import '../../core/auto_cut.dart';
 import '../../core/edit_history.dart';
 import '../../core/export_builder.dart';
+import '../../core/highlights.dart';
 import '../../core/layout_math.dart';
 import '../../core/models/audio_items.dart';
 import '../../core/models/effects.dart';
@@ -58,6 +59,7 @@ enum EditorTool {
   effects,
   effect,
   cover,
+  clipper,
 }
 
 /// Edits a take after recording: a live preview drawn by the export engine, a timeline to
@@ -102,6 +104,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   double? _videoSelection;
   bool _transcribing = false;
   bool _analyzing = false;
+  double _clipLength = 30;
+  bool _clipping = false;
+  List<Highlight>? _highlights;
   String? _coverPreview;
   bool _coverRendering = false;
   int _coverRender = 0;
@@ -1353,6 +1358,163 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     }
   }
 
+  // MARK: AI clipper
+
+  Future<void> _findHighlights() async {
+    setState(() => _clipping = true);
+    try {
+      final paths = ref.read(appPathsProvider);
+      final a = await _composer.analyzeTake(paths.abs(_p.cameraFile));
+      if (!mounted) return;
+      final picks = findHighlights(
+        takeDuration: _p.cameraDuration,
+        length: _clipLength,
+        words: _p.edit.captions.words,
+        moments: [for (final m in a.moments) Moment(m.start, m.end, m.kind, m.confidence)],
+        loudness: a.loudness,
+        step: a.step,
+      );
+      setState(() => _highlights = picks);
+      if (!_p.edit.captions.hasTranscript) {
+        _snack('Tip: transcribe in Captions first, so clips start and end on whole words.');
+      }
+    } on PlatformException catch (e) {
+      _snack(e.message ?? "The take couldn't be listened to.");
+    } finally {
+      if (mounted) setState(() => _clipping = false);
+    }
+  }
+
+  void _useHighlight(Highlight h) {
+    final clips = clipsFor(h, _p.edit.clips, _p.cameraDuration);
+    _change(_p.copyWith(edit: _p.edit.copyWith(clips: clips)), takeTime: clips.first.start);
+    setState(() {
+      _tool = EditorTool.none;
+      _highlights = null;
+    });
+    _snack('The video is now ${formatDuration(outputDuration(clips))}. Undo brings the rest back.');
+  }
+
+  // MARK: Translating captions
+
+  Future<void> _translateCaptions() async {
+    final cues = _p.edit.captions.cues;
+    if (cues.isEmpty) return;
+    final lang = await showModalBottomSheet<(String, String)>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => FractionallySizedBox(
+        heightFactor: 0.6,
+        child: ListView(
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text('Translate captions into', style: TextStyle(fontWeight: FontWeight.w600)),
+            ),
+            for (final l in kCaptionLanguages)
+              ListTile(title: Text(l.$2), onTap: () => Navigator.pop(context, l)),
+          ],
+        ),
+      ),
+    );
+    if (lang == null || !mounted) return;
+    final texts = [for (final c in cues) c.text];
+    List<String>? out;
+    String? onDeviceProblem;
+    try {
+      out = await withBusy(context, 'Translating on the iPhone…', () => _composer.translateTexts(texts, lang.$1));
+    } on PlatformException catch (e) {
+      onDeviceProblem = e.message;
+    }
+    if (out == null) {
+      // Apple's translation can't do it here: Claude can, with a key.
+      if (!mounted) return;
+      final key = (await ref.read(aiKeysProvider.future))[AiService.claude];
+      if (key == null) {
+        _snack(onDeviceProblem ?? "The captions couldn't be translated.");
+        return;
+      }
+      if (!mounted) return;
+      try {
+        final claude = ref.read(claudeProvider);
+        out = await withBusy(context, 'Translating with Claude…', () => claude.translate(key, texts: texts, language: lang.$2));
+      } on AiException catch (e) {
+        _snack(e.message);
+        return;
+      }
+    }
+    if (out == null || !mounted) return;
+    final translated = [for (var i = 0; i < cues.length; i++) cues[i].withText(out[i])];
+    _setCaptions(_p.edit.captions.copyWith(cues: translated));
+    _snack('Captions are in ${lang.$2}. Undo brings the original back.');
+  }
+
+  // MARK: Carousel
+
+  /// Saves [count] frames spread across the finished video to Photos.
+  Future<void> _saveCarousel() async {
+    final count = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('Carousel', style: TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 4),
+              const Text(
+                'Saves frames spread across the finished video to Photos, ready for a carousel post.',
+                style: TextStyle(fontSize: 12, color: Colors.white60),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final n in const [4, 6, 8, 10])
+                    ActionChip(label: Text('$n pictures'), onPressed: () => Navigator.pop(context, n)),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (count == null || !mounted) return;
+    if (!await Gal.hasPermission() && !await Gal.requestPermission()) return;
+    if (!mounted) return;
+    final paths = ref.read(appPathsProvider);
+    final total = outputDuration(_clips);
+    final dir = path.join(paths.projectDir(_p.id), 'carousel');
+    try {
+      await withBusy(context, 'Saving $count pictures…', () async {
+        final request = buildExportRequest(
+          project: _p,
+          aspect: _aspect,
+          spec: _spec,
+          sourcePath: paths.abs(_p.sourceFile),
+          cameraPath: paths.abs(_p.cameraFile),
+          outputPath: '',
+          resolve: paths.abs,
+        );
+        for (var i = 0; i < count; i++) {
+          final at = total * (i + 0.5) / count;
+          final out = path.join(dir, 'frame_${i + 1}.jpg');
+          await _composer.renderFrame(request, at, out);
+          await Gal.putImage(out, album: 'Reaction Studio');
+        }
+      });
+      _snack('$count pictures saved to Photos.');
+    } on PlatformException catch (e) {
+      _snack(e.message ?? "The pictures couldn't be saved.");
+    } on GalException catch (e) {
+      _snack(e.type.message);
+    }
+  }
+
   // MARK: Cover
 
   /// Draws the cover at preview size for the Cover panel.
@@ -1959,6 +2121,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             onTranscribe: _transcribe,
             onChanged: (c, {group}) => _setCaptions(c, group: group),
             onEdit: _editCaptions,
+            onTranslate: _translateCaptions,
           ),
         );
       case EditorTool.adjust:
@@ -2035,6 +2198,23 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             onApply: _applyAutoCut,
           ),
         );
+      case EditorTool.clipper:
+        return ToolPanel(
+          title: 'AI clipper',
+          onDone: () => _openTool(EditorTool.none),
+          child: ClipperPanel(
+            length: _clipLength,
+            busy: _clipping,
+            picks: _highlights,
+            onLength: (v) => setState(() {
+              _clipLength = v;
+              _highlights = null;
+            }),
+            onFind: _findHighlights,
+            onPreview: (h) => _seekTo(takeToOutput(_clips, h.start)),
+            onUse: _useHighlight,
+          ),
+        );
       case EditorTool.cover:
         return ToolPanel(
           title: 'Cover',
@@ -2048,6 +2228,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             onChanged: _setCover,
             onSave: _saveCover,
             onRemove: () => _setCover(null),
+            onCarousel: _saveCarousel,
           ),
         );
       case EditorTool.effects:
@@ -2147,6 +2328,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
               : [
                   ToolItem(Icons.content_cut, 'Split', _split),
                   ToolItem(Icons.auto_fix_high, 'AutoCut', () => _openTool(EditorTool.autoCut)),
+                  ToolItem(Icons.movie_filter_outlined, 'AI clipper', () => _openTool(EditorTool.clipper)),
                   ToolItem(Icons.library_music_outlined, 'Sounds', _openSounds),
                   ToolItem(Icons.auto_awesome_outlined, 'Effects', () => _openTool(EditorTool.effects)),
                   ToolItem(Icons.image_outlined, 'Cover', () {

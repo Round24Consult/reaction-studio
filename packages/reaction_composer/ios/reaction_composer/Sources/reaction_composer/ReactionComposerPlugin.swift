@@ -358,6 +358,36 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
     }
   }
 
+  // MARK: Listening and translating
+
+  func analyzeTake(path: String) async throws -> TakeAnalysisSpec {
+    do {
+      let a = try await TakeAnalyzer.analyze(url: URL(fileURLWithPath: path))
+      return TakeAnalysisSpec(
+        step: a.step, loudness: a.loudness,
+        moments: a.moments.map { MomentSpec(start: $0.start, end: $0.end, kind: $0.kind, confidence: $0.confidence) })
+    } catch AudioToolError.noSound {
+      throw PigeonError(code: "no_sound", message: AudioToolError.noSound.localizedDescription, details: nil)
+    } catch {
+      throw PigeonError(code: "failed", message: error.localizedDescription, details: nil)
+    }
+  }
+
+  func translateTexts(texts: [String], from: String?, to: String) async throws -> [String] {
+    do {
+      return try await CaptionTranslator.translate(texts, from: from, to: to)
+    } catch let error as CaptionTranslatorError {
+      let code: String
+      switch error {
+      case .needsDownload: code = "needs_download"
+      case .unsupported: code = "unsupported"
+      case .unavailable: code = "unavailable"
+      case .failed: code = "failed"
+      }
+      throw PigeonError(code: code, message: error.localizedDescription, details: nil)
+    }
+  }
+
   // MARK: Frames
 
   func renderFrame(request: ExportRequest, atSec: Double, outputPath: String) async throws -> String {
