@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/models/audio_items.dart';
+import '../../core/models/effects.dart';
 import '../../core/models/overlays.dart';
 import '../../core/models/take_edit.dart';
 import '../../core/timeline.dart';
@@ -27,6 +28,16 @@ class TimelineSound {
   final double end;
   final String name;
   final AudioKind kind;
+}
+
+/// An effect on the timeline (output clock).
+class TimelineEffect {
+  const TimelineEffect(this.id, this.start, this.end, this.kind);
+
+  final String id;
+  final double start;
+  final double end;
+  final EffectKind kind;
 }
 
 /// Which edge of a clip is being trimmed.
@@ -63,7 +74,19 @@ class EditorTimeline extends StatefulWidget {
     this.sounds = const [],
     this.selectedSound,
     this.onSelectSound,
+    this.effects = const [],
+    this.selectedEffect,
+    this.onSelectEffect,
+    this.cuts = const [],
   });
+
+  /// Effects, on the output clock.
+  final List<TimelineEffect> effects;
+  final String? selectedEffect;
+  final ValueChanged<String?>? onSelectEffect;
+
+  /// Output times of the cuts that get a transition (marked on the camera lane).
+  final List<double> cuts;
 
   /// Added sounds, on the output clock.
   final List<TimelineSound> sounds;
@@ -163,7 +186,24 @@ class _EditorTimelineState extends State<EditorTimeline> {
   ];
   int get _soundRowCount => widget.sounds.isEmpty ? 0 : _soundRows.reduce(math.max) + 1;
   double get _soundsSpace => _soundRowCount == 0 ? 0 : _soundRowCount * _rowH + _gap;
-  double get _zoomTop => _soundsTop + _soundsSpace;
+  double get _effectsTop => _soundsTop + _soundsSpace;
+  List<int> get _effectRows => [
+    for (final r in packRows([for (final e in widget.effects) (e.start, e.end)])) math.min(r, _maxRows - 1),
+  ];
+  int get _effectRowCount => widget.effects.isEmpty ? 0 : _effectRows.reduce(math.max) + 1;
+  double get _effectsSpace => _effectRowCount == 0 ? 0 : _effectRowCount * _rowH + _gap;
+  double get _zoomTop => _effectsTop + _effectsSpace;
+
+  String? _effectAt(double x, int row) {
+    final t = x / _pps;
+    final rows = _effectRows;
+    for (var i = widget.effects.length - 1; i >= 0; i--) {
+      final e = widget.effects[i];
+      if (rows[i] != row) continue;
+      if (t >= e.start && t <= math.max(e.start + 0.3, e.end)) return e.id;
+    }
+    return null;
+  }
 
   String? _soundAt(double x, int row) {
     final t = x / _pps;
@@ -316,6 +356,12 @@ class _EditorTimelineState extends State<EditorTimeline> {
                             widget.onSelectSound?.call(hit == widget.selectedSound ? null : hit);
                             return;
                           }
+                          if (y >= _effectsTop && y < _effectsTop + _effectRowCount * _rowH) {
+                            final row = ((y - _effectsTop) / _rowH).floor();
+                            final hit = _effectAt(x, row);
+                            widget.onSelectEffect?.call(hit == widget.selectedEffect ? null : hit);
+                            return;
+                          }
                           const top = _rulerH + _videoH + _gap;
                           final onCamera = y >= top && y <= top + _cameraH;
                           final i = onCamera ? _clipAtX(x) : null;
@@ -371,6 +417,12 @@ class _EditorTimelineState extends State<EditorTimeline> {
                                       (widget.sounds[i], _soundRows[i], widget.sounds[i].id == widget.selectedSound),
                                   ],
                                   soundsTop: _soundsTop,
+                                  effects: [
+                                    for (var i = 0; i < widget.effects.length; i++)
+                                      (widget.effects[i], _effectRows[i], widget.effects[i].id == widget.selectedEffect),
+                                  ],
+                                  effectsTop: _effectsTop,
+                                  cuts: widget.cuts,
                                 ),
                               ),
                             ),
@@ -415,6 +467,12 @@ class _EditorTimelineState extends State<EditorTimeline> {
                   left: 8,
                   top: _soundsTop + 1,
                   child: const Icon(Icons.music_note_outlined, size: 15, color: Colors.white38),
+                ),
+              if (_effectRowCount > 0)
+                Positioned(
+                  left: 8,
+                  top: _effectsTop + 1,
+                  child: const Icon(Icons.auto_awesome_outlined, size: 15, color: Colors.white38),
                 ),
               Positioned(
                 left: half - 1,
@@ -620,7 +678,15 @@ class _LanesPainter extends CustomPainter {
     required this.highlights,
     this.sounds = const [],
     this.soundsTop = 0,
+    this.effects = const [],
+    this.effectsTop = 0,
+    this.cuts = const [],
   });
+
+  /// (effect, row, selected)
+  final List<(TimelineEffect, int, bool)> effects;
+  final double effectsTop;
+  final List<double> cuts;
 
   /// (sound, row, selected)
   final List<(TimelineSound, int, bool)> sounds;
@@ -665,7 +731,54 @@ class _LanesPainter extends CustomPainter {
     _captions(canvas);
     _overlays(canvas);
     _sounds(canvas);
+    _effects(canvas);
+    _cuts(canvas);
     _keys(canvas);
+  }
+
+  static const _effectColor2 = Color(0xFFC9A227);
+
+  void _effects(Canvas canvas) {
+    for (final (effect, row, selected) in effects) {
+      final top = effectsTop + row * rowH;
+      final rect = Rect.fromLTWH(effect.start * pps + 0.5, top + 1, math.max(8, (effect.end - effect.start) * pps - 1), rowH - 2);
+      final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(4));
+      canvas.drawRRect(rrect, Paint()..color = _effectColor2.withValues(alpha: 0.85));
+      if (selected) {
+        canvas.drawRRect(
+          rrect,
+          Paint()
+            ..color = Colors.white
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2,
+        );
+      }
+      if (rect.width > 20) {
+        canvas.save();
+        canvas.clipRect(rect.deflate(2));
+        (TextPainter(
+          text: TextSpan(text: effect.kind.label, style: const TextStyle(fontSize: 10, color: Colors.black87)),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+        )..layout()).paint(canvas, Offset(rect.left + 5, rect.top + 2));
+        canvas.restore();
+      }
+    }
+  }
+
+  /// A small diamond on each cut that gets a transition.
+  void _cuts(Canvas canvas) {
+    final y = rulerH + videoH + gap - 3;
+    for (final c in cuts) {
+      final x = c * pps;
+      final path = Path()
+        ..moveTo(x, y - 4)
+        ..lineTo(x + 4, y)
+        ..lineTo(x, y + 4)
+        ..lineTo(x - 4, y)
+        ..close();
+      canvas.drawPath(path, Paint()..color = _effectColor2);
+    }
   }
 
   static const _musicColor = Color(0xFF3F9E5A);

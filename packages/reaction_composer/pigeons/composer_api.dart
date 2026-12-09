@@ -168,11 +168,25 @@ class AdjustSpec {
     required this.contrast,
     required this.saturation,
     required this.warmth,
+    this.vibrance,
+    this.shadows,
+    this.highlights,
+    this.sharpen,
+    this.smooth,
   });
   double brightness;
   double contrast;
   double saturation;
   double warmth;
+
+  /// 0..1 each; null means 0.
+  double? vibrance;
+  double? shadows;
+  double? highlights;
+  double? sharpen;
+
+  /// Softer skin (Retouch).
+  double? smooth;
 }
 
 /// Lowers the source to [level] of its volume between starts[i] and ends[i] (take clock).
@@ -209,6 +223,9 @@ class ExportRequest {
     this.audioClips,
     this.musicDuck,
     this.micAudioPath,
+    this.effects,
+    this.transition,
+    this.transitionDuration,
   });
   String sourcePath;
   String cameraPath;
@@ -252,6 +269,27 @@ class ExportRequest {
 
   /// Your voice from this file (on the camera's clock) instead of the camera's own sound.
   String? micAudioPath;
+  List<EffectSpec>? effects;
+
+  /// Null: none.
+  TransitionKindSpec? transition;
+
+  /// Seconds, centred on each cut. Null: 0.3.
+  double? transitionDuration;
+}
+
+enum EffectKindSpec { flash, shake, zoomPunch, glitch, blur, mono, vignette, pulse }
+
+/// How the picture moves across each cut between kept clips.
+enum TransitionKindSpec { none, flash, fadeBlack, zoom, blur, glitch }
+
+/// An effect over the whole frame from [start] to [end] (take clock); [intensity] 0..1.
+class EffectSpec {
+  EffectSpec({required this.kind, required this.start, required this.end, required this.intensity});
+  EffectKindSpec kind;
+  double start;
+  double end;
+  double intensity;
 }
 
 /// A sound on the finished video's timeline (output clock, seconds): music, a sound effect, a
@@ -290,6 +328,16 @@ class VoiceSpec {
 
   /// 0 novelty (robot, bells...), 1 default, 2 enhanced, 3 premium.
   int quality;
+}
+
+/// A post's text, written from what was said.
+class PostDraftSpec {
+  PostDraftSpec({required this.title, required this.caption, required this.hashtags});
+  String title;
+  String caption;
+
+  /// Without the # sign.
+  List<String> hashtags;
 }
 
 class MediaInfo {
@@ -392,6 +440,27 @@ abstract class ComposerHostApi {
 
   /// Silences the preview (for recording a voice-over over it) or brings its sound back.
   void previewSetMuted(int previewId, bool muted);
+
+  // Writing with Apple Intelligence, on-device (iOS 26+).
+
+  /// "available", or why the on-device model can't write: unsupportedOS, notEligible,
+  /// notEnabled, notReady.
+  String postWriterStatus();
+
+  /// A title, caption and hashtags from [transcript]. Errors: unavailable (message says why),
+  /// failed.
+  @async
+  PostDraftSpec writePost(String transcript, String videoTitle);
+
+  /// The finished video's frame at [atSec] (output clock), drawn as the export draws it, saved
+  /// as a JPEG at [request]'s size to [outputPath] (its outputPath is ignored).
+  @async
+  String renderFrame(ExportRequest request, double atSec, String outputPath);
+
+  /// Settings that improve the picture at [atSec] of the video at [path] (Apple's automatic
+  /// adjustments). [face]: also brighten a face that sits too dark.
+  @async
+  AdjustSpec suggestAdjust(String path, double atSec, bool face);
 }
 
 @FlutterApi()

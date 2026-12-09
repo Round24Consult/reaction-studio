@@ -15,6 +15,8 @@ class PublishRequest {
     required this.caption,
     this.title = '',
     this.youtubePrivacy = 'public',
+    this.coverPath,
+    this.coverAtMs,
   });
 
   final String path;
@@ -28,6 +30,12 @@ class PublishRequest {
 
   /// 'public', 'unlisted' or 'private'.
   final String youtubePrivacy;
+
+  /// A cover picture (JPEG) for platforms that take one (YouTube's custom thumbnail).
+  final String? coverPath;
+
+  /// Where the cover frame is in the video, for platforms that pick a frame (Instagram).
+  final int? coverAtMs;
 }
 
 /// Lets the user pick one of several Facebook Pages; returns its index.

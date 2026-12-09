@@ -159,7 +159,14 @@ class _KeySheetState extends ConsumerState<_KeySheet> {
       _error = null;
     });
     try {
-      if (widget.service == AiService.elevenLabs) await ref.read(elevenLabsProvider).checkKey(key);
+      switch (widget.service) {
+        case AiService.elevenLabs:
+          await ref.read(elevenLabsProvider).checkKey(key);
+        case AiService.claude:
+          await ref.read(claudeProvider).checkKey(key);
+        case AiService.fal || AiService.heyGen:
+          break;
+      }
       await ref.read(aiKeysProvider.notifier).save(widget.service, key);
       if (mounted) Navigator.pop(context, true);
     } on AiException catch (e) {
@@ -216,7 +223,7 @@ class _KeySheetState extends ConsumerState<_KeySheet> {
             onPressed: _checking ? null : _save,
             child: _checking
                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                : Text(service == AiService.elevenLabs ? 'Check and save' : 'Save'),
+                : Text(service == AiService.elevenLabs || service == AiService.claude ? 'Check and save' : 'Save'),
           ),
           if (current != null)
             TextButton(

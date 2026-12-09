@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 
 import 'http_errors.dart';
@@ -144,9 +146,28 @@ class YouTubeClient extends SocialClient {
       onSendProgress: (sent, _) => onProgress(request.facts.bytes > 0 ? sent / request.facts.bytes : 0),
     );
     final id = r.data!['id'] as String;
+    // 3. The cover as a custom thumbnail. YouTube allows it only on verified channels, so a
+    // refusal is noted rather than failing the post.
+    String? thumbNote;
+    final cover = request.coverPath;
+    if (cover != null && File(cover).existsSync()) {
+      try {
+        final length = File(cover).lengthSync();
+        await http.post<dynamic>(
+          'https://www.googleapis.com/upload/youtube/v3/thumbnails/set',
+          queryParameters: {'videoId': id},
+          data: SocialClient.body(cover),
+          options: Options(headers: {...auth, Headers.contentLengthHeader: length}, contentType: 'image/jpeg'),
+        );
+      } on DioException catch (e) {
+        final why = platformMessage(e.response?.data);
+        thumbNote = "Cover not set${why == null ? '' : ': $why'} (custom thumbnails need a verified YouTube channel).";
+      }
+    }
+    final notes = [if (request.youtubePrivacy != 'public') 'Uploaded as ${request.youtubePrivacy}.', ?thumbNote];
     return PublishOutcome(
       url: short ? 'https://youtube.com/shorts/$id' : 'https://youtu.be/$id',
-      note: request.youtubePrivacy == 'public' ? null : 'Uploaded as ${request.youtubePrivacy}.',
+      note: notes.isEmpty ? null : notes.join(' '),
     );
   });
 

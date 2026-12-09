@@ -893,6 +893,9 @@ class AdjustPanel extends StatelessWidget {
     required this.adjust,
     required this.onTarget,
     required this.onChanged,
+    this.onAutoEnhance,
+    this.onLightFace,
+    this.analyzing = false,
   });
 
   final PaneKind target;
@@ -900,6 +903,13 @@ class AdjustPanel extends StatelessWidget {
   final Adjust adjust;
   final ValueChanged<PaneKind> onTarget;
   final void Function(Adjust adjust, {String? group}) onChanged;
+
+  /// Looks at the current frame and sets the light, colour and sharpness to suit it.
+  final VoidCallback? onAutoEnhance;
+
+  /// Brightens your face if it sits too dark (camera only).
+  final VoidCallback? onLightFace;
+  final bool analyzing;
 
   @override
   Widget build(BuildContext context) {
@@ -926,10 +936,66 @@ class AdjustPanel extends StatelessWidget {
             for (final e in Adjust.presets.entries)
               ChoiceChip(
                 label: Text(e.key),
-                selected: adjust == e.value,
-                onSelected: (_) => onChanged(e.value),
+                selected: adjust.look == e.value,
+                onSelected: (_) => onChanged(adjust.withLook(e.value)),
               ),
           ],
+        ),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            FilledButton.tonalIcon(
+              onPressed: analyzing ? null : onAutoEnhance,
+              icon: analyzing
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.auto_fix_high, size: 18),
+              label: const Text('Auto enhance'),
+            ),
+            if (target == PaneKind.camera)
+              FilledButton.tonalIcon(
+                onPressed: analyzing ? null : onLightFace,
+                icon: const Icon(Icons.light_mode_outlined, size: 18),
+                label: const Text('Light my face'),
+              ),
+          ],
+        ),
+        if (target == PaneKind.camera)
+          SliderRow(
+            icon: Icons.face_retouching_natural,
+            label: 'Smooth skin',
+            value: adjust.smooth,
+            display: '${(adjust.smooth * 100).round()}%',
+            onChanged: (v) => onChanged(adjust.copyWith(smooth: v), group: 'smooth'),
+          ),
+        SliderRow(
+          icon: Icons.wb_shade_outlined,
+          label: 'Shadows',
+          value: adjust.shadows,
+          display: '${(adjust.shadows * 100).round()}%',
+          onChanged: (v) => onChanged(adjust.copyWith(shadows: v), group: 'shadows'),
+        ),
+        SliderRow(
+          icon: Icons.wb_sunny_outlined,
+          label: 'Highlights',
+          value: adjust.highlights,
+          display: '${(adjust.highlights * 100).round()}%',
+          onChanged: (v) => onChanged(adjust.copyWith(highlights: v), group: 'highlights'),
+        ),
+        SliderRow(
+          icon: Icons.color_lens_outlined,
+          label: 'Vibrance',
+          value: adjust.vibrance,
+          display: '${(adjust.vibrance * 100).round()}%',
+          onChanged: (v) => onChanged(adjust.copyWith(vibrance: v), group: 'vibrance'),
+        ),
+        SliderRow(
+          icon: Icons.details,
+          label: 'Sharpen',
+          value: adjust.sharpen,
+          display: '${(adjust.sharpen * 100).round()}%',
+          onChanged: (v) => onChanged(adjust.copyWith(sharpen: v), group: 'sharpen'),
         ),
         SliderRow(
           icon: Icons.brightness_6_outlined,

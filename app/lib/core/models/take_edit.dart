@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'audio_items.dart';
+import 'effects.dart';
 import 'overlays.dart';
 import 'segment.dart';
 
@@ -234,7 +235,21 @@ class TakeEdit {
     this.audio = const [],
     this.cleanVoiceFile,
     this.cleanVoice = false,
+    this.effects = const [],
+    this.transition = CutTransition.none,
+    this.transitionDuration = 0.3,
+    this.cover,
   });
+
+  /// The cover frame and title, once picked.
+  final CoverSettings? cover;
+
+  /// Effects over the whole frame (take clock).
+  final List<EffectItem> effects;
+
+  /// How the picture moves across every cut, and for how long (seconds, centred on the cut).
+  final CutTransition transition;
+  final double transitionDuration;
 
   /// Sounds added over the take.
   final List<AudioItem> audio;
@@ -279,6 +294,9 @@ class TakeEdit {
     bool? cameraCutout,
     List<AudioItem>? audio,
     bool? cleanVoice,
+    List<EffectItem>? effects,
+    CutTransition? transition,
+    double? transitionDuration,
   }) => TakeEdit(
     clips: clips ?? this.clips,
     sourceZoom: sourceZoom ?? this.sourceZoom,
@@ -293,6 +311,10 @@ class TakeEdit {
     audio: audio ?? this.audio,
     cleanVoiceFile: cleanVoiceFile,
     cleanVoice: cleanVoice ?? this.cleanVoice,
+    effects: effects ?? this.effects,
+    transition: transition ?? this.transition,
+    transitionDuration: transitionDuration ?? this.transitionDuration,
+    cover: cover,
   );
 
   /// The same edit with the video's timing changed; null goes back to the recording.
@@ -302,7 +324,15 @@ class TakeEdit {
   TakeEdit withCleanVoice(String? file, {required bool on}) =>
       _with(cleanVoiceFile: () => file, cleanVoice: on && file != null);
 
-  TakeEdit _with({List<Segment>? Function()? sourceTiming, String? Function()? cleanVoiceFile, bool? cleanVoice}) =>
+  /// The same edit with a new cover (null: none).
+  TakeEdit withCover(CoverSettings? cover) => _with(cover: () => cover);
+
+  TakeEdit _with({
+    List<Segment>? Function()? sourceTiming,
+    String? Function()? cleanVoiceFile,
+    bool? cleanVoice,
+    CoverSettings? Function()? cover,
+  }) =>
       TakeEdit(
         clips: clips,
         sourceZoom: sourceZoom,
@@ -317,7 +347,22 @@ class TakeEdit {
         audio: audio,
         cleanVoiceFile: cleanVoiceFile == null ? this.cleanVoiceFile : cleanVoiceFile(),
         cleanVoice: cleanVoice ?? this.cleanVoice,
+        effects: effects,
+        transition: transition,
+        transitionDuration: transitionDuration,
+        cover: cover == null ? this.cover : cover(),
       );
+
+  /// The effect with [id], or null.
+  EffectItem? effect(String? id) {
+    for (final e in effects) {
+      if (e.id == id) return e;
+    }
+    return null;
+  }
+
+  /// Replaces the effect with the same id.
+  TakeEdit withEffect(EffectItem item) => copyWith(effects: [for (final e in effects) e.id == item.id ? item : e]);
 
   /// The added sound with [id], or null.
   AudioItem? sound(String? id) {
@@ -356,6 +401,10 @@ class TakeEdit {
     if (audio.isNotEmpty) 'audio': [for (final a in audio) a.toJson()],
     if (cleanVoiceFile != null) 'cleanVoiceFile': cleanVoiceFile,
     if (cleanVoice) 'cleanVoice': cleanVoice,
+    if (effects.isNotEmpty) 'effects': [for (final e in effects) e.toJson()],
+    if (transition != CutTransition.none) 'transition': transition.name,
+    if (transitionDuration != 0.3) 'transitionDuration': transitionDuration,
+    if (cover != null) 'cover': cover!.toJson(),
   };
 
   factory TakeEdit.fromJson(Map<String, dynamic>? j) => j == null
@@ -378,6 +427,10 @@ class TakeEdit {
           audio: [for (final a in j['audio'] as List? ?? const []) AudioItem.fromJson(a as Map<String, dynamic>)],
           cleanVoiceFile: j['cleanVoiceFile'] as String?,
           cleanVoice: j['cleanVoice'] as bool? ?? false,
+          effects: [for (final e in j['effects'] as List? ?? const []) EffectItem.fromJson(e as Map<String, dynamic>)],
+          transition: CutTransition.values.firstWhere((t) => t.name == j['transition'], orElse: () => CutTransition.none),
+          transitionDuration: (j['transitionDuration'] as num?)?.toDouble() ?? 0.3,
+          cover: j['cover'] == null ? null : CoverSettings.fromJson(j['cover'] as Map<String, dynamic>),
         );
 
   @override
@@ -392,6 +445,10 @@ class TakeEdit {
         other.cameraCutout != cameraCutout ||
         other.cleanVoiceFile != cleanVoiceFile ||
         other.cleanVoice != cleanVoice ||
+        other.transition != transition ||
+        other.transitionDuration != transitionDuration ||
+        other.cover != cover ||
+        other.effects.length != effects.length ||
         !_sameTiming(other.sourceTiming, sourceTiming) ||
         other.clips.length != clips.length ||
         other.overlays.length != overlays.length ||
@@ -400,6 +457,9 @@ class TakeEdit {
     }
     for (var i = 0; i < audio.length; i++) {
       if (other.audio[i] != audio[i]) return false;
+    }
+    for (var i = 0; i < effects.length; i++) {
+      if (other.effects[i] != effects[i]) return false;
     }
     for (var i = 0; i < clips.length; i++) {
       if (other.clips[i] != clips[i]) return false;
@@ -425,6 +485,10 @@ class TakeEdit {
     Object.hashAll(audio),
     cleanVoiceFile,
     cleanVoice,
+    Object.hashAll(effects),
+    transition,
+    transitionDuration,
+    cover,
   );
 
   static bool _sameTiming(List<Segment>? a, List<Segment>? b) {

@@ -106,12 +106,30 @@ public struct ComposerAdjust: Equatable {
   public var saturation: Double
   /// -1 (cooler) ... 1 (warmer)
   public var warmth: Double
+  /// 0...1: more colour where it's dull, leaving skin alone.
+  public var vibrance: Double
+  /// 0...1: lifts dark areas.
+  public var shadows: Double
+  /// 0...1: brings back bright areas.
+  public var highlights: Double
+  /// 0...1
+  public var sharpen: Double
+  /// 0...1: softens skin (Retouch).
+  public var smooth: Double
 
-  public init(brightness: Double = 0, contrast: Double = 1, saturation: Double = 1, warmth: Double = 0) {
+  public init(
+    brightness: Double = 0, contrast: Double = 1, saturation: Double = 1, warmth: Double = 0,
+    vibrance: Double = 0, shadows: Double = 0, highlights: Double = 0, sharpen: Double = 0, smooth: Double = 0
+  ) {
     self.brightness = brightness
     self.contrast = contrast
     self.saturation = saturation
     self.warmth = warmth
+    self.vibrance = vibrance
+    self.shadows = shadows
+    self.highlights = highlights
+    self.sharpen = sharpen
+    self.smooth = smooth
   }
 
   public static let none = ComposerAdjust()
@@ -223,6 +241,27 @@ public struct ComposerDuck {
   }
 }
 
+/// A visual effect over the whole frame from `start` to `end` (take clock).
+public struct ComposerEffect {
+  public enum Kind: String { case flash, shake, zoomPunch, glitch, blur, mono, vignette, pulse }
+
+  public var kind: Kind
+  public var start: Double
+  public var end: Double
+  /// 0...1
+  public var intensity: Double
+
+  public init(kind: Kind, start: Double, end: Double, intensity: Double = 0.7) {
+    self.kind = kind
+    self.start = start
+    self.end = end
+    self.intensity = intensity
+  }
+}
+
+/// How the picture moves across each cut between kept clips.
+public enum ComposerTransition: String { case none, flash, fadeBlack, zoom, blur, glitch }
+
 /// A sound on the finished video's timeline: music, a sound effect, a voice-over or speech.
 public struct ComposerAudioClip {
   public var path: String
@@ -286,6 +325,10 @@ public struct ComposerExportRequest {
   /// Your voice from this file instead of the camera's sound (for example after a clean-up);
   /// it runs on the camera's clock.
   public var micAudioURL: URL?
+  public var effects: [ComposerEffect]
+  public var transition: ComposerTransition
+  /// Seconds, centred on each cut.
+  public var transitionDuration: Double
 
   public init(
     sourceURL: URL, cameraURL: URL, outputURL: URL, width: Int, height: Int, fps: Int,
@@ -295,7 +338,8 @@ public struct ComposerExportRequest {
     cameraZoom: [ComposerZoomKey] = [], overlays: [ComposerOverlay] = [],
     captions: ComposerCaptions? = nil, sourceAdjust: ComposerAdjust = .none,
     cameraAdjust: ComposerAdjust = .none, cameraCutout: Bool = false, duck: ComposerDuck? = nil,
-    audioClips: [ComposerAudioClip] = [], musicDuck: ComposerDuck? = nil, micAudioURL: URL? = nil
+    audioClips: [ComposerAudioClip] = [], musicDuck: ComposerDuck? = nil, micAudioURL: URL? = nil,
+    effects: [ComposerEffect] = [], transition: ComposerTransition = .none, transitionDuration: Double = 0.3
   ) {
     self.sourceURL = sourceURL
     self.cameraURL = cameraURL
@@ -321,6 +365,9 @@ public struct ComposerExportRequest {
     self.audioClips = audioClips
     self.musicDuck = musicDuck
     self.micAudioURL = micAudioURL
+    self.effects = effects
+    self.transition = transition
+    self.transitionDuration = transitionDuration
   }
 
   /// What can change without rebuilding the composition.
@@ -329,7 +376,8 @@ public struct ComposerExportRequest {
       panes: panes, background: background,
       sourceZoom: sourceZoom.sorted { $0.t < $1.t }, cameraZoom: cameraZoom.sorted { $0.t < $1.t },
       overlays: overlays, captions: captions, sourceAdjust: sourceAdjust, cameraAdjust: cameraAdjust,
-      cameraCutout: cameraCutout)
+      cameraCutout: cameraCutout, effects: effects, transition: transition,
+      transitionDuration: transitionDuration)
   }
 }
 
@@ -344,6 +392,9 @@ public struct ComposerLook {
   public var sourceAdjust: ComposerAdjust = .none
   public var cameraAdjust: ComposerAdjust = .none
   public var cameraCutout = false
+  public var effects: [ComposerEffect] = []
+  public var transition: ComposerTransition = .none
+  public var transitionDuration = 0.3
 }
 
 /// The look a composition draws with. The preview changes it while you edit; the compositor
@@ -352,10 +403,27 @@ public struct ComposerLook {
 public final class ComposerLiveLook: @unchecked Sendable {
   private let lock = NSLock()
   private var value: ComposerLook
-  private var lastInputs: (source: CIImage?, camera: CIImage?, overlays: [String: CIImage], takeTime: Double)?
+  private var lastInputs: (
+    source: CIImage?, camera: CIImage?, overlays: [String: CIImage], takeTime: Double, outputTime: Double
+  )?
+  private var cutTimes: [Double] = []
 
   public init(_ look: ComposerLook) {
     value = look
+  }
+
+  /// Output times of the cuts between kept clips (set when the composition is built).
+  var cuts: [Double] {
+    get {
+      lock.lock()
+      defer { lock.unlock() }
+      return cutTimes
+    }
+    set {
+      lock.lock()
+      cutTimes = newValue
+      lock.unlock()
+    }
   }
 
   public var look: ComposerLook {
@@ -371,13 +439,15 @@ public final class ComposerLiveLook: @unchecked Sendable {
     }
   }
 
-  func remember(source: CIImage?, camera: CIImage?, overlays: [String: CIImage], takeTime: Double) {
+  func remember(source: CIImage?, camera: CIImage?, overlays: [String: CIImage], takeTime: Double, outputTime: Double) {
     lock.lock()
-    lastInputs = (source, camera, overlays, takeTime)
+    lastInputs = (source, camera, overlays, takeTime, outputTime)
     lock.unlock()
   }
 
-  func remembered() -> (source: CIImage?, camera: CIImage?, overlays: [String: CIImage], takeTime: Double)? {
+  func remembered() -> (
+    source: CIImage?, camera: CIImage?, overlays: [String: CIImage], takeTime: Double, outputTime: Double
+  )? {
     lock.lock()
     defer { lock.unlock() }
     return lastInputs
@@ -859,6 +929,7 @@ public final class ReactionComposer {
     // Video composition: our compositor draws every pane.
     let renderSize = CGSize(width: request.width, height: request.height)
     let liveLook = live ?? ComposerLiveLook(request.look)
+    liveLook.cuts = placements.dropFirst().map(\.outStart)
     let instruction = ReactionInstruction(
       timeRange: CMTimeRange(start: .zero, duration: outDuration),
       cameraTrackID: compCamVideo.trackID,
@@ -984,6 +1055,26 @@ public final class ReactionComposer {
   }
 
   // MARK: Probe and thumbnails
+
+  /// The finished video's frame at `atSec` (output clock), drawn exactly as the export draws it,
+  /// saved as a JPEG at the request's size.
+  public static func renderFrame(_ request: ComposerExportRequest, atSec: Double, to url: URL) async throws {
+    let built = try await build(request)
+    let generator = AVAssetImageGenerator(asset: built.composition)
+    generator.videoComposition = built.videoComposition
+    generator.requestedTimeToleranceBefore = .zero
+    generator.requestedTimeToleranceAfter = .zero
+    let duration = built.timeRange.duration.seconds
+    let at = time(min(max(0, atSec), max(0, duration - 0.04)))
+    let image: CGImage
+    if #available(iOS 16.0, macOS 13.0, *) {
+      image = try await generator.image(at: at).image
+    } else {
+      image = try generator.copyCGImage(at: at, actualTime: nil)
+    }
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try writeJPEG(image, to: url, quality: 0.92)
+  }
 
   public static func probe(url: URL) async throws -> ComposerMediaInfo {
     let asset = AVURLAsset(url: url)
@@ -1286,14 +1377,17 @@ final class ReactionCompositor: NSObject, AVVideoCompositing {
         overlayFrames[id] = Self.upright(CIImage(cvPixelBuffer: pb), track.orientation)
       }
     }
-    let takeTime = instruction.takeTime(at: request.compositionTime.seconds)
-    instruction.live.remember(source: sourceImage, camera: cameraImage, overlays: overlayFrames, takeTime: takeTime)
+    let outputTime = request.compositionTime.seconds
+    let takeTime = instruction.takeTime(at: outputTime)
+    instruction.live.remember(
+      source: sourceImage, camera: cameraImage, overlays: overlayFrames, takeTime: takeTime, outputTime: outputTime)
 
     let size = instruction.renderSize
     let segmenter = self.segmenter
     let frame = Self.compose(
       source: sourceImage, camera: cameraImage, overlayFrames: overlayFrames, look: instruction.live.look,
-      takeTime: takeTime, size: size, cutout: { segmenter.cutout($0) })
+      takeTime: takeTime, outputTime: outputTime, cuts: instruction.live.cuts, size: size,
+      cutout: { segmenter.cutout($0) })
     Self.tagRec709(output)
     Self.ciContext.render(
       frame, to: output, bounds: CGRect(origin: .zero, size: size), colorSpace: Self.outputColorSpace)
@@ -1306,7 +1400,8 @@ final class ReactionCompositor: NSObject, AVVideoCompositing {
     guard let inputs = live.remembered() else { return false }
     let frame = compose(
       source: inputs.source, camera: inputs.camera, overlayFrames: inputs.overlays, look: live.look,
-      takeTime: inputs.takeTime, size: size, cutout: { redrawSegmenter.cutout($0) })
+      takeTime: inputs.takeTime, outputTime: inputs.outputTime, cuts: live.cuts, size: size,
+      cutout: { redrawSegmenter.cutout($0) })
     tagRec709(output)
     ciContext.render(frame, to: output, bounds: CGRect(origin: .zero, size: size), colorSpace: outputColorSpace)
     return true
@@ -1315,7 +1410,8 @@ final class ReactionCompositor: NSObject, AVVideoCompositing {
   /// One output frame: the background, then every window in order.
   static func compose(
     source: CIImage?, camera: CIImage?, overlayFrames: [String: CIImage] = [:], look: ComposerLook,
-    takeTime: Double, size: CGSize, cutout: ((CIImage) -> CIImage?)? = nil
+    takeTime: Double, outputTime: Double? = nil, cuts: [Double] = [], size: CGSize,
+    cutout: ((CIImage) -> CIImage?)? = nil
   ) -> CIImage {
     let canvasRect = CGRect(origin: .zero, size: size)
     let minSide = min(size.width, size.height)
@@ -1358,6 +1454,11 @@ final class ReactionCompositor: NSObject, AVVideoCompositing {
         blurBackdrop: bg.blur && !cut)
       canvas = drawn.composited(over: canvas)
     }
+
+    // Effects and the move across cuts change the picture; text on top stays readable.
+    canvas = FrameEffects.apply(
+      canvas.cropped(to: canvasRect), look: look, takeTime: takeTime, outputTime: outputTime ?? takeTime,
+      cuts: cuts, size: size)
 
     for overlay in look.overlays where takeTime >= overlay.start && takeTime < overlay.end {
       guard var image = overlayImage(overlay, frames: overlayFrames, size: size) else { continue }
@@ -1479,6 +1580,18 @@ final class ReactionCompositor: NSObject, AVVideoCompositing {
           "inputNeutral": CIVector(x: 6500, y: 0),
           "inputTargetNeutral": CIVector(x: 6500 - a.warmth * 3000, y: 0),
         ])
+    }
+    if a.vibrance > 0.001 {
+      out = out.applyingFilter("CIVibrance", parameters: ["inputAmount": a.vibrance])
+    }
+    if a.shadows > 0.001 || a.highlights > 0.001 {
+      out = out.applyingFilter(
+        "CIHighlightShadowAdjust",
+        parameters: ["inputShadowAmount": a.shadows, "inputHighlightAmount": 1 - 0.8 * a.highlights])
+    }
+    if a.smooth > 0.001 { out = Retouch.smoothSkin(out.cropped(to: e), amount: a.smooth) }
+    if a.sharpen > 0.001 {
+      out = out.applyingFilter("CISharpenLuminance", parameters: [kCIInputSharpnessKey: 0.8 * a.sharpen])
     }
     return out.cropped(to: e)
   }

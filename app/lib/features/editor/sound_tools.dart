@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,6 +12,7 @@ import '../../core/ai/ai_services.dart';
 import '../../core/ai/elevenlabs_client.dart';
 import '../../core/auto_cut.dart';
 import '../../core/models/audio_items.dart';
+import '../../core/models/effects.dart';
 import '../common/format.dart';
 import '../settings/ai_services_section.dart';
 import 'tool_panels.dart';
@@ -753,3 +755,251 @@ Future<T?> withBusy<T>(BuildContext context, String message, Future<T> Function(
 /// The key for [service], asking for it if it's missing. Shown with the feature's name.
 Future<String?> keyFor(BuildContext context, WidgetRef ref, AiService service, String feature) =>
     requireAiKey(context, ref, service, feature: feature);
+
+/// Effects: add one at the playhead, and choose how every cut moves.
+class EffectsPanel extends StatelessWidget {
+  const EffectsPanel({
+    super.key,
+    required this.transition,
+    required this.transitionDuration,
+    required this.hasCuts,
+    required this.onAdd,
+    required this.onTransition,
+    required this.onTransitionDuration,
+  });
+
+  final CutTransition transition;
+  final double transitionDuration;
+  final bool hasCuts;
+  final ValueChanged<EffectKind> onAdd;
+  final ValueChanged<CutTransition> onTransition;
+  final ValueChanged<double> onTransitionDuration;
+
+  static IconData icon(EffectKind k) => switch (k) {
+    EffectKind.flash => Icons.flash_on_outlined,
+    EffectKind.shake => Icons.vibration,
+    EffectKind.zoomPunch => Icons.zoom_in_map,
+    EffectKind.glitch => Icons.blur_linear,
+    EffectKind.blur => Icons.blur_on,
+    EffectKind.mono => Icons.filter_b_and_w,
+    EffectKind.vignette => Icons.vignette_outlined,
+    EffectKind.pulse => Icons.graphic_eq,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('Add at the playhead', style: TextStyle(color: Colors.white70, fontSize: 13)),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final k in EffectKind.values)
+              ActionChip(avatar: Icon(icon(k), size: 16), label: Text(k.label), onPressed: () => onAdd(k)),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Text(
+          hasCuts ? 'At every cut' : 'At every cut (split or AutoCut the take first)',
+          style: const TextStyle(color: Colors.white70, fontSize: 13),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final t in CutTransition.values)
+              ChoiceChip(label: Text(t.label), selected: transition == t, onSelected: (_) => onTransition(t)),
+          ],
+        ),
+        if (transition != CutTransition.none) ...[
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              const SizedBox(width: 64, child: Text('Length')),
+              for (final v in const [0.2, 0.3, 0.5, 0.8])
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text('${v}s'),
+                    selected: transitionDuration == v,
+                    onSelected: (_) => onTransitionDuration(v),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// The cover: a frame of the finished video with an optional title.
+class CoverPanel extends StatelessWidget {
+  const CoverPanel({
+    super.key,
+    required this.cover,
+    required this.preview,
+    required this.rendering,
+    required this.onUseFrame,
+    required this.onTitle,
+    required this.onChanged,
+    required this.onSave,
+    required this.onRemove,
+  });
+
+  final CoverSettings? cover;
+
+  /// The rendered cover (preview size), or null.
+  final String? preview;
+  final bool rendering;
+  final VoidCallback onUseFrame;
+  final VoidCallback onTitle;
+  final ValueChanged<CoverSettings> onChanged;
+  final VoidCallback onSave;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = cover;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 84,
+          height: 150,
+          decoration: BoxDecoration(color: Colors.white10, borderRadius: BorderRadius.circular(8)),
+          clipBehavior: Clip.antiAlias,
+          child: rendering
+              ? const Center(child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)))
+              : preview == null
+              ? const Center(child: Icon(Icons.image_outlined, color: Colors.white38))
+              : Image.file(File(preview!), fit: BoxFit.cover, gaplessPlayback: true),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                c == null
+                    ? 'Move the playhead to the best moment, then use that frame.'
+                    : 'YouTube gets this picture as the thumbnail; Instagram starts the Reel on this frame.',
+                style: const TextStyle(fontSize: 12, color: Colors.white60),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: onUseFrame,
+                    icon: const Icon(Icons.photo_camera_back_outlined, size: 18),
+                    label: Text(c == null ? 'Use this frame' : 'Use this frame instead'),
+                  ),
+                  if (c != null)
+                    OutlinedButton.icon(
+                      onPressed: onTitle,
+                      icon: const Icon(Icons.title, size: 18),
+                      label: Text(c.title.isEmpty ? 'Add title' : 'Edit title'),
+                    ),
+                ],
+              ),
+              if (c != null && c.title.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    ChoiceChip(label: const Text('Outline'), selected: !c.boxed, onSelected: (_) => onChanged(c.copyWith(boxed: false))),
+                    ChoiceChip(label: const Text('Box'), selected: c.boxed, onSelected: (_) => onChanged(c.copyWith(boxed: true))),
+                  ],
+                ),
+                ColorRow(
+                  colors: const [0xFFFFFF, 0xFFD60A, 0xFF3B30, 0x34C759, 0x0A84FF, 0x000000],
+                  value: c.color,
+                  onChanged: (v) => onChanged(c.copyWith(color: v)),
+                ),
+                SliderRow(
+                  icon: Icons.height,
+                  label: 'Position',
+                  value: c.cy,
+                  min: 0.08,
+                  max: 0.92,
+                  display: '${(c.cy * 100).round()}%',
+                  onChanged: (v) => onChanged(c.copyWith(cy: v)),
+                ),
+              ],
+              if (c != null)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    TextButton.icon(onPressed: onSave, icon: const Icon(Icons.download, size: 18), label: const Text('Save to Photos')),
+                    TextButton(onPressed: onRemove, child: const Text('Remove')),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Settings for the selected effect.
+class EffectPanel extends StatelessWidget {
+  const EffectPanel({
+    super.key,
+    required this.item,
+    required this.onChanged,
+    required this.onStartHere,
+    required this.onEndHere,
+    required this.onDelete,
+  });
+
+  final EffectItem item;
+  final void Function(EffectItem item, {String? group}) onChanged;
+  final VoidCallback onStartHere;
+  final VoidCallback onEndHere;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final k in EffectKind.values)
+              ChoiceChip(
+                avatar: Icon(EffectsPanel.icon(k), size: 16),
+                label: Text(k.label),
+                selected: item.kind == k,
+                onSelected: (_) => onChanged(item.copyWith(kind: k)),
+              ),
+          ],
+        ),
+        SliderRow(
+          icon: Icons.tune,
+          label: 'Strength',
+          value: item.intensity,
+          display: '${(item.intensity * 100).round()}%',
+          onChanged: (v) => onChanged(item.copyWith(intensity: v), group: 'effectStrength'),
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            OutlinedButton.icon(onPressed: onStartHere, icon: const Icon(Icons.first_page, size: 18), label: const Text('Start here')),
+            OutlinedButton.icon(onPressed: onEndHere, icon: const Icon(Icons.last_page, size: 18), label: const Text('End here')),
+            OutlinedButton.icon(onPressed: onDelete, icon: const Icon(Icons.delete_outline, size: 18), label: const Text('Delete')),
+          ],
+        ),
+      ],
+    );
+  }
+}

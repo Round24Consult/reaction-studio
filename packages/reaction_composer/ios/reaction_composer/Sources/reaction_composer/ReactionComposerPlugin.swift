@@ -66,7 +66,14 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
           fadeIn: $0.fadeIn, fadeOut: $0.fadeOut, duck: $0.duck)
       },
       musicDuck: request.musicDuck.map(duck),
-      micAudioURL: request.micAudioPath.map { URL(fileURLWithPath: $0) })
+      micAudioURL: request.micAudioPath.map { URL(fileURLWithPath: $0) },
+      effects: (request.effects ?? []).map {
+        ComposerEffect(
+          kind: ComposerEffect.Kind(rawValue: "\($0.kind)") ?? .flash, start: $0.start, end: $0.end,
+          intensity: $0.intensity)
+      },
+      transition: request.transition.flatMap { ComposerTransition(rawValue: "\($0)") } ?? .none,
+      transitionDuration: request.transitionDuration ?? 0.3)
   }
 
   private static func duck(_ d: DuckSpec) -> ComposerDuck {
@@ -110,7 +117,10 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
 
   private static func adjust(_ a: AdjustSpec?) -> ComposerAdjust {
     guard let a else { return .none }
-    return ComposerAdjust(brightness: a.brightness, contrast: a.contrast, saturation: a.saturation, warmth: a.warmth)
+    return ComposerAdjust(
+      brightness: a.brightness, contrast: a.contrast, saturation: a.saturation, warmth: a.warmth,
+      vibrance: a.vibrance ?? 0, shadows: a.shadows ?? 0, highlights: a.highlights ?? 0,
+      sharpen: a.sharpen ?? 0, smooth: a.smooth ?? 0)
   }
 
   // MARK: Export
@@ -326,6 +336,50 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
 
   func stopVoiceRecording() throws -> Double {
     voiceRecorder.stop()
+  }
+
+  // MARK: Writing posts
+
+  func postWriterStatus() throws -> String {
+    PostWriter.status()
+  }
+
+  func writePost(transcript: String, videoTitle: String) async throws -> PostDraftSpec {
+    do {
+      let draft = try await PostWriter.write(transcript: transcript, videoTitle: videoTitle)
+      return PostDraftSpec(title: draft.title, caption: draft.caption, hashtags: draft.hashtags)
+    } catch let error as PostWriterError {
+      if case .unavailable = error {
+        throw PigeonError(code: "unavailable", message: error.localizedDescription, details: nil)
+      }
+      throw PigeonError(code: "failed", message: error.localizedDescription, details: nil)
+    } catch {
+      throw PigeonError(code: "failed", message: error.localizedDescription, details: nil)
+    }
+  }
+
+  // MARK: Frames
+
+  func renderFrame(request: ExportRequest, atSec: Double, outputPath: String) async throws -> String {
+    do {
+      try await ReactionComposer.renderFrame(Self.core(request), atSec: atSec, to: URL(fileURLWithPath: outputPath))
+      return outputPath
+    } catch {
+      throw PigeonError(code: "failed", message: error.localizedDescription, details: nil)
+    }
+  }
+
+  // MARK: Picture suggestions
+
+  func suggestAdjust(path: String, atSec: Double, face: Bool) async throws -> AdjustSpec {
+    do {
+      let a = try await Retouch.suggest(url: URL(fileURLWithPath: path), atSec: atSec, face: face)
+      return AdjustSpec(
+        brightness: a.brightness, contrast: a.contrast, saturation: a.saturation, warmth: a.warmth,
+        vibrance: a.vibrance, shadows: a.shadows, highlights: a.highlights, sharpen: a.sharpen, smooth: a.smooth)
+    } catch {
+      throw PigeonError(code: "failed", message: error.localizedDescription, details: nil)
+    }
   }
 
   // MARK: Audio session

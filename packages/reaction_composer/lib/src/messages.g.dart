@@ -130,6 +130,27 @@ enum CaptionStyleKind {
   highlight;
 }
 
+enum EffectKindSpec {
+  flash,
+  shake,
+  zoomPunch,
+  glitch,
+  blur,
+  mono,
+  vignette,
+  pulse;
+}
+
+/// How the picture moves across each cut between kept clips.
+enum TransitionKindSpec {
+  none,
+  flash,
+  fadeBlack,
+  zoom,
+  blur,
+  glitch;
+}
+
 /// A window in the output frame. x/y/width/height are normalized (0..1, origin top-left).
 class PaneSpec {
   PaneSpec({
@@ -750,6 +771,11 @@ class AdjustSpec {
     required this.contrast,
     required this.saturation,
     required this.warmth,
+    this.vibrance,
+    this.shadows,
+    this.highlights,
+    this.sharpen,
+    this.smooth,
   });
 
   double brightness;
@@ -760,12 +786,29 @@ class AdjustSpec {
 
   double warmth;
 
+  /// 0..1 each; null means 0.
+  double? vibrance;
+
+  double? shadows;
+
+  double? highlights;
+
+  double? sharpen;
+
+  /// Softer skin (Retouch).
+  double? smooth;
+
   List<Object?> _toList() {
     return <Object?>[
       brightness,
       contrast,
       saturation,
       warmth,
+      vibrance,
+      shadows,
+      highlights,
+      sharpen,
+      smooth,
     ];
   }
 
@@ -779,6 +822,11 @@ class AdjustSpec {
       contrast: result[1]! as double,
       saturation: result[2]! as double,
       warmth: result[3]! as double,
+      vibrance: result[4] as double?,
+      shadows: result[5] as double?,
+      highlights: result[6] as double?,
+      sharpen: result[7] as double?,
+      smooth: result[8] as double?,
     );
   }
 
@@ -791,7 +839,7 @@ class AdjustSpec {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(brightness, other.brightness) && _deepEquals(contrast, other.contrast) && _deepEquals(saturation, other.saturation) && _deepEquals(warmth, other.warmth);
+    return _deepEquals(brightness, other.brightness) && _deepEquals(contrast, other.contrast) && _deepEquals(saturation, other.saturation) && _deepEquals(warmth, other.warmth) && _deepEquals(vibrance, other.vibrance) && _deepEquals(shadows, other.shadows) && _deepEquals(highlights, other.highlights) && _deepEquals(sharpen, other.sharpen) && _deepEquals(smooth, other.smooth);
   }
 
   @override
@@ -800,7 +848,7 @@ class AdjustSpec {
 
   @override
   String toString() {
-    return 'AdjustSpec(brightness: $brightness, contrast: $contrast, saturation: $saturation, warmth: $warmth)';
+    return 'AdjustSpec(brightness: $brightness, contrast: $contrast, saturation: $saturation, warmth: $warmth, vibrance: $vibrance, shadows: $shadows, highlights: $highlights, sharpen: $sharpen, smooth: $smooth)';
   }
 }
 
@@ -886,6 +934,9 @@ class ExportRequest {
     this.audioClips,
     this.musicDuck,
     this.micAudioPath,
+    this.effects,
+    this.transition,
+    this.transitionDuration,
   });
 
   String sourcePath;
@@ -945,6 +996,14 @@ class ExportRequest {
   /// Your voice from this file (on the camera's clock) instead of the camera's own sound.
   String? micAudioPath;
 
+  List<EffectSpec>? effects;
+
+  /// Null: none.
+  TransitionKindSpec? transition;
+
+  /// Seconds, centred on each cut. Null: 0.3.
+  double? transitionDuration;
+
   List<Object?> _toList() {
     return <Object?>[
       sourcePath,
@@ -971,6 +1030,9 @@ class ExportRequest {
       audioClips,
       musicDuck,
       micAudioPath,
+      effects,
+      transition,
+      transitionDuration,
     ];
   }
 
@@ -1004,6 +1066,9 @@ class ExportRequest {
       audioClips: (result[21] as List<Object?>?)?.cast<AudioClipSpec>(),
       musicDuck: result[22] as DuckSpec?,
       micAudioPath: result[23] as String?,
+      effects: (result[24] as List<Object?>?)?.cast<EffectSpec>(),
+      transition: result[25] as TransitionKindSpec?,
+      transitionDuration: result[26] as double?,
     );
   }
 
@@ -1016,7 +1081,7 @@ class ExportRequest {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(sourcePath, other.sourcePath) && _deepEquals(cameraPath, other.cameraPath) && _deepEquals(outputPath, other.outputPath) && _deepEquals(width, other.width) && _deepEquals(height, other.height) && _deepEquals(fps, other.fps) && _deepEquals(panes, other.panes) && _deepEquals(segments, other.segments) && _deepEquals(sourceVolume, other.sourceVolume) && _deepEquals(micVolume, other.micVolume) && _deepEquals(sourceIsImage, other.sourceIsImage) && _deepEquals(clips, other.clips) && _deepEquals(background, other.background) && _deepEquals(sourceZoom, other.sourceZoom) && _deepEquals(cameraZoom, other.cameraZoom) && _deepEquals(overlays, other.overlays) && _deepEquals(captions, other.captions) && _deepEquals(sourceAdjust, other.sourceAdjust) && _deepEquals(cameraAdjust, other.cameraAdjust) && _deepEquals(cameraCutout, other.cameraCutout) && _deepEquals(duck, other.duck) && _deepEquals(audioClips, other.audioClips) && _deepEquals(musicDuck, other.musicDuck) && _deepEquals(micAudioPath, other.micAudioPath);
+    return _deepEquals(sourcePath, other.sourcePath) && _deepEquals(cameraPath, other.cameraPath) && _deepEquals(outputPath, other.outputPath) && _deepEquals(width, other.width) && _deepEquals(height, other.height) && _deepEquals(fps, other.fps) && _deepEquals(panes, other.panes) && _deepEquals(segments, other.segments) && _deepEquals(sourceVolume, other.sourceVolume) && _deepEquals(micVolume, other.micVolume) && _deepEquals(sourceIsImage, other.sourceIsImage) && _deepEquals(clips, other.clips) && _deepEquals(background, other.background) && _deepEquals(sourceZoom, other.sourceZoom) && _deepEquals(cameraZoom, other.cameraZoom) && _deepEquals(overlays, other.overlays) && _deepEquals(captions, other.captions) && _deepEquals(sourceAdjust, other.sourceAdjust) && _deepEquals(cameraAdjust, other.cameraAdjust) && _deepEquals(cameraCutout, other.cameraCutout) && _deepEquals(duck, other.duck) && _deepEquals(audioClips, other.audioClips) && _deepEquals(musicDuck, other.musicDuck) && _deepEquals(micAudioPath, other.micAudioPath) && _deepEquals(effects, other.effects) && _deepEquals(transition, other.transition) && _deepEquals(transitionDuration, other.transitionDuration);
   }
 
   @override
@@ -1025,7 +1090,68 @@ class ExportRequest {
 
   @override
   String toString() {
-    return 'ExportRequest(sourcePath: $sourcePath, cameraPath: $cameraPath, outputPath: $outputPath, width: $width, height: $height, fps: $fps, panes: $panes, segments: $segments, sourceVolume: $sourceVolume, micVolume: $micVolume, sourceIsImage: $sourceIsImage, clips: $clips, background: $background, sourceZoom: $sourceZoom, cameraZoom: $cameraZoom, overlays: $overlays, captions: $captions, sourceAdjust: $sourceAdjust, cameraAdjust: $cameraAdjust, cameraCutout: $cameraCutout, duck: $duck, audioClips: $audioClips, musicDuck: $musicDuck, micAudioPath: $micAudioPath)';
+    return 'ExportRequest(sourcePath: $sourcePath, cameraPath: $cameraPath, outputPath: $outputPath, width: $width, height: $height, fps: $fps, panes: $panes, segments: $segments, sourceVolume: $sourceVolume, micVolume: $micVolume, sourceIsImage: $sourceIsImage, clips: $clips, background: $background, sourceZoom: $sourceZoom, cameraZoom: $cameraZoom, overlays: $overlays, captions: $captions, sourceAdjust: $sourceAdjust, cameraAdjust: $cameraAdjust, cameraCutout: $cameraCutout, duck: $duck, audioClips: $audioClips, musicDuck: $musicDuck, micAudioPath: $micAudioPath, effects: $effects, transition: $transition, transitionDuration: $transitionDuration)';
+  }
+}
+
+/// An effect over the whole frame from [start] to [end] (take clock); [intensity] 0..1.
+class EffectSpec {
+  EffectSpec({
+    required this.kind,
+    required this.start,
+    required this.end,
+    required this.intensity,
+  });
+
+  EffectKindSpec kind;
+
+  double start;
+
+  double end;
+
+  double intensity;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      kind,
+      start,
+      end,
+      intensity,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static EffectSpec decode(Object result) {
+    result as List<Object?>;
+    return EffectSpec(
+      kind: result[0]! as EffectKindSpec,
+      start: result[1]! as double,
+      end: result[2]! as double,
+      intensity: result[3]! as double,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! EffectSpec || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(kind, other.kind) && _deepEquals(start, other.start) && _deepEquals(end, other.end) && _deepEquals(intensity, other.intensity);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'EffectSpec(kind: $kind, start: $start, end: $end, intensity: $intensity)';
   }
 }
 
@@ -1175,6 +1301,63 @@ class VoiceSpec {
   }
 }
 
+/// A post's text, written from what was said.
+class PostDraftSpec {
+  PostDraftSpec({
+    required this.title,
+    required this.caption,
+    required this.hashtags,
+  });
+
+  String title;
+
+  String caption;
+
+  /// Without the # sign.
+  List<String> hashtags;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      title,
+      caption,
+      hashtags,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static PostDraftSpec decode(Object result) {
+    result as List<Object?>;
+    return PostDraftSpec(
+      title: result[0]! as String,
+      caption: result[1]! as String,
+      hashtags: (result[2]! as List<Object?>).cast<String>(),
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! PostDraftSpec || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(title, other.title) && _deepEquals(caption, other.caption) && _deepEquals(hashtags, other.hashtags);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'PostDraftSpec(title: $title, caption: $caption, hashtags: $hashtags)';
+  }
+}
+
 class MediaInfo {
   MediaInfo({
     required this.durationSec,
@@ -1260,50 +1443,62 @@ class _PigeonCodec extends StandardMessageCodec {
     }    else if (value is CaptionStyleKind) {
       buffer.putUint8(132);
       writeValue(buffer, value.index);
-    }    else if (value is PaneSpec) {
+    }    else if (value is EffectKindSpec) {
       buffer.putUint8(133);
-      writeValue(buffer, value.encode());
-    }    else if (value is SegmentSpec) {
+      writeValue(buffer, value.index);
+    }    else if (value is TransitionKindSpec) {
       buffer.putUint8(134);
-      writeValue(buffer, value.encode());
-    }    else if (value is ClipSpec) {
+      writeValue(buffer, value.index);
+    }    else if (value is PaneSpec) {
       buffer.putUint8(135);
       writeValue(buffer, value.encode());
-    }    else if (value is BackgroundSpec) {
+    }    else if (value is SegmentSpec) {
       buffer.putUint8(136);
       writeValue(buffer, value.encode());
-    }    else if (value is ZoomKeySpec) {
+    }    else if (value is ClipSpec) {
       buffer.putUint8(137);
       writeValue(buffer, value.encode());
-    }    else if (value is OverlaySpec) {
+    }    else if (value is BackgroundSpec) {
       buffer.putUint8(138);
       writeValue(buffer, value.encode());
-    }    else if (value is CaptionWordSpec) {
+    }    else if (value is ZoomKeySpec) {
       buffer.putUint8(139);
       writeValue(buffer, value.encode());
-    }    else if (value is CaptionCueSpec) {
+    }    else if (value is OverlaySpec) {
       buffer.putUint8(140);
       writeValue(buffer, value.encode());
-    }    else if (value is CaptionsSpec) {
+    }    else if (value is CaptionWordSpec) {
       buffer.putUint8(141);
       writeValue(buffer, value.encode());
-    }    else if (value is AdjustSpec) {
+    }    else if (value is CaptionCueSpec) {
       buffer.putUint8(142);
       writeValue(buffer, value.encode());
-    }    else if (value is DuckSpec) {
+    }    else if (value is CaptionsSpec) {
       buffer.putUint8(143);
       writeValue(buffer, value.encode());
-    }    else if (value is ExportRequest) {
+    }    else if (value is AdjustSpec) {
       buffer.putUint8(144);
       writeValue(buffer, value.encode());
-    }    else if (value is AudioClipSpec) {
+    }    else if (value is DuckSpec) {
       buffer.putUint8(145);
       writeValue(buffer, value.encode());
-    }    else if (value is VoiceSpec) {
+    }    else if (value is ExportRequest) {
       buffer.putUint8(146);
       writeValue(buffer, value.encode());
-    }    else if (value is MediaInfo) {
+    }    else if (value is EffectSpec) {
       buffer.putUint8(147);
+      writeValue(buffer, value.encode());
+    }    else if (value is AudioClipSpec) {
+      buffer.putUint8(148);
+      writeValue(buffer, value.encode());
+    }    else if (value is VoiceSpec) {
+      buffer.putUint8(149);
+      writeValue(buffer, value.encode());
+    }    else if (value is PostDraftSpec) {
+      buffer.putUint8(150);
+      writeValue(buffer, value.encode());
+    }    else if (value is MediaInfo) {
+      buffer.putUint8(151);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -1326,34 +1521,44 @@ class _PigeonCodec extends StandardMessageCodec {
         final value = readValue(buffer) as int?;
         return value == null ? null : CaptionStyleKind.values[value];
       case 133:
-        return PaneSpec.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : EffectKindSpec.values[value];
       case 134:
-        return SegmentSpec.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : TransitionKindSpec.values[value];
       case 135:
-        return ClipSpec.decode(readValue(buffer)!);
+        return PaneSpec.decode(readValue(buffer)!);
       case 136:
-        return BackgroundSpec.decode(readValue(buffer)!);
+        return SegmentSpec.decode(readValue(buffer)!);
       case 137:
-        return ZoomKeySpec.decode(readValue(buffer)!);
+        return ClipSpec.decode(readValue(buffer)!);
       case 138:
-        return OverlaySpec.decode(readValue(buffer)!);
+        return BackgroundSpec.decode(readValue(buffer)!);
       case 139:
-        return CaptionWordSpec.decode(readValue(buffer)!);
+        return ZoomKeySpec.decode(readValue(buffer)!);
       case 140:
-        return CaptionCueSpec.decode(readValue(buffer)!);
+        return OverlaySpec.decode(readValue(buffer)!);
       case 141:
-        return CaptionsSpec.decode(readValue(buffer)!);
+        return CaptionWordSpec.decode(readValue(buffer)!);
       case 142:
-        return AdjustSpec.decode(readValue(buffer)!);
+        return CaptionCueSpec.decode(readValue(buffer)!);
       case 143:
-        return DuckSpec.decode(readValue(buffer)!);
+        return CaptionsSpec.decode(readValue(buffer)!);
       case 144:
-        return ExportRequest.decode(readValue(buffer)!);
+        return AdjustSpec.decode(readValue(buffer)!);
       case 145:
-        return AudioClipSpec.decode(readValue(buffer)!);
+        return DuckSpec.decode(readValue(buffer)!);
       case 146:
-        return VoiceSpec.decode(readValue(buffer)!);
+        return ExportRequest.decode(readValue(buffer)!);
       case 147:
+        return EffectSpec.decode(readValue(buffer)!);
+      case 148:
+        return AudioClipSpec.decode(readValue(buffer)!);
+      case 149:
+        return VoiceSpec.decode(readValue(buffer)!);
+      case 150:
+        return PostDraftSpec.decode(readValue(buffer)!);
+      case 151:
         return MediaInfo.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
@@ -1787,6 +1992,86 @@ class ComposerHostApi {
         isNullValid: true,
     )
     ;
+  }
+
+  /// "available", or why the on-device model can't write: unsupportedOS, notEligible,
+  /// notEnabled, notReady.
+  Future<String> postWriterStatus() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.postWriterStatus$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as String;
+  }
+
+  /// A title, caption and hashtags from [transcript]. Errors: unavailable (message says why),
+  /// failed.
+  Future<PostDraftSpec> writePost(String transcript, String videoTitle) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.writePost$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[transcript, videoTitle]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as PostDraftSpec;
+  }
+
+  /// The finished video's frame at [atSec] (output clock), drawn as the export draws it, saved
+  /// as a JPEG at [request]'s size to [outputPath] (its outputPath is ignored).
+  Future<String> renderFrame(ExportRequest request, double atSec, String outputPath) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.renderFrame$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[request, atSec, outputPath]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as String;
+  }
+
+  /// Settings that improve the picture at [atSec] of the video at [path] (Apple's automatic
+  /// adjustments). [face]: also brighten a face that sits too dark.
+  Future<AdjustSpec> suggestAdjust(String path, double atSec, bool face) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.suggestAdjust$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[path, atSec, face]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as AdjustSpec;
   }
 }
 

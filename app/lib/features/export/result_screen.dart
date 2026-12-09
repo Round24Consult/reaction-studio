@@ -8,10 +8,17 @@ import 'package:video_player/video_player.dart';
 import '../publish/publish_sheet.dart';
 
 class PlayerArgs {
-  const PlayerArgs({required this.path, required this.title});
+  const PlayerArgs({required this.path, required this.title, this.transcript = '', this.coverPath, this.coverAtMs});
 
   final String path;
   final String title;
+
+  /// What you said in the take, for writing the post.
+  final String transcript;
+
+  /// The cover picture made with this export, and where its frame is in the video.
+  final String? coverPath;
+  final int? coverAtMs;
 }
 
 /// Plays a finished video with Save to Photos, Share and Publish.
@@ -116,7 +123,14 @@ class _ResultScreenState extends State<ResultScreen> {
               child: FilledButton.icon(
                 onPressed: () {
                   _player.pause();
-                  showPublishSheet(context, path: widget.args.path, title: widget.args.title);
+                  showPublishSheet(
+                    context,
+                    path: widget.args.path,
+                    title: widget.args.title,
+                    transcript: widget.args.transcript,
+                    coverPath: widget.args.coverPath,
+                    coverAtMs: widget.args.coverAtMs,
+                  );
                 },
                 icon: const Icon(Icons.rocket_launch_outlined),
                 label: const Text('Publish to your accounts'),

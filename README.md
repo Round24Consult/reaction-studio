@@ -54,9 +54,18 @@ Export the result for TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook
 - **Sounds.** Sound effects (whoosh, pop, ding, boom, sad trombone and more) and music beds that
   come with the app, a voice-over recorded over the video, text read by the iPhone's voices, the
   sound of another video, or your own audio file. Music loops and dips while you talk.
+- **Effects and transitions.** Flash, shake, zoom punch, glitch, blur, black and white, vignette
+  and pulse at any moment, and a flash, dip to black, zoom, whip blur or glitch at every cut.
+- **Auto enhance and Retouch.** One tap sets the light, colour and sharpness to suit the frame;
+  Light my face brightens a face that sits too dark; Smooth skin softens skin and leaves eyes,
+  hair and the background sharp. All on the iPhone.
+- **Cover.** Pick the frame and add a title. YouTube gets it as the thumbnail (on verified
+  channels), Instagram starts the Reel on that frame, and you can save it to Photos.
+- **Write the post for me.** In Publish, Apple Intelligence writes the caption, hashtags and
+  YouTube title from what you said, on the iPhone (iOS 26). Without it, a Claude key does it.
 - **AI tools with your own key (optional).** Add an ElevenLabs API key in Settings → AI services
   for lifelike voices, sound effects and music from a description, and cleaning background noise
-  out of your voice. Tools that need a key say so and stay off until it's added; keys stay in the
+  out of your voice; a Claude key writes posts on iPhones without Apple Intelligence. Tools that need a key say so and stay off until it's added; keys stay in the
   iPhone's Keychain.
 - **One take, every platform.** Export the same take as 9:16, 16:9, 1:1 and 4:5 in 1080p H.264.
 - **React to photos too.** Import a picture (JPEG, HEIC, PNG and more) from Photos or Files. It
@@ -190,7 +199,7 @@ To run it on a server with Docker and HTTPS instead, see [docs/self-hosting.md](
 4. Tap the red button. After 3-2-1 the video starts. Tap the video to pause it and talk. (A photo
    just stays on screen.)
 5. Tap stop. In the editor, split, trim and delete parts on the timeline (tap the video's strip
-   to pause, skip or speed up just the video), and use **AutoCut**, **Sounds**, **Layout**,
+   to pause, skip or speed up just the video), and use **AutoCut**, **Sounds**, **Effects**, **Cover**, **Layout**,
    **Video**, **Captions**, **Text**, **Media**, **Zoom**, **Adjust**, **Background** and **Audio**
    to finish it. Then tap **Export**.
 6. **Save to Photos** or **Share** it to the app you post with.
@@ -233,7 +242,7 @@ Integration tests run on an iOS simulator:
 cd app
 flutter test integration_test/export_pipeline_test.dart -d <simulator> --dart-define=FIXTURE_DIR=<dir>
 # the editor: preview, play, scrub, split, delete, trim, background, zoom, undo, captions, text,
-# colour, ducking, cut-out, sounds, AutoCut, export
+# colour, ducking, cut-out, sounds, AutoCut, effects, cover, auto enhance, export
 flutter test integration_test/editor_flow_test.dart -d <simulator> --dart-define=FIXTURE_DIR=<dir2>
 flutter test integration_test/download_flow_test.dart -d <simulator> \
   --dart-define=SERVER_URL=http://127.0.0.1:8787 --dart-define=TOKEN=<token>

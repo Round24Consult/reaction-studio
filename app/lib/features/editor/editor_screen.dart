@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:gal/gal.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as path;
@@ -21,6 +22,7 @@ import '../../core/edit_history.dart';
 import '../../core/export_builder.dart';
 import '../../core/layout_math.dart';
 import '../../core/models/audio_items.dart';
+import '../../core/models/effects.dart';
 import '../../core/models/export_preset.dart';
 import '../../core/models/layout_spec.dart';
 import '../../core/models/overlays.dart';
@@ -40,7 +42,22 @@ import 'sound_tools.dart';
 import 'tool_panels.dart';
 import 'zoom_layer.dart';
 
-enum EditorTool { none, layout, zoom, background, audio, captions, adjust, overlay, video, autoCut, sound }
+enum EditorTool {
+  none,
+  layout,
+  zoom,
+  background,
+  audio,
+  captions,
+  adjust,
+  overlay,
+  video,
+  autoCut,
+  sound,
+  effects,
+  effect,
+  cover,
+}
 
 /// Edits a take after recording: a live preview drawn by the export engine, a timeline to
 /// split, trim and delete, and tools for the layout, zoom, background and sound. Then exports.
@@ -70,6 +87,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   int? _selectedClip;
   String? _selectedOverlay;
   String? _selectedSound;
+  String? _selectedEffect;
   AutoCutOptions _autoCut = const AutoCutOptions();
 
   // A voice-over being recorded: where it started (output clock) and when.
@@ -82,6 +100,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   /// Take time inside the selected stretch of the video's strip.
   double? _videoSelection;
   bool _transcribing = false;
+  bool _analyzing = false;
+  String? _coverPreview;
+  bool _coverRendering = false;
+  int _coverRender = 0;
   List<TimelineThumb> _thumbs = const [];
 
   final _history = UndoStack<EditSnapshot>();
@@ -326,6 +348,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       _selectedSound = null;
       if (_tool == EditorTool.sound) _tool = EditorTool.none;
     }
+    if (next.edit.effect(_selectedEffect) == null) {
+      _selectedEffect = null;
+      if (_tool == EditorTool.effect) _tool = EditorTool.none;
+    }
     _apply(next);
   }
 
@@ -418,6 +444,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       _videoSelection = null;
       if (tool != EditorTool.overlay) _selectedOverlay = null;
       if (tool != EditorTool.sound) _selectedSound = null;
+      if (tool != EditorTool.effect) _selectedEffect = null;
       if (_spec.type == LayoutType.cameraOnly) {
         _zoomTarget = PaneKind.camera;
         _adjustTarget = PaneKind.camera;
@@ -999,6 +1026,172 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     await _addSoundFile(out, AudioKind.music, _shortName(req.$1));
   }
 
+  // MARK: Auto enhance
+
+  /// Sets the light, colour and sharpness of the selected picture to suit the frame at the
+  /// playhead. [face]: also brighten your face if it sits too dark.
+  Future<void> _autoEnhance({required bool face}) async {
+    final target = _adjustTarget;
+    final source = target == PaneKind.source;
+    if (source && _p.sourceIsImage) {
+      _snack('Auto enhance works on videos; use the sliders for a photo.');
+      return;
+    }
+    final paths = ref.read(appPathsProvider);
+    final file = paths.abs(source ? _p.sourceFile : _p.cameraFile);
+    final at = source ? sourceAt(sourceSegments(_p), _takePosition) : _takePosition;
+    setState(() => _analyzing = true);
+    try {
+      final s = await _composer.suggestAdjust(file, at, face: face);
+      if (!mounted) return;
+      final current = source ? _p.edit.sourceAdjust : _p.edit.cameraAdjust;
+      final next = current.copyWith(
+        brightness: s.brightness,
+        vibrance: s.vibrance ?? 0,
+        shadows: s.shadows ?? 0,
+        highlights: s.highlights ?? 0,
+        sharpen: s.sharpen ?? 0,
+      );
+      _change(
+        _p.copyWith(
+          edit: source ? _p.edit.copyWith(sourceAdjust: next) : _p.edit.copyWith(cameraAdjust: next),
+        ),
+      );
+    } on PlatformException catch (e) {
+      _snack(e.message ?? "This frame couldn't be read.");
+    } finally {
+      if (mounted) setState(() => _analyzing = false);
+    }
+  }
+
+  // MARK: Cover
+
+  /// Draws the cover at preview size for the Cover panel.
+  Future<void> _renderCoverPreview() async {
+    final project = _p;
+    if (project.edit.cover == null) {
+      setState(() => _coverPreview = null);
+      return;
+    }
+    final render = ++_coverRender;
+    setState(() => _coverRendering = true);
+    final paths = ref.read(appPathsProvider);
+    final out = path.join(paths.projectDir(project.id), 'cover_preview_$render.jpg');
+    try {
+      final (request, at) = buildCoverRequest(
+        project: project,
+        aspect: project.aspect,
+        spec: project.layoutFor(project.aspect),
+        sourcePath: paths.abs(project.sourceFile),
+        cameraPath: paths.abs(project.cameraFile),
+        size: previewSize(project.aspect),
+        resolve: paths.abs,
+      );
+      await _composer.renderFrame(request, at, out);
+      if (!mounted || render != _coverRender) return;
+      final old = _coverPreview;
+      setState(() => _coverPreview = out);
+      if (old != null && old != out) unawaited(File(old).delete().catchError((_) => File(old)));
+    } on PlatformException catch (e) {
+      _snack(e.message ?? "The cover couldn't be drawn.");
+    } finally {
+      if (mounted && render == _coverRender) setState(() => _coverRendering = false);
+    }
+  }
+
+  void _setCover(CoverSettings? cover) {
+    _change(_p.copyWith(edit: _p.edit.withCover(cover)));
+    unawaited(_renderCoverPreview());
+  }
+
+  Future<void> _coverTitle() async {
+    final cover = _p.edit.cover;
+    if (cover == null) return;
+    final text = await askText(context, title: 'Cover title', initial: cover.title);
+    if (text == null || !mounted) return;
+    _setCover(cover.copyWith(title: text.trim()));
+  }
+
+  /// Draws the cover at full size into [out] and returns its time on the finished video.
+  Future<double> _renderCover(ReactionProject project, String out) async {
+    final paths = ref.read(appPathsProvider);
+    final (request, at) = buildCoverRequest(
+      project: project,
+      aspect: project.aspect,
+      spec: project.layoutFor(project.aspect),
+      sourcePath: paths.abs(project.sourceFile),
+      cameraPath: paths.abs(project.cameraFile),
+      resolve: paths.abs,
+    );
+    await _composer.renderFrame(request, at, out);
+    return at;
+  }
+
+  Future<void> _saveCover() async {
+    final out = path.join(ref.read(appPathsProvider).projectDir(_p.id), 'cover.jpg');
+    try {
+      if (!await Gal.hasPermission() && !await Gal.requestPermission()) return;
+      if (!mounted) return;
+      await withBusy(context, 'Drawing the cover…', () => _renderCover(_p, out));
+      await Gal.putImage(out);
+      _snack('Cover saved to Photos.');
+    } on PlatformException catch (e) {
+      _snack(e.message ?? "The cover couldn't be saved.");
+    } on GalException catch (e) {
+      _snack(e.type.message);
+    }
+  }
+
+  // MARK: Effects
+
+  void _addEffect(EffectKind kind) {
+    final (start, end) = _newOverlayTimes(kind.defaultLength);
+    final item = EffectItem(id: const Uuid().v4(), kind: kind, start: start, end: end);
+    _change(_p.copyWith(edit: _p.edit.copyWith(effects: [..._p.edit.effects, item])));
+    _selectEffect(item.id);
+  }
+
+  void _selectEffect(String? id) {
+    setState(() {
+      _selectedEffect = id;
+      _selectedSound = null;
+      _selectedOverlay = null;
+      _selectedClip = null;
+      _videoSelection = null;
+      _tool = id == null ? EditorTool.none : EditorTool.effect;
+    });
+    final item = _p.edit.effect(id);
+    if (item != null && (_takePosition < item.start || _takePosition >= item.end)) {
+      _seekTo(takeToOutput(_clips, math.min(item.start + 0.05, item.end)));
+    }
+  }
+
+  void _setEffect(EffectItem item, {String? group}) =>
+      _change(_p.copyWith(edit: _p.edit.withEffect(item)), group: group);
+
+  void _deleteEffect(String id) {
+    _change(_p.copyWith(edit: _p.edit.copyWith(effects: [for (final e in _p.edit.effects) if (e.id != id) e])));
+    _selectEffect(null);
+  }
+
+  void _effectStartHere(EffectItem item) {
+    final t = _takePosition;
+    if (t >= item.end - EffectItem.minLength) {
+      _snack('Move the playhead before where it ends.');
+      return;
+    }
+    _setEffect(item.copyWith(start: t));
+  }
+
+  void _effectEndHere(EffectItem item) {
+    final t = _takePosition;
+    if (t <= item.start + EffectItem.minLength) {
+      _snack('Move the playhead after where it starts.');
+      return;
+    }
+    _setEffect(item.copyWith(end: t));
+  }
+
   // MARK: Voice-over
 
   Future<void> _startVoiceover() async {
@@ -1146,6 +1339,17 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     });
     try {
       final file = await _composer.exportVideo(jobId, request);
+      String? coverPath;
+      int? coverAtMs;
+      if (project.edit.cover != null) {
+        try {
+          final cover = file.replaceFirst(RegExp(r'\.mp4$'), '_cover.jpg');
+          coverAtMs = ((await _renderCover(project, cover)) * 1000).round();
+          coverPath = cover;
+        } on PlatformException {
+          // The video is fine without a cover picture.
+        }
+      }
       final record = ExportRecord(file: paths.rel(file), aspect: _aspect, createdAt: DateTime.now());
       final next = _p.copyWith(exports: [record, ..._p.exports]);
       setState(() => _project = next);
@@ -1154,7 +1358,13 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         unawaited(
           context.push(
             '/player',
-            extra: PlayerArgs(path: file, title: '${project.sourceTitle} (${_aspect.label})'),
+            extra: PlayerArgs(
+              path: file,
+              title: '${project.sourceTitle} (${_aspect.label})',
+              transcript: _spokenText(project),
+              coverPath: coverPath,
+              coverAtMs: coverAtMs,
+            ),
           ),
         );
       }
@@ -1171,6 +1381,15 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     }
   }
 
+  /// What you say in the kept parts of the take, for writing the post.
+  static String _spokenText(ReactionProject p) {
+    final clips = effectiveClips(p.edit.clips, p.cameraDuration);
+    return [
+      for (final w in p.edit.captions.words)
+        if (clips.any((c) => w.start >= c.start && w.start < c.end)) w.text,
+    ].join(' ');
+  }
+
   Future<void> _showExportSheet() async {
     final go = await showModalBottomSheet<bool>(
       context: context,
@@ -1184,6 +1403,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
           extra: PlayerArgs(
             path: ref.read(appPathsProvider).abs(record.file),
             title: '${_p.sourceTitle} (${record.aspect.label})',
+            transcript: _spokenText(_p),
           ),
         ),
       ),
@@ -1317,6 +1537,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             ],
             selectedSound: _selectedSound,
             onSelectSound: _selectSound,
+            effects: [
+              for (final e in project.edit.effects)
+                if (takeToOutput(clips, e.end) - takeToOutput(clips, e.start) > 0.01)
+                  TimelineEffect(e.id, takeToOutput(clips, e.start), takeToOutput(clips, e.end), e.kind),
+            ],
+            selectedEffect: _selectedEffect,
+            onSelectEffect: _selectEffect,
+            cuts: project.edit.transition == CutTransition.none ? const [] : clipOutputStarts(clips).skip(1).toList(),
           ),
           const SizedBox(height: 4),
           _bottom(project),
@@ -1454,6 +1682,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             sourceShown: spec.type != LayoutType.cameraOnly,
             adjust: adjust,
             onTarget: (k) => setState(() => _adjustTarget = k),
+            analyzing: _analyzing,
+            onAutoEnhance: () => _autoEnhance(face: false),
+            onLightFace: () => _autoEnhance(face: true),
             onChanged: (a, {group}) => _change(
               _p.copyWith(
                 edit: _adjustTarget == PaneKind.source
@@ -1509,6 +1740,48 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             onOptions: (o) => setState(() => _autoCut = o),
             onTranscribe: () => _transcribe(showCaptions: false),
             onApply: _applyAutoCut,
+          ),
+        );
+      case EditorTool.cover:
+        return ToolPanel(
+          title: 'Cover',
+          onDone: () => _openTool(EditorTool.none),
+          child: CoverPanel(
+            cover: project.edit.cover,
+            preview: _coverPreview,
+            rendering: _coverRendering,
+            onUseFrame: () => _setCover((project.edit.cover ?? CoverSettings(time: _takePosition)).copyWith(time: _takePosition)),
+            onTitle: _coverTitle,
+            onChanged: _setCover,
+            onSave: _saveCover,
+            onRemove: () => _setCover(null),
+          ),
+        );
+      case EditorTool.effects:
+        return ToolPanel(
+          title: 'Effects',
+          onDone: () => _openTool(EditorTool.none),
+          child: EffectsPanel(
+            transition: project.edit.transition,
+            transitionDuration: project.edit.transitionDuration,
+            hasCuts: _clips.length > 1,
+            onAdd: _addEffect,
+            onTransition: (t) => _change(_p.copyWith(edit: _p.edit.copyWith(transition: t))),
+            onTransitionDuration: (v) => _change(_p.copyWith(edit: _p.edit.copyWith(transitionDuration: v))),
+          ),
+        );
+      case EditorTool.effect:
+        final effect = project.edit.effect(_selectedEffect);
+        if (effect == null) return const SizedBox(height: 72);
+        return ToolPanel(
+          title: effect.kind.label,
+          onDone: () => _selectEffect(null),
+          child: EffectPanel(
+            item: effect,
+            onChanged: (e, {group}) => _setEffect(e, group: group),
+            onStartHere: () => _effectStartHere(effect),
+            onEndHere: () => _effectEndHere(effect),
+            onDelete: () => _deleteEffect(effect.id),
           ),
         );
       case EditorTool.sound:
@@ -1582,6 +1855,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                   ToolItem(Icons.content_cut, 'Split', _split),
                   ToolItem(Icons.auto_fix_high, 'AutoCut', () => _openTool(EditorTool.autoCut)),
                   ToolItem(Icons.library_music_outlined, 'Sounds', _openSounds),
+                  ToolItem(Icons.auto_awesome_outlined, 'Effects', () => _openTool(EditorTool.effects)),
+                  ToolItem(Icons.image_outlined, 'Cover', () {
+                    _openTool(EditorTool.cover);
+                    if (_coverPreview == null) unawaited(_renderCoverPreview());
+                  }),
                   ToolItem(Icons.dashboard_outlined, 'Layout', () => _openTool(EditorTool.layout)),
                   if (!project.sourceIsImage)
                     ToolItem(Icons.video_settings, 'Video', () => _openTool(EditorTool.video)),

@@ -3,30 +3,54 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:reaction_composer/reaction_composer.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../../core/ai/ai_errors.dart';
+import '../../core/ai/ai_providers.dart';
+import '../../core/ai/ai_services.dart';
+import '../../core/ai/post_writer.dart';
 import '../../core/providers.dart';
 import '../../core/social/social_client.dart';
 import '../../core/social/social_hub.dart';
 import '../../core/social/social_models.dart';
 import '../common/format.dart';
+import '../settings/ai_services_section.dart';
 
 /// Opens the sheet that posts [path] to the platforms you pick.
-Future<void> showPublishSheet(BuildContext context, {required String path, required String title}) =>
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      useSafeArea: true,
-      builder: (_) => PublishSheet(path: path, title: title),
-    );
+/// [transcript]: what you said in the take, for writing the post (empty: listen to the video).
+Future<void> showPublishSheet(
+  BuildContext context, {
+  required String path,
+  required String title,
+  String transcript = '',
+  String? coverPath,
+  int? coverAtMs,
+}) => showModalBottomSheet<void>(
+  context: context,
+  isScrollControlled: true,
+  showDragHandle: true,
+  useSafeArea: true,
+  builder: (_) =>
+      PublishSheet(path: path, title: title, transcript: transcript, coverPath: coverPath, coverAtMs: coverAtMs),
+);
 
 class PublishSheet extends ConsumerStatefulWidget {
-  const PublishSheet({super.key, required this.path, required this.title});
+  const PublishSheet({
+    super.key,
+    required this.path,
+    required this.title,
+    this.transcript = '',
+    this.coverPath,
+    this.coverAtMs,
+  });
 
   final String path;
   final String title;
+  final String transcript;
+  final String? coverPath;
+  final int? coverAtMs;
 
   @override
   ConsumerState<PublishSheet> createState() => _PublishSheetState();
@@ -42,6 +66,49 @@ class _PublishSheetState extends ConsumerState<PublishSheet> {
   bool _posting = false;
   bool _done = false;
   final Map<SocialPlatform, PublishStatus> _status = {};
+  bool _writing = false;
+  String? _writtenBy;
+
+  /// Writes the caption, hashtags and YouTube title from what you said: on the iPhone with
+  /// Apple Intelligence, or with Claude when you've added a key.
+  Future<void> _writeForMe() async {
+    final writer = ref.read(postWriterProvider);
+    var key = (await ref.read(aiKeysProvider.future))[AiService.claude];
+    if (await writer.choose(key) == PostWriterChoice.none) {
+      if (!mounted) return;
+      final why = await writer.whyNotOnDevice();
+      if (!mounted) return;
+      _snack(why);
+      key = await requireAiKey(context, ref, AiService.claude, feature: 'Writing the post');
+      if (key == null) return;
+    }
+    setState(() => _writing = true);
+    try {
+      var said = widget.transcript.trim();
+      if (said.isEmpty) {
+        // No transcript from the editor: listen to the finished video on the iPhone.
+        final words = await ref.read(composerProvider).transcribe(widget.path).catchError((_) => <CaptionWordSpec>[]);
+        said = words.map((w) => w.text).join(' ');
+      }
+      final onDevice = await writer.choose(key) == PostWriterChoice.onDevice;
+      final draft = await writer.write(transcript: said, videoTitle: widget.title, claudeKey: key);
+      if (!mounted) return;
+      setState(() {
+        _caption.text = draft.captionWithTags;
+        if (draft.title.isNotEmpty) _ytTitle.text = draft.title;
+        _writtenBy = onDevice ? 'Written on this iPhone with Apple Intelligence.' : 'Written by Claude.';
+      });
+    } on AiException catch (e) {
+      _snack(e.message);
+    } finally {
+      if (mounted) setState(() => _writing = false);
+    }
+  }
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
 
   @override
   void initState() {
@@ -92,6 +159,8 @@ class _PublishSheetState extends ConsumerState<PublishSheet> {
       caption: _caption.text.trim(),
       title: _ytTitle.text.trim(),
       youtubePrivacy: _privacy,
+      coverPath: widget.coverPath,
+      coverAtMs: widget.coverAtMs,
     );
     final order = SocialPlatform.values.where(_selected.contains).toList();
     await ref.read(socialHubProvider).publish(order, request, (platform, status) {
@@ -145,6 +214,18 @@ class _PublishSheetState extends ConsumerState<PublishSheet> {
   List<Widget> _form(VideoFacts facts, Map<SocialService, SocialAccount> accounts) {
     final anyConnected = accounts.isNotEmpty;
     return [
+      Row(
+        children: [
+          const Spacer(),
+          TextButton.icon(
+            onPressed: _writing ? null : _writeForMe,
+            icon: _writing
+                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.auto_awesome, size: 18),
+            label: Text(_writing ? 'Writing…' : 'Write it for me'),
+          ),
+        ],
+      ),
       TextField(
         controller: _caption,
         minLines: 2,
@@ -156,6 +237,8 @@ class _PublishSheetState extends ConsumerState<PublishSheet> {
           border: OutlineInputBorder(),
         ),
       ),
+      if (_writtenBy != null)
+        Text('$_writtenBy Check it before posting.', style: const TextStyle(fontSize: 12, color: Colors.white54)),
       for (final platform in SocialPlatform.values) _platformTile(platform, facts, accounts),
       if (_selected.contains(SocialPlatform.youtube)) ...[
         const SizedBox(height: 8),

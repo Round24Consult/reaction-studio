@@ -32,8 +32,12 @@ struct JobCue: Decodable { let start: Double, end: Double, text: String, words: 
 struct JobCaptions: Decodable {
   let cues: [JobCue], style: String, cy: Double, size: Double, highlightColor: UInt32?
 }
-struct JobAdjust: Decodable { let brightness: Double, contrast: Double, saturation: Double, warmth: Double }
+struct JobAdjust: Decodable {
+  let brightness: Double, contrast: Double, saturation: Double, warmth: Double
+  let vibrance: Double?, shadows: Double?, highlights: Double?, sharpen: Double?, smooth: Double?
+}
 struct JobDuck: Decodable { let intervals: [[Double]], level: Float }
+struct JobEffect: Decodable { let kind: String, start: Double, end: Double, intensity: Double? }
 struct JobAudioClip: Decodable {
   let path: String, at: Double, from: Double?, duration: Double
   let volume: Float?, fadeIn: Double?, fadeOut: Double?, duck: Bool?
@@ -58,10 +62,18 @@ struct Job: Decodable {
   let audioClips: [JobAudioClip]?
   let musicDuck: JobDuck?
   let micAudioPath: String?
+  let effects: [JobEffect]?
+  let transition: String?
+  let transitionDuration: Double?
 }
 
 func adjust(_ a: JobAdjust?) -> ComposerAdjust {
-  a.map { ComposerAdjust(brightness: $0.brightness, contrast: $0.contrast, saturation: $0.saturation, warmth: $0.warmth) } ?? .none
+  a.map {
+    ComposerAdjust(
+      brightness: $0.brightness, contrast: $0.contrast, saturation: $0.saturation, warmth: $0.warmth,
+      vibrance: $0.vibrance ?? 0, shadows: $0.shadows ?? 0, highlights: $0.highlights ?? 0,
+      sharpen: $0.sharpen ?? 0, smooth: $0.smooth ?? 0)
+  } ?? .none
 }
 
 let args = CommandLine.arguments
@@ -98,6 +110,13 @@ if args.count == 4 && args[1] == "speak" {
     print("SPEAK FAILED: \(error.localizedDescription)")
     exit(1)
   }
+}
+if args.count == 4 && args[1] == "suggest" {
+  // composer-harness suggest <video> <atSec>
+  let a = try await Retouch.suggest(url: URL(fileURLWithPath: args[2]), atSec: Double(args[3])!, face: true)
+  print(String(format: "SUGGEST brightness=%.2f vibrance=%.2f shadows=%.2f highlights=%.2f sharpen=%.2f",
+               a.brightness, a.vibrance, a.shadows, a.highlights, a.sharpen))
+  exit(0)
 }
 if args.count == 5 && args[1] == "import" {
   // composer-harness import <in> <out> <maxSide>
@@ -160,8 +179,19 @@ let request = ComposerExportRequest(
       fadeIn: $0.fadeIn ?? 0, fadeOut: $0.fadeOut ?? 0, duck: $0.duck ?? false)
   },
   musicDuck: job.musicDuck.map { d in ComposerDuck(intervals: d.intervals.map { (start: $0[0], end: $0[1]) }, level: d.level) },
-  micAudioURL: job.micAudioPath.map { URL(fileURLWithPath: $0) })
+  micAudioURL: job.micAudioPath.map { URL(fileURLWithPath: $0) },
+  effects: (job.effects ?? []).map {
+    ComposerEffect(kind: ComposerEffect.Kind(rawValue: $0.kind) ?? .flash, start: $0.start, end: $0.end, intensity: $0.intensity ?? 0.7)
+  },
+  transition: job.transition.flatMap { ComposerTransition(rawValue: $0) } ?? .none,
+  transitionDuration: job.transitionDuration ?? 0.3)
 
+if let frameAt = ProcessInfo.processInfo.environment["FRAME_AT"] {
+  // A single frame instead of the video.
+  try await ReactionComposer.renderFrame(request, atSec: Double(frameAt)!, to: request.outputURL)
+  print("FRAME \(request.outputURL.lastPathComponent)")
+  exit(0)
+}
 let composer = ReactionComposer()
 let done = DispatchSemaphore(value: 0)
 var failure: Error?

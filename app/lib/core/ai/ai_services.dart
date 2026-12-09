@@ -19,7 +19,7 @@ enum AiService {
   ),
   claude(
     title: 'Claude',
-    uses: 'Smarter clipping, titles and captions on iPhones without Apple Intelligence. Coming next.',
+    uses: 'Writes post captions, titles and hashtags on iPhones without Apple Intelligence.',
     keyUrl: 'https://platform.claude.com/keys/api-keys',
     hint: 'sk-ant-…',
   ),

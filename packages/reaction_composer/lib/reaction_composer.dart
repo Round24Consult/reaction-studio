@@ -16,6 +16,8 @@ export 'src/messages.g.dart'
         CaptionsSpec,
         ClipSpec,
         DuckSpec,
+        EffectKindSpec,
+        EffectSpec,
         ExportRequest,
         MediaInfo,
         OverlayKind,
@@ -23,7 +25,9 @@ export 'src/messages.g.dart'
         OverlayTextStyle,
         PaneContent,
         PaneSpec,
+        PostDraftSpec,
         SegmentSpec,
+        TransitionKindSpec,
         VoiceSpec,
         ZoomKeySpec;
 
@@ -151,4 +155,19 @@ class ReactionComposer implements ComposerFlutterApi {
   Future<double> stopVoiceRecording() => _host.stopVoiceRecording();
 
   Future<void> previewSetMuted(int previewId, bool muted) => _host.previewSetMuted(previewId, muted);
+
+  /// "available", or why Apple Intelligence can't write on this device.
+  Future<String> postWriterStatus() => _host.postWriterStatus();
+
+  /// A post's title, caption and hashtags from what was said, written on the device. Throws a
+  /// PlatformException (codes unavailable, failed).
+  Future<PostDraftSpec> writePost(String transcript, String videoTitle) => _host.writePost(transcript, videoTitle);
+
+  /// The finished video's frame at [atSec] (output clock) as a JPEG at [request]'s size.
+  Future<String> renderFrame(ExportRequest request, double atSec, String outputPath) =>
+      _host.renderFrame(request, atSec, outputPath);
+
+  /// Settings that improve the picture at [atSec] of [path]; [face] also lights a dark face.
+  Future<AdjustSpec> suggestAdjust(String path, double atSec, {bool face = false}) =>
+      _host.suggestAdjust(path, atSec, face);
 }

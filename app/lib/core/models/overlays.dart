@@ -415,7 +415,17 @@ List<(double, double)> speechIntervals(List<CaptionWord> words, {double mergeGap
 
 /// Colour adjustments for one picture. The defaults change nothing.
 class Adjust {
-  const Adjust({this.brightness = 0, this.contrast = 1, this.saturation = 1, this.warmth = 0});
+  const Adjust({
+    this.brightness = 0,
+    this.contrast = 1,
+    this.saturation = 1,
+    this.warmth = 0,
+    this.vibrance = 0,
+    this.shadows = 0,
+    this.highlights = 0,
+    this.sharpen = 0,
+    this.smooth = 0,
+  });
 
   static const none = Adjust();
 
@@ -431,6 +441,21 @@ class Adjust {
   /// -1 (cooler) .. 1 (warmer)
   final double warmth;
 
+  /// 0..1: more colour where it's dull.
+  final double vibrance;
+
+  /// 0..1: lifts dark areas.
+  final double shadows;
+
+  /// 0..1: brings back bright areas.
+  final double highlights;
+
+  /// 0..1
+  final double sharpen;
+
+  /// 0..1: softer skin (Retouch).
+  final double smooth;
+
   bool get isNone => this == none;
 
   static const presets = <String, Adjust>{
@@ -442,18 +467,45 @@ class Adjust {
     'Fade': Adjust(brightness: 0.15, contrast: 0.85, saturation: 0.75),
   };
 
-  Adjust copyWith({double? brightness, double? contrast, double? saturation, double? warmth}) => Adjust(
+  Adjust copyWith({
+    double? brightness,
+    double? contrast,
+    double? saturation,
+    double? warmth,
+    double? vibrance,
+    double? shadows,
+    double? highlights,
+    double? sharpen,
+    double? smooth,
+  }) => Adjust(
     brightness: brightness ?? this.brightness,
     contrast: contrast ?? this.contrast,
     saturation: saturation ?? this.saturation,
     warmth: warmth ?? this.warmth,
+    vibrance: vibrance ?? this.vibrance,
+    shadows: shadows ?? this.shadows,
+    highlights: highlights ?? this.highlights,
+    sharpen: sharpen ?? this.sharpen,
+    smooth: smooth ?? this.smooth,
   );
+
+  /// The colour look of [preset] with this one's light and retouch kept.
+  Adjust withLook(Adjust preset) =>
+      preset.copyWith(vibrance: vibrance, shadows: shadows, highlights: highlights, sharpen: sharpen, smooth: smooth);
+
+  /// Only the colour look (what the presets set).
+  Adjust get look => Adjust(brightness: brightness, contrast: contrast, saturation: saturation, warmth: warmth);
 
   Map<String, dynamic> toJson() => {
     'brightness': brightness,
     'contrast': contrast,
     'saturation': saturation,
     'warmth': warmth,
+    if (vibrance != 0) 'vibrance': vibrance,
+    if (shadows != 0) 'shadows': shadows,
+    if (highlights != 0) 'highlights': highlights,
+    if (sharpen != 0) 'sharpen': sharpen,
+    if (smooth != 0) 'smooth': smooth,
   };
 
   factory Adjust.fromJson(Map<String, dynamic>? j) => j == null
@@ -463,6 +515,11 @@ class Adjust {
           contrast: (j['contrast'] as num?)?.toDouble() ?? 1,
           saturation: (j['saturation'] as num?)?.toDouble() ?? 1,
           warmth: (j['warmth'] as num?)?.toDouble() ?? 0,
+          vibrance: (j['vibrance'] as num?)?.toDouble() ?? 0,
+          shadows: (j['shadows'] as num?)?.toDouble() ?? 0,
+          highlights: (j['highlights'] as num?)?.toDouble() ?? 0,
+          sharpen: (j['sharpen'] as num?)?.toDouble() ?? 0,
+          smooth: (j['smooth'] as num?)?.toDouble() ?? 0,
         );
 
   @override
@@ -471,8 +528,14 @@ class Adjust {
       other.brightness == brightness &&
       other.contrast == contrast &&
       other.saturation == saturation &&
-      other.warmth == warmth;
+      other.warmth == warmth &&
+      other.vibrance == vibrance &&
+      other.shadows == shadows &&
+      other.highlights == highlights &&
+      other.sharpen == sharpen &&
+      other.smooth == smooth;
 
   @override
-  int get hashCode => Object.hash(brightness, contrast, saturation, warmth);
+  int get hashCode =>
+      Object.hash(brightness, contrast, saturation, warmth, vibrance, shadows, highlights, sharpen, smooth);
 }

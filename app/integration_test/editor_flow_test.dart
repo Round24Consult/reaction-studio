@@ -17,6 +17,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:reaction_composer/reaction_composer.dart';
 import 'package:reaction_studio/app/theme.dart';
 import 'package:reaction_studio/core/models/audio_items.dart';
+import 'package:reaction_studio/core/models/effects.dart';
 import 'package:reaction_studio/core/models/export_preset.dart';
 import 'package:reaction_studio/core/models/overlays.dart';
 import 'package:reaction_studio/core/models/reaction_project.dart';
@@ -326,6 +327,55 @@ void main() {
     await tester.tap(find.byTooltip('Done'));
     await pause(tester, 300);
 
+    // Effects: a flash at the playhead, and a dip to black at every cut.
+    await tapTool(tester, 'Effects');
+    await tester.tap(find.widgetWithText(ActionChip, 'Flash'));
+    await pause(tester, 1200);
+    expect((await saved()).edit.effects.single.kind, EffectKind.flash);
+    await tester.tap(find.byTooltip('Done'));
+    await pause(tester, 300);
+    await tapTool(tester, 'Effects');
+    final dip = find.widgetWithText(ChoiceChip, 'Dip to black');
+    await tester.ensureVisible(dip);
+    await pause(tester, 300);
+    await tester.tap(dip);
+    await pause(tester, 1200);
+    expect((await saved()).edit.transition, CutTransition.fadeBlack);
+    await pause(tester, 1500); // screenshot: the effects panel and lane
+    await tester.tap(find.byTooltip('Done'));
+    await pause(tester, 300);
+
+    // Cover: this frame, drawn by the export engine.
+    await tapTool(tester, 'Cover');
+    await tester.ensureVisible(find.text('Use this frame'));
+    await tester.tap(find.text('Use this frame'));
+    await pumpUntil(
+      tester,
+      () => find.descendant(of: find.byType(ToolPanel), matching: find.byType(Image)).evaluate().isNotEmpty,
+      reason: 'cover preview drawn',
+    );
+    expect((await saved()).edit.cover, isNotNull);
+    await pause(tester, 1500); // screenshot: the cover
+    await tester.tap(find.byTooltip('Done'));
+    await pause(tester, 300);
+
+    // Auto enhance looks at the frame and sets the light.
+    await tapTool(tester, 'Adjust');
+    await tester.ensureVisible(find.text('Auto enhance'));
+    await pause(tester, 300);
+    await tester.tap(find.text('Auto enhance'));
+    var enhanced = false;
+    for (var i = 0; i < 60 && !enhanced; i++) {
+      await pause(tester, 250);
+      final e = (await saved()).edit;
+      enhanced = e.sourceAdjust.sharpen > 0 || e.cameraAdjust.sharpen > 0;
+    }
+    expect(enhanced, isTrue, reason: 'auto enhance applied');
+    await tester.tap(find.byTooltip('Done'));
+    await pause(tester, 300);
+    // ignore: avoid_print
+    print('STEP effects, cover and auto enhance set');
+
     // Captions, transcribed on the device.
     await tapTool(tester, 'Captions');
     await tester.tap(find.text('Transcribe my voice'));
@@ -421,7 +471,8 @@ void main() {
     await pumpUntil(
       tester,
       () => find.text('player').evaluate().isNotEmpty,
-      timeout: const Duration(seconds: 120),
+      // The simulator draws Core Image in software, far slower than an iPhone.
+      timeout: const Duration(seconds: 420),
       reason: 'export finished',
     );
     p = await saved();
