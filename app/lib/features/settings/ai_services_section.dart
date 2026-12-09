@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/ai/acrcloud_client.dart';
 import '../../core/ai/ai_errors.dart';
 import '../../core/ai/ai_providers.dart';
 import '../../core/ai/ai_services.dart';
@@ -32,7 +33,9 @@ class AiServicesSection extends ConsumerWidget {
             leading: Icon(_icon(service)),
             title: Text(service.title),
             subtitle: Text(
-              keys[service] == null ? service.uses : 'Key added (${keyTail(keys[service]!)})',
+              keys[service] == null
+                  ? service.uses
+                  : 'Key added (${keyTail(service == AiService.acrCloud ? (AcrCredentials.parse(keys[service])?.accessKey ?? '') : keys[service]!)})',
               style: const TextStyle(fontSize: 12),
             ),
             isThreeLine: keys[service] == null,
@@ -55,6 +58,7 @@ class AiServicesSection extends ConsumerWidget {
     AiService.fal => Icons.auto_awesome_outlined,
     AiService.claude => Icons.psychology_outlined,
     AiService.heyGen => Icons.face_retouching_natural_outlined,
+    AiService.acrCloud => Icons.copyright_outlined,
   };
 }
 
@@ -136,12 +140,17 @@ class _KeySheet extends ConsumerStatefulWidget {
 
 class _KeySheetState extends ConsumerState<_KeySheet> {
   final _controller = TextEditingController();
+  // ACRCloud needs three values.
+  final _host = TextEditingController();
+  final _secret = TextEditingController();
   bool _checking = false;
   String? _error;
 
   @override
   void dispose() {
     _controller.dispose();
+    _host.dispose();
+    _secret.dispose();
     super.dispose();
   }
 
@@ -152,7 +161,15 @@ class _KeySheetState extends ConsumerState<_KeySheet> {
   }
 
   Future<void> _save() async {
-    final key = _controller.text.trim();
+    var key = _controller.text.trim();
+    if (widget.service == AiService.acrCloud) {
+      final creds = AcrCredentials.parse('${_host.text}|$key|${_secret.text}');
+      if (creds == null) {
+        setState(() => _error = 'Fill in the host, access key and secret.');
+        return;
+      }
+      key = creds.stored;
+    }
     if (key.isEmpty) return;
     setState(() {
       _checking = true;
@@ -164,7 +181,9 @@ class _KeySheetState extends ConsumerState<_KeySheet> {
           await ref.read(elevenLabsProvider).checkKey(key);
         case AiService.claude:
           await ref.read(claudeProvider).checkKey(key);
-        case AiService.fal || AiService.heyGen:
+        case AiService.heyGen:
+          await ref.read(heyGenProvider).checkKey(key);
+        case AiService.fal || AiService.acrCloud:
           break;
       }
       await ref.read(aiKeysProvider.notifier).save(widget.service, key);
@@ -204,6 +223,16 @@ class _KeySheetState extends ConsumerState<_KeySheet> {
               label: Text('Get a key from ${service.title}'),
             ),
           ),
+          if (service == AiService.acrCloud) ...[
+            TextField(
+              controller: _host,
+              autocorrect: false,
+              enableSuggestions: false,
+              keyboardType: TextInputType.url,
+              decoration: const InputDecoration(labelText: 'Host', hintText: 'identify-eu-west-1.acrcloud.com'),
+            ),
+            const SizedBox(height: 6),
+          ],
           TextField(
             controller: _controller,
             autocorrect: false,
@@ -218,12 +247,24 @@ class _KeySheetState extends ConsumerState<_KeySheet> {
             ),
             onSubmitted: (_) => _save(),
           ),
+          if (service == AiService.acrCloud) ...[
+            const SizedBox(height: 6),
+            TextField(
+              controller: _secret,
+              autocorrect: false,
+              enableSuggestions: false,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Access secret'),
+            ),
+          ],
           const SizedBox(height: 14),
           FilledButton(
             onPressed: _checking ? null : _save,
             child: _checking
                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                : Text(service == AiService.elevenLabs || service == AiService.claude ? 'Check and save' : 'Save'),
+                : Text(
+                    service == AiService.fal || service == AiService.acrCloud ? 'Save' : 'Check and save',
+                  ),
           ),
           if (current != null)
             TextButton(

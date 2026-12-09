@@ -1,12 +1,16 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:reaction_composer/reaction_composer.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../../core/ai/acrcloud_client.dart';
 import '../../core/ai/ai_errors.dart';
 import '../../core/ai/ai_providers.dart';
 import '../../core/ai/ai_services.dart';
@@ -67,6 +71,62 @@ class _PublishSheetState extends ConsumerState<PublishSheet> {
   bool _done = false;
   final Map<SocialPlatform, PublishStatus> _status = {};
   bool _writing = false;
+  bool _checkingMusic = false;
+
+  /// Listens to 10 s pieces of the video with ACRCloud and lists the known songs it hears.
+  Future<void> _checkMusic() async {
+    final stored = await requireAiKey(context, ref, AiService.acrCloud, feature: 'Checking for copyrighted music');
+    if (stored == null || !mounted) return;
+    final creds = AcrCredentials.parse(stored);
+    final facts = _facts;
+    if (creds == null || facts == null) {
+      _snack('Add your ACRCloud host, access key and secret in Settings → AI services.');
+      return;
+    }
+    setState(() => _checkingMusic = true);
+    final composer = ref.read(composerProvider);
+    final acr = ref.read(acrCloudProvider);
+    final dir = await Directory.systemTemp.createTemp('music-check');
+    final found = <String, MusicMatch>{};
+    var checked = 0;
+    try {
+      // A piece every 20 s, at most 8: enough to catch a song without spending many checks.
+      final length = facts.durationSec;
+      final starts = [for (var t = math.min(3.0, length / 3); t < length - 2 && checked < 8; t += 20) t];
+      for (final start in starts.take(8)) {
+        final sample = '${dir.path}/s$checked.m4a';
+        await composer.extractAudioRange(widget.path, sample, start, math.min(10, length - start));
+        checked++;
+        final match = await acr.identify(creds, sample, at: start);
+        if (match != null) found.putIfAbsent('${match.title}|${match.artists}', () => match);
+      }
+    } on AiException catch (e) {
+      _snack(e.message);
+      return;
+    } on PlatformException catch (e) {
+      _snack(e.message ?? "The video's sound couldn't be read.");
+      return;
+    } finally {
+      unawaited(dir.delete(recursive: true).catchError((_) => dir));
+      if (mounted) setState(() => _checkingMusic = false);
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(found.isEmpty ? 'No known music found' : 'Known music in this video'),
+        content: Text(
+          found.isEmpty
+              ? 'ACRCloud listened to $checked pieces of the video and didn\'t recognize any song. '
+                    'It can still miss music it doesn\'t know.'
+              : '${found.values.map((m) => '• "${m.title}" by ${m.artists.isEmpty ? 'unknown artist' : m.artists} '
+                    '(around ${formatDuration(m.at)})').join('\n')}\n\nPlatforms may mute, block or demonetize videos '
+                    'with this music. Lower the video\'s sound there, or use your own music.',
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('OK'))],
+      ),
+    );
+  }
   String? _writtenBy;
 
   /// Writes the caption, hashtags and YouTube title from what you said: on the iPhone with
@@ -217,6 +277,13 @@ class _PublishSheetState extends ConsumerState<PublishSheet> {
       Row(
         children: [
           const Spacer(),
+          TextButton.icon(
+            onPressed: _checkingMusic ? null : _checkMusic,
+            icon: _checkingMusic
+                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.copyright_outlined, size: 18),
+            label: Text(_checkingMusic ? 'Listening…' : 'Check music'),
+          ),
           TextButton.icon(
             onPressed: _writing ? null : _writeForMe,
             icon: _writing

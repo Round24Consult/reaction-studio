@@ -441,6 +441,10 @@ abstract class ComposerHostApi {
   @async
   double extractAudio(String path, String outputPath);
 
+  /// Like [extractAudio], for [duration] seconds from [start].
+  @async
+  double extractAudioRange(String path, String outputPath, double start, double duration);
+
   /// Length of the sound in [path], in seconds. Errors: no_sound.
   @async
   double audioDuration(String path);

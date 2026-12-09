@@ -70,12 +70,17 @@ Export the result for TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook
   key for other languages.
 - **Teleprompter.** Your script scrolls near the camera while you record; it isn't in the video.
 - **Carousel.** Saves frames spread across the finished video to Photos for a carousel post.
+- **AI avatar (HeyGen key).** Media → AI avatar: pick a HeyGen avatar, type the script, and the
+  video appears on the timeline when HeyGen has made it.
+- **Check music (ACRCloud project).** In Publish, listens to pieces of the finished video and names
+  any known songs, so you know before a platform mutes or blocks it.
 - **Write the post for me.** In Publish, Apple Intelligence writes the caption, hashtags and
   YouTube title from what you said, on the iPhone (iOS 26). Without it, a Claude key does it.
 - **AI tools with your own key (optional).** Add an ElevenLabs API key in Settings → AI services
   for lifelike voices, sound effects and music from a description, and cleaning background noise
-  out of your voice; a fal.ai key for AI pictures and video; a Claude key writes posts on iPhones
-  without Apple Intelligence. Tools that need a key say so and stay off until it's added; keys stay in the
+  out of your voice; a fal.ai key for AI pictures and video; a HeyGen key for avatars; an ACRCloud
+  project for the music check; a Claude key writes posts and translates on iPhones without Apple
+  Intelligence. Tools that need a key say so and stay off until it's added; keys stay in the
   iPhone's Keychain.
 - **One take, every platform.** Export the same take as 9:16, 16:9, 1:1 and 4:5 in 1080p H.264.
 - **React to photos too.** Import a picture (JPEG, HEIC, PNG and more) from Photos or Files. It

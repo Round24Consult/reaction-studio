@@ -25,9 +25,15 @@ enum AiService {
   ),
   heyGen(
     title: 'HeyGen',
-    uses: 'AI avatars that present for you. Coming later.',
+    uses: 'An AI avatar that says your script, added to the video.',
     keyUrl: 'https://platform.heygen.com/api-keys',
     hint: 'Your HeyGen API key',
+  ),
+  acrCloud(
+    title: 'ACRCloud',
+    uses: 'Checks your video for copyrighted music before you post.',
+    keyUrl: 'https://console.acrcloud.com/',
+    hint: 'Host, access key and secret of an audio recognition project',
   );
 
   const AiService({required this.title, required this.uses, required this.keyUrl, required this.hint});

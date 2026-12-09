@@ -104,6 +104,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   double? _videoSelection;
   bool _transcribing = false;
   bool _analyzing = false;
+  /// HeyGen avatar videos being made in the background.
+  int _avatarJobs = 0;
   double _clipLength = 30;
   bool _clipping = false;
   List<Highlight>? _highlights;
@@ -581,7 +583,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
 
   /// Media: from Photos, or made by fal.ai.
   Future<void> _openMedia() async {
-    final hasFal = (await ref.read(aiKeysProvider.future)).containsKey(AiService.fal);
+    final keys = await ref.read(aiKeysProvider.future);
+    final hasFal = keys.containsKey(AiService.fal);
+    final hasHeyGen = keys.containsKey(AiService.heyGen);
     if (!mounted) return;
     Widget key() => const Tooltip(message: 'Needs a fal.ai key', child: Icon(Icons.key_outlined, size: 18));
     final choice = await showModalBottomSheet<String>(
@@ -605,6 +609,13 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
               onTap: () => Navigator.pop(context, 'picture'),
             ),
             ListTile(
+              leading: const Icon(Icons.face_retouching_natural_outlined),
+              title: const Text('AI avatar'),
+              subtitle: const Text('A presenter that says your script (HeyGen)', style: TextStyle(fontSize: 12)),
+              trailing: hasHeyGen ? null : key(),
+              onTap: () => Navigator.pop(context, 'avatar'),
+            ),
+            ListTile(
               leading: const Icon(Icons.movie_creation_outlined),
               title: const Text('AI video'),
               subtitle: const Text('A short clip from words, or from this frame', style: TextStyle(fontSize: 12)),
@@ -624,6 +635,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
           await _aiPicture();
         case 'video':
           await _aiVideo();
+        case 'avatar':
+          await _aiAvatar();
       }
     } on AiException catch (e) {
       _snack(e.message);
@@ -757,6 +770,55 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         mediaAspect: info.width / math.max(1, info.height),
       ),
     );
+  }
+
+  /// Starts a HeyGen avatar video; it's added to the timeline when it's ready, while you keep
+  /// editing.
+  Future<void> _aiAvatar() async {
+    final key = await keyFor(context, ref, AiService.heyGen, 'AI avatar');
+    if (key == null || !mounted) return;
+    final req = await showModalBottomSheet<(String, String)>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => AvatarSheet(apiKey: key),
+    );
+    if (req == null || !mounted) return;
+    final dir = _overlaysDir;
+    await Directory(dir).create(recursive: true);
+    final id = const Uuid().v4();
+    final out = path.join(dir, '$id.mp4');
+    final (start, _) = _newOverlayTimes(1);
+    final aspect = _aspect.ratio;
+    final heygen = ref.read(heyGenProvider);
+    setState(() => _avatarJobs++);
+    _snack('HeyGen is making your avatar video. It appears on the timeline in a few minutes.');
+    try {
+      await heygen.avatarVideo(key, avatarId: req.$1, script: req.$2, aspect: aspect, outPath: out);
+      if (!mounted) return;
+      final info = await _composer.probe(out);
+      final clips = _clips;
+      _addOverlay(
+        OverlayItem(
+          id: id,
+          type: OverlayType.video,
+          start: start,
+          end: math.min(start + info.durationSec, clips.last.end),
+          cx: 0.75,
+          cy: 0.7,
+          size: 0.45,
+          file: ref.read(appPathsProvider).rel(out),
+          mediaAspect: info.width / math.max(1, info.height),
+        ),
+      );
+      _snack('Your avatar video is on the timeline.');
+    } on AiException catch (e) {
+      _snack(e.message);
+    } on PlatformException catch (e) {
+      _snack(e.message ?? "The avatar video couldn't be added.");
+    } finally {
+      if (mounted) setState(() => _avatarJobs--);
+    }
   }
 
   /// A picture overlay changed by fal.ai: [work] gets a copy of it and writes the new picture to
@@ -1946,6 +2008,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                 '${formatDuration(_position)} / ${formatDuration(duration)}',
                 style: const TextStyle(fontSize: 12, color: Colors.white70),
               ),
+              if (_avatarJobs > 0)
+                const Padding(
+                  padding: EdgeInsets.only(left: 10),
+                  child: Tooltip(
+                    message: 'HeyGen is making your avatar video',
+                    child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                  ),
+                ),
               const Spacer(),
               AspectPill(value: _aspect, onChanged: _setAspect),
               const SizedBox(width: 12),

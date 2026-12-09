@@ -10,6 +10,7 @@ import '../../core/ai/ai_errors.dart';
 import '../../core/ai/ai_providers.dart';
 import '../../core/ai/ai_services.dart';
 import '../../core/ai/elevenlabs_client.dart';
+import '../../core/ai/heygen_client.dart';
 import '../../core/auto_cut.dart';
 import '../../core/highlights.dart';
 import '../../core/models/audio_items.dart';
@@ -1148,3 +1149,134 @@ const kCaptionLanguages = [
   ('ig', 'Igbo'),
   ('sw', 'Swahili'),
 ];
+
+/// Picks a HeyGen avatar and the script it says: returns (avatar id, script).
+class AvatarSheet extends ConsumerStatefulWidget {
+  const AvatarSheet({super.key, required this.apiKey});
+
+  final String apiKey;
+
+  @override
+  ConsumerState<AvatarSheet> createState() => _AvatarSheetState();
+}
+
+class _AvatarSheetState extends ConsumerState<AvatarSheet> {
+  final _script = TextEditingController();
+  List<AvatarLook>? _looks;
+  String? _error;
+  String? _picked;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final looks = await ref.read(heyGenProvider).looks(widget.apiKey);
+      if (!mounted) return;
+      setState(() {
+        _looks = looks;
+        _picked = looks.firstOrNull?.id;
+      });
+    } on AiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    }
+  }
+
+  @override
+  void dispose() {
+    _script.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final looks = _looks;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, 0, 20, 16 + MediaQuery.viewInsetsOf(context).bottom),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('AI avatar', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _script,
+            minLines: 2,
+            maxLines: 5,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(hintText: 'What should the avatar say?'),
+          ),
+          const SizedBox(height: 10),
+          if (_error != null)
+            Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))
+          else if (looks == null)
+            const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator()))
+          else
+            SizedBox(
+              height: 150,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: looks.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
+                itemBuilder: (context, i) {
+                  final l = looks[i];
+                  final selected = l.id == _picked;
+                  return GestureDetector(
+                    onTap: () => setState(() => _picked = l.id),
+                    child: SizedBox(
+                      width: 92,
+                      child: Column(
+                        children: [
+                          Container(
+                            width: 92,
+                            height: 118,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: selected ? Colors.white : Colors.white12, width: selected ? 2 : 1),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: l.previewImage == null
+                                ? const Icon(Icons.person_outline)
+                                : Image.network(l.previewImage!, fit: BoxFit.cover, errorBuilder: (_, _, _) => const Icon(Icons.person_outline)),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            l.mine ? '★ ${l.name}' : l.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: looks == null || _picked == null
+                ? null
+                : () {
+                    final text = _script.text.trim();
+                    if (text.isEmpty) return;
+                    Navigator.pop(context, (_picked!, text));
+                  },
+            child: const Text('Make it'),
+          ),
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text(
+              'Uses your HeyGen credits. It takes a few minutes; keep editing and it appears on the timeline.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12, color: Colors.white54),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

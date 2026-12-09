@@ -18,7 +18,9 @@ public enum AudioToolError: LocalizedError {
 public enum AudioTools {
   /// Writes the sound of `url` (a video or audio file) to `outputURL` as AAC in an .m4a and
   /// returns its length in seconds.
-  public static func extractAudio(from url: URL, to outputURL: URL) async throws -> Double {
+  public static func extractAudio(
+    from url: URL, to outputURL: URL, start: Double? = nil, duration: Double? = nil
+  ) async throws -> Double {
     let asset = AVURLAsset(url: url)
     guard try await !asset.loadTracks(withMediaType: .audio).isEmpty else { throw AudioToolError.noSound }
     guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
@@ -27,6 +29,11 @@ public enum AudioTools {
     try? FileManager.default.removeItem(at: outputURL)
     try FileManager.default.createDirectory(
       at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    if let start, let duration {
+      session.timeRange = CMTimeRange(
+        start: CMTime(seconds: max(0, start), preferredTimescale: 600),
+        duration: CMTime(seconds: max(0.1, duration), preferredTimescale: 600))
+    }
     if #available(iOS 18.0, macOS 15.0, *) {
       try await session.export(to: outputURL, as: .m4a)
     } else {
@@ -39,7 +46,7 @@ public enum AudioTools {
         throw AudioToolError.failed(session.error?.localizedDescription ?? "Couldn't save the sound.")
       }
     }
-    return try await duration(of: outputURL)
+    return try await AudioTools.duration(of: outputURL)
   }
 
   /// Length of the sound in `url`, in seconds.

@@ -138,6 +138,10 @@ class ReactionComposer implements ComposerFlutterApi {
   /// Throws a PlatformException (codes no_sound, failed).
   Future<double> extractAudio(String path, String outputPath) => _host.extractAudio(path, outputPath);
 
+  /// [duration] seconds of the sound of [path] from [start], as an .m4a; returns its length.
+  Future<double> extractAudioRange(String path, String outputPath, double start, double duration) =>
+      _host.extractAudioRange(path, outputPath, start, duration);
+
   /// Length of the sound in [path], in seconds.
   Future<double> audioDuration(String path) => _host.audioDuration(path);
 

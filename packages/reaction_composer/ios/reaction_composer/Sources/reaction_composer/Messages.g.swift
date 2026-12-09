@@ -1664,6 +1664,8 @@ protocol ComposerHostApi {
   /// Writes the sound of the video or audio file at [path] to [outputPath] (.m4a) and returns
   /// its length in seconds. Errors: no_sound, failed.
   func extractAudio(path: String, outputPath: String) async throws -> Double
+  /// Like [extractAudio], for [duration] seconds from [start].
+  func extractAudioRange(path: String, outputPath: String, start: Double, duration: Double) async throws -> Double
   /// Length of the sound in [path], in seconds. Errors: no_sound.
   func audioDuration(path: String) async throws -> Double
   /// The device's speech voices, best first.
@@ -1986,6 +1988,27 @@ class ComposerHostApiSetup {
       }
     } else {
       extractAudioChannel.setMessageHandler(nil)
+    }
+    /// Like [extractAudio], for [duration] seconds from [start].
+    let extractAudioRangeChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.extractAudioRange\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      extractAudioRangeChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let pathArg = args[0] as! String
+        let outputPathArg = args[1] as! String
+        let startArg = args[2] as! Double
+        let durationArg = args[3] as! Double
+        Task { @MainActor in
+          do {
+            let result = try await api.extractAudioRange(path: pathArg, outputPath: outputPathArg, start: startArg, duration: durationArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      extractAudioRangeChannel.setMessageHandler(nil)
     }
     /// Length of the sound in [path], in seconds. Errors: no_sound.
     let audioDurationChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.reaction_composer.ComposerHostApi.audioDuration\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)

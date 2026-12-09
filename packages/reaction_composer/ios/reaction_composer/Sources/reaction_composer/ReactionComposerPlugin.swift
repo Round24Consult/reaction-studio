@@ -290,6 +290,17 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
     }
   }
 
+  func extractAudioRange(path: String, outputPath: String, start: Double, duration: Double) async throws -> Double {
+    do {
+      return try await AudioTools.extractAudio(
+        from: URL(fileURLWithPath: path), to: URL(fileURLWithPath: outputPath), start: start, duration: duration)
+    } catch AudioToolError.noSound {
+      throw PigeonError(code: "no_sound", message: AudioToolError.noSound.localizedDescription, details: nil)
+    } catch {
+      throw PigeonError(code: "failed", message: error.localizedDescription, details: nil)
+    }
+  }
+
   func audioDuration(path: String) async throws -> Double {
     do {
       return try await AudioTools.duration(of: URL(fileURLWithPath: path))

@@ -2011,6 +2011,25 @@ class ComposerHostApi {
     return pigeonVar_replyValue! as double;
   }
 
+  /// Like [extractAudio], for [duration] seconds from [start].
+  Future<double> extractAudioRange(String path, String outputPath, double start, double duration) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.extractAudioRange$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[path, outputPath, start, duration]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as double;
+  }
+
   /// Length of the sound in [path], in seconds. Errors: no_sound.
   Future<double> audioDuration(String path) async {
     final pigeonVar_channelName = 'dev.flutter.pigeon.reaction_composer.ComposerHostApi.audioDuration$pigeonVar_messageChannelSuffix';
