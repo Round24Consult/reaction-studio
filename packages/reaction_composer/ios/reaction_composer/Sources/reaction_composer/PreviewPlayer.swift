@@ -71,6 +71,7 @@ final class PreviewPlayer: NSObject, FlutterTexture {
     let item = AVPlayerItem(asset: built.composition)
     item.videoComposition = built.videoComposition
     item.audioMix = built.audioMix
+    item.audioTimePitchAlgorithm = .spectral
     let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
       kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA),
       kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),

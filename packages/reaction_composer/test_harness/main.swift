@@ -12,6 +12,7 @@ struct JobPane: Decodable {
 }
 struct JobSegment: Decodable {
   let camStart: Double, camEnd: Double, sourceStart: Double, freeze: Bool
+  let speed: Double?
 }
 struct JobClip: Decodable {
   let camStart: Double, camEnd: Double
@@ -94,7 +95,8 @@ let request = ComposerExportRequest(
       fill: $0.fill, cornerRadius: $0.cornerRadius, mirror: $0.mirror)
   },
   segments: job.segments.map {
-    ComposerSegment(camStart: $0.camStart, camEnd: $0.camEnd, sourceStart: $0.sourceStart, freeze: $0.freeze)
+    ComposerSegment(
+      camStart: $0.camStart, camEnd: $0.camEnd, sourceStart: $0.sourceStart, freeze: $0.freeze, speed: $0.speed ?? 1)
   },
   sourceVolume: job.sourceVolume, micVolume: job.micVolume, sourceIsImage: job.sourceIsImage ?? false,
   clips: (job.clips ?? []).map { ComposerClip(camStart: $0.camStart, camEnd: $0.camEnd) },

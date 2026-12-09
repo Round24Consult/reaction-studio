@@ -6,7 +6,7 @@ import 'models/layout_spec.dart';
 import 'models/overlays.dart';
 import 'models/reaction_project.dart';
 import 'models/take_edit.dart';
-import 'timeline.dart';
+import 'source_timing.dart';
 
 /// Output frame rate: the source's rate rounded, between 30 and 60.
 int exportFps(double sourceFps) {
@@ -40,14 +40,7 @@ ExportRequest buildExportRequest({
   final edit = project.edit;
   final captions = edit.captions;
   // A photo has no timeline: it is shown for the whole take.
-  final segments = project.sourceIsImage
-      ? const <Segment>[]
-      : buildSegments(
-          project.events,
-          cameraDuration: project.cameraDuration,
-          sourceDuration: project.sourceDuration,
-          offset: project.syncOffset,
-        );
+  final segments = sourceSegments(project);
   final panes = computePanes(spec, canvasAspect: aspect.ratio, sourceAspect: project.sourceAspect);
   return ExportRequest(
     sourcePath: sourcePath,
@@ -71,7 +64,13 @@ ExportRequest buildExportRequest({
     ],
     segments: [
       for (final s in segments)
-        SegmentSpec(camStart: s.camStart, camEnd: s.camEnd, sourceStart: s.sourceStart, freeze: s.freeze),
+        SegmentSpec(
+          camStart: s.camStart,
+          camEnd: s.camEnd,
+          sourceStart: s.sourceStart,
+          freeze: s.freeze,
+          speed: s.speed == 1 ? null : s.speed,
+        ),
     ],
     sourceVolume: project.sourceVolume,
     micVolume: project.micVolume,

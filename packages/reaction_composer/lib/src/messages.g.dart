@@ -211,14 +211,15 @@ class PaneSpec {
   }
 }
 
-/// A stretch of the camera timeline (seconds). Play: source runs from sourceStart.
-/// Freeze: source holds the frame at sourceStart, with its audio silent.
+/// A stretch of the camera timeline (seconds). Play: source runs from sourceStart at [speed]
+/// (null = 1). Freeze: source holds the frame at sourceStart, with its audio silent.
 class SegmentSpec {
   SegmentSpec({
     required this.camStart,
     required this.camEnd,
     required this.sourceStart,
     required this.freeze,
+    this.speed,
   });
 
   double camStart;
@@ -229,12 +230,15 @@ class SegmentSpec {
 
   bool freeze;
 
+  double? speed;
+
   List<Object?> _toList() {
     return <Object?>[
       camStart,
       camEnd,
       sourceStart,
       freeze,
+      speed,
     ];
   }
 
@@ -248,6 +252,7 @@ class SegmentSpec {
       camEnd: result[1]! as double,
       sourceStart: result[2]! as double,
       freeze: result[3]! as bool,
+      speed: result[4] as double?,
     );
   }
 
@@ -260,7 +265,7 @@ class SegmentSpec {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(camStart, other.camStart) && _deepEquals(camEnd, other.camEnd) && _deepEquals(sourceStart, other.sourceStart) && _deepEquals(freeze, other.freeze);
+    return _deepEquals(camStart, other.camStart) && _deepEquals(camEnd, other.camEnd) && _deepEquals(sourceStart, other.sourceStart) && _deepEquals(freeze, other.freeze) && _deepEquals(speed, other.speed);
   }
 
   @override
@@ -269,7 +274,7 @@ class SegmentSpec {
 
   @override
   String toString() {
-    return 'SegmentSpec(camStart: $camStart, camEnd: $camEnd, sourceStart: $sourceStart, freeze: $freeze)';
+    return 'SegmentSpec(camStart: $camStart, camEnd: $camEnd, sourceStart: $sourceStart, freeze: $freeze, speed: $speed)';
   }
 }
 

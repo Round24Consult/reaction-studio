@@ -22,6 +22,7 @@ import '../../core/models/reaction_project.dart';
 import '../../core/models/take_edit.dart';
 import '../../core/providers.dart';
 import '../../core/services/media_import.dart';
+import '../../core/source_timing.dart';
 import '../../core/timeline.dart';
 import '../common/aspect_selector.dart';
 import '../common/format.dart';
@@ -32,7 +33,7 @@ import 'overlay_layer.dart';
 import 'tool_panels.dart';
 import 'zoom_layer.dart';
 
-enum EditorTool { none, layout, zoom, background, audio, captions, adjust, overlay }
+enum EditorTool { none, layout, zoom, background, audio, captions, adjust, overlay, video }
 
 /// Edits a take after recording: a live preview drawn by the export engine, a timeline to
 /// split, trim and delete, and tools for the layout, zoom, background and sound. Then exports.
@@ -61,6 +62,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   PaneKind _adjustTarget = PaneKind.source;
   int? _selectedClip;
   String? _selectedOverlay;
+
+  /// Take time inside the selected stretch of the video's strip.
+  double? _videoSelection;
   bool _transcribing = false;
   List<TimelineThumb> _thumbs = const [];
 
@@ -137,14 +141,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   List<TakeClip> get _clips => effectiveClips(_p.edit.clips, _p.cameraDuration);
   double get _takePosition => outputToTake(_clips, _position);
 
-  List<Segment> _segmentsFor(ReactionProject p) => p.sourceIsImage
-      ? const []
-      : buildSegments(
-          p.events,
-          cameraDuration: p.cameraDuration,
-          sourceDuration: p.sourceDuration,
-          offset: p.syncOffset,
-        );
+  List<Segment> _segmentsFor(ReactionProject p) => sourceSegments(p);
 
   ZoomTrack _track(PaneKind kind) => kind == PaneKind.source ? _p.edit.sourceZoom : _p.edit.cameraZoom;
 
@@ -188,6 +185,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     final rebuild = prev.aspect != next.aspect ||
         prev.syncOffset != next.syncOffset ||
         !listEquals(prev.edit.clips, next.edit.clips) ||
+        !listEquals(prev.edit.sourceTiming, next.edit.sourceTiming) ||
         _videoOverlays(prev) != _videoOverlays(next);
     var position = _position;
     if (rebuild) {
@@ -383,6 +381,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     setState(() {
       _tool = tool;
       _selectedClip = null;
+      _videoSelection = null;
       if (tool != EditorTool.overlay) _selectedOverlay = null;
       if (_spec.type == LayoutType.cameraOnly) {
         _zoomTarget = PaneKind.camera;
@@ -397,6 +396,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     setState(() {
       _selectedOverlay = id;
       _selectedClip = null;
+      _videoSelection = null;
       _tool = id == null ? EditorTool.none : EditorTool.overlay;
     });
     // Show the overlay being edited.
@@ -529,6 +529,115 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       return;
     }
     _setOverlay(item.copyWith(end: t));
+  }
+
+  // MARK: Video timing
+
+  void _selectVideo(double outputTime) {
+    if (_p.sourceIsImage) return;
+    setState(() {
+      _videoSelection = outputToTake(_clips, outputTime);
+      _selectedClip = null;
+      _selectedOverlay = null;
+      _tool = EditorTool.none;
+    });
+  }
+
+  /// Index in the base timing of the selected stretch (base = before the sync offset).
+  int get _selectedPiece => pieceAt(baseTiming(_p), (_videoSelection ?? 0) - _p.syncOffset);
+
+  /// Applies an edit to the video's timing as one undo step. [unchanged] explains a no-op.
+  void _editTiming(List<Segment> Function(List<Segment> base) edit, {String? unchanged, String? group}) {
+    List<Segment> tidy(List<Segment> s) => normalizeTiming(
+      s,
+      takeDuration: _p.cameraDuration,
+      sourceDuration: _p.sourceDuration,
+      holdAtEnd: false,
+    );
+    final base = baseTiming(_p);
+    final next = tidy(edit(base));
+    if (listEquals(next, tidy(base))) {
+      if (unchanged != null) _snack(unchanged);
+      return;
+    }
+    _change(_p.copyWith(edit: _p.edit.withSourceTiming(next)), group: group);
+  }
+
+  void _splitVideo() {
+    final t = _takePosition - _p.syncOffset;
+    _editTiming(
+      (b) => splitTiming(b, t),
+      unchanged: 'Move the playhead inside the stretch, away from its ends.',
+    );
+    setState(() => _videoSelection = _takePosition + 0.01);
+  }
+
+  void _togglePause() {
+    final i = _selectedPiece;
+    _editTiming((b) => setPaused(b, i, !b[i].freeze));
+  }
+
+  void _skipVideo() {
+    final i = _selectedPiece;
+    _editTiming((b) => skipPiece(b, i), unchanged: 'A paused stretch has nothing to skip.');
+  }
+
+  Future<void> _chooseSpeed() async {
+    final i = _selectedPiece;
+    final current = baseTiming(_p)[i].speed;
+    final speed = await showModalBottomSheet<double>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('Video speed', style: TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 4),
+              const Text(
+                'Plays this stretch faster or slower; voices keep their pitch.',
+                style: TextStyle(fontSize: 12, color: Colors.white60),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final v in kVideoSpeeds)
+                    ChoiceChip(
+                      label: Text('${_speedLabel(v)}×'),
+                      selected: v == current,
+                      onSelected: (_) => Navigator.of(context).pop(v),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (speed == null || !mounted) return;
+    _editTiming((b) => setSpeed(b, i, speed));
+  }
+
+  static String _speedLabel(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString();
+
+  void _endVideoHere() {
+    final t = _takePosition - _p.syncOffset;
+    _editTiming((b) => endVideoAt(b, t), unchanged: 'The video already holds still from here.');
+  }
+
+  /// Outline for the selected stretch on the video's strip.
+  List<(double, double)> _videoHighlights(ReactionProject project, List<TakeClip> clips) {
+    final t = _videoSelection;
+    if (t == null || project.sourceIsImage) return const [];
+    final segments = sourceSegments(project);
+    if (segments.isEmpty) return const [];
+    return [
+      for (final piece in outputPieces([segments[pieceAt(segments, t)]], clips)) (piece.start, piece.end),
+    ];
   }
 
   // MARK: Captions
@@ -778,6 +887,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             onScrubEnd: () => _scrubbing = false,
             onSelectClip: (i) => setState(() {
               _selectedClip = i;
+              _videoSelection = null;
               if (i != null) {
                 _tool = EditorTool.none;
                 _selectedOverlay = null;
@@ -789,6 +899,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             overlays: project.edit.overlays,
             selectedOverlay: _selectedOverlay,
             onSelectOverlay: _selectOverlay,
+            onSelectVideo: project.sourceIsImage ? null : _selectVideo,
+            videoHighlights: _videoHighlights(project, clips),
           ),
           const SizedBox(height: 4),
           _bottom(project),
@@ -953,7 +1065,35 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             onDelete: () => _deleteOverlay(item.id),
           ),
         );
+      case EditorTool.video:
+        final base = baseTiming(project);
+        return ToolPanel(
+          title: 'Video',
+          onDone: () => _openTool(EditorTool.none),
+          child: VideoPanel(
+            startsAt: base.isEmpty ? 0 : base.first.sourceStart,
+            videoLength: project.sourceDuration,
+            edited: project.edit.sourceTiming != null,
+            onStartsAt: (v) => _editTiming((b) => startVideoAt(b, v), group: 'videoStart'),
+            onReset: () => _change(_p.copyWith(edit: _p.edit.withSourceTiming(null))),
+          ),
+        );
       case EditorTool.none:
+        if (_videoSelection != null && !project.sourceIsImage) {
+          final piece = baseTiming(project)[_selectedPiece];
+          return ToolBar(
+            items: [
+              ToolItem(Icons.content_cut, 'Split video', _splitVideo),
+              piece.freeze
+                  ? ToolItem(Icons.play_arrow, 'Play', _togglePause)
+                  : ToolItem(Icons.pause, 'Pause', _togglePause),
+              if (!piece.freeze) ToolItem(Icons.fast_forward, 'Skip', _skipVideo),
+              if (!piece.freeze) ToolItem(Icons.speed, 'Speed ${_speedLabel(piece.speed)}×', _chooseSpeed),
+              ToolItem(Icons.stop_circle_outlined, 'End here', _endVideoHere),
+              ToolItem(Icons.check, 'Done', () => setState(() => _videoSelection = null)),
+            ],
+          );
+        }
         final selected = _selectedClip;
         return ToolBar(
           items: selected != null
@@ -965,6 +1105,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
               : [
                   ToolItem(Icons.content_cut, 'Split', _split),
                   ToolItem(Icons.dashboard_outlined, 'Layout', () => _openTool(EditorTool.layout)),
+                  if (!project.sourceIsImage)
+                    ToolItem(Icons.video_settings, 'Video', () => _openTool(EditorTool.video)),
                   ToolItem(Icons.subtitles_outlined, 'Captions', () => _openTool(EditorTool.captions)),
                   ToolItem(Icons.title, 'Text', _addText),
                   ToolItem(Icons.add_photo_alternate_outlined, 'Media', _addMedia),

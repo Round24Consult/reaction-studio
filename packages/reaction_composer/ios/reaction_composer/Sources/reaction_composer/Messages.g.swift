@@ -283,8 +283,8 @@ struct PaneSpec: Hashable, CustomStringConvertible {
   }
 }
 
-/// A stretch of the camera timeline (seconds). Play: source runs from sourceStart.
-/// Freeze: source holds the frame at sourceStart, with its audio silent.
+/// A stretch of the camera timeline (seconds). Play: source runs from sourceStart at [speed]
+/// (null = 1). Freeze: source holds the frame at sourceStart, with its audio silent.
 ///
 /// Generated class from Pigeon that represents data sent in messages.
 struct SegmentSpec: Hashable, CustomStringConvertible {
@@ -292,6 +292,7 @@ struct SegmentSpec: Hashable, CustomStringConvertible {
   var camEnd: Double
   var sourceStart: Double
   var freeze: Bool
+  var speed: Double? = nil
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -300,12 +301,14 @@ struct SegmentSpec: Hashable, CustomStringConvertible {
     let camEnd = pigeonVar_list[1] as! Double
     let sourceStart = pigeonVar_list[2] as! Double
     let freeze = pigeonVar_list[3] as! Bool
+    let speed: Double? = nilOrValue(pigeonVar_list[4])
 
     return SegmentSpec(
       camStart: camStart,
       camEnd: camEnd,
       sourceStart: sourceStart,
-      freeze: freeze
+      freeze: freeze,
+      speed: speed
     )
   }
   func toList() -> [Any?] {
@@ -314,13 +317,14 @@ struct SegmentSpec: Hashable, CustomStringConvertible {
       camEnd,
       sourceStart,
       freeze,
+      speed,
     ]
   }
   static func == (lhs: SegmentSpec, rhs: SegmentSpec) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return MessagesPigeonInternal.deepEquals(lhs.camStart, rhs.camStart) && MessagesPigeonInternal.deepEquals(lhs.camEnd, rhs.camEnd) && MessagesPigeonInternal.deepEquals(lhs.sourceStart, rhs.sourceStart) && MessagesPigeonInternal.deepEquals(lhs.freeze, rhs.freeze)
+    return MessagesPigeonInternal.deepEquals(lhs.camStart, rhs.camStart) && MessagesPigeonInternal.deepEquals(lhs.camEnd, rhs.camEnd) && MessagesPigeonInternal.deepEquals(lhs.sourceStart, rhs.sourceStart) && MessagesPigeonInternal.deepEquals(lhs.freeze, rhs.freeze) && MessagesPigeonInternal.deepEquals(lhs.speed, rhs.speed)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -329,10 +333,11 @@ struct SegmentSpec: Hashable, CustomStringConvertible {
     MessagesPigeonInternal.deepHash(value: camEnd, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: sourceStart, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: freeze, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: speed, hasher: &hasher)
   }
 
   public var description: String {
-    return "SegmentSpec(camStart: \(String(describing: camStart)), camEnd: \(String(describing: camEnd)), sourceStart: \(String(describing: sourceStart)), freeze: \(String(describing: freeze)))"
+    return "SegmentSpec(camStart: \(String(describing: camStart)), camEnd: \(String(describing: camEnd)), sourceStart: \(String(describing: sourceStart)), freeze: \(String(describing: freeze)), speed: \(String(describing: speed)))"
   }
 }
 

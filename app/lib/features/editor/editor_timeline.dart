@@ -46,6 +46,8 @@ class EditorTimeline extends StatefulWidget {
     this.overlays = const [],
     this.selectedOverlay,
     this.onSelectOverlay,
+    this.onSelectVideo,
+    this.videoHighlights = const [],
   });
 
   /// Kept clips (take clock), in order.
@@ -81,6 +83,12 @@ class EditorTimeline extends StatefulWidget {
   final List<OverlayItem> overlays;
   final String? selectedOverlay;
   final ValueChanged<String?>? onSelectOverlay;
+
+  /// The video's strip was tapped at this output time.
+  final ValueChanged<double>? onSelectVideo;
+
+  /// Output-clock stretches of the video strip to outline (the selected part).
+  final List<(double, double)> videoHighlights;
 
   @override
   State<EditorTimeline> createState() => _EditorTimelineState();
@@ -255,6 +263,10 @@ class _EditorTimelineState extends State<EditorTimeline> {
                         onTapUp: (d) {
                           final y = d.localPosition.dy;
                           final x = d.localPosition.dx - _margin;
+                          if (y >= _rulerH && y < _rulerH + _videoH && widget.onSelectVideo != null) {
+                            widget.onSelectVideo!((x / _pps).clamp(0.0, _duration));
+                            return;
+                          }
                           if (y >= _overlaysTop && y < _overlaysTop + _rowCount * _rowH) {
                             final row = ((y - _overlaysTop) / _rowH).floor();
                             final hit = _overlayAt(x, row);
@@ -310,6 +322,7 @@ class _EditorTimelineState extends State<EditorTimeline> {
                                   ],
                                   overlaysTop: _overlaysTop,
                                   rowH: _rowH,
+                                  highlights: widget.videoHighlights,
                                 ),
                               ),
                             ),
@@ -550,8 +563,10 @@ class _LanesPainter extends CustomPainter {
     required this.bars,
     required this.overlaysTop,
     required this.rowH,
+    required this.highlights,
   });
 
+  final List<(double, double)> highlights;
   final double zoomTop;
 
   /// (output start, output end, text)
@@ -694,7 +709,20 @@ class _LanesPainter extends CustomPainter {
         final bar = Paint()..color = Colors.white54;
         canvas.drawRect(Rect.fromLTWH(c.dx - 4, c.dy - 5, 3, 10), bar);
         canvas.drawRect(Rect.fromLTWH(c.dx + 1, c.dy - 5, 3, 10), bar);
+      } else if (!p.freeze && p.speed != 1 && rect.width > 22) {
+        final speed = p.speed == p.speed.roundToDouble() ? p.speed.toInt().toString() : p.speed.toString();
+        _label(canvas, '$speed×', Offset(rect.left + 5, top + 6));
       }
+    }
+    final outline = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+    for (final (start, end) in highlights) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(Rect.fromLTWH(start * pps + 1, top + 1, math.max(2, (end - start) * pps - 2), videoH - 2), radius),
+        outline,
+      );
     }
   }
 

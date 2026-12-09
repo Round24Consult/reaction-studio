@@ -259,6 +259,95 @@ void main() {
     expect(progress.last, closeTo(1, 0.01));
   });
 
+  group('a refused Instagram upload', () {
+    ResponseBody refusal([String message = 'Request processing failed']) => json(400, {
+      'debug_info': {'retriable': false, 'type': 'ProcessingFailedError', 'message': message},
+    });
+
+    Future<PublishOutcome> post(FakePlatforms platforms, String path, int bytes) =>
+        MetaClient(
+          http: Dio()..httpClientAdapter = platforms,
+          webAuth: FakeWebAuth(),
+          server: fakeServer([]),
+          pollEvery: Duration.zero,
+          retryPause: Duration.zero,
+        ).publish(
+          SocialPlatform.instagram,
+          SocialAccount(
+            service: SocialService.meta,
+            name: 'p',
+            data: {'pageId': 'p1', 'pageToken': 'pt', 'igId': 'ig1'},
+          ),
+          PublishRequest(
+            path: path,
+            facts: VideoFacts(width: 1080, height: 1920, durationSec: 30, bytes: bytes),
+            caption: '',
+          ),
+          (_) {},
+        );
+
+    List<(String, String, Reply)> routes(Reply upload) => [
+      ('POST', '/ig1/media_publish', (o) => json(200, {'id': 'm1'})),
+      (
+        'POST',
+        '/ig1/media',
+        (o) => json(200, {'id': 'c1', 'uri': 'https://rupload.facebook.com/ig-api-upload/v23.0/c1'}),
+      ),
+      ('POST', 'rupload.facebook.com', upload),
+      ('GET', '/c1', (o) => json(200, {'status_code': 'FINISHED'})),
+      ('GET', '/m1', (o) => json(200, {'permalink': 'https://www.instagram.com/reel/abc/'})),
+    ];
+
+    test('is sent again into the same container, and goes through', () async {
+      final (path, bytes) = await videoFile(1000);
+      var tries = 0;
+      final platforms = FakePlatforms(routes((o) => ++tries < 3 ? refusal() : json(200, {'success': true})));
+      final outcome = await post(platforms, path, bytes);
+      expect(outcome.url, 'https://www.instagram.com/reel/abc/');
+      final uploads = platforms.sent.where((s) => s.uri.host == 'rupload.facebook.com').toList();
+      expect(uploads, hasLength(3));
+      expect(uploads.every((u) => u.uri.path.endsWith('/c1') && u.bytes == bytes), isTrue);
+      expect(platforms.sent.where((s) => s.uri.path.endsWith('/ig1/media')), hasLength(1));
+    });
+
+    test("says it was the upload, how often it was tried, and Meta's reason", () async {
+      final (path, bytes) = await videoFile(1000);
+      final platforms = FakePlatforms(routes((o) => refusal()));
+      await expectLater(
+        post(platforms, path, bytes),
+        throwsA(
+          isA<SocialException>().having(
+            (e) => e.message,
+            'message',
+            "Instagram upload: Meta's server refused the video 4 times (Request processing failed). "
+                'Try again in a few minutes.',
+          ),
+        ),
+      );
+      expect(platforms.sent.where((s) => s.uri.host == 'rupload.facebook.com'), hasLength(MetaClient.uploadAttempts));
+    });
+
+    test('is not sent again when the login was refused', () async {
+      final (path, bytes) = await videoFile(1000);
+      final platforms = FakePlatforms(
+        routes((o) => refusal('{"success":false,"error":{"message":"unauthorized user request"}}')),
+      );
+      await expectLater(
+        post(platforms, path, bytes),
+        throwsA(isA<SocialException>().having((e) => e.message, 'message', contains('unauthorized user request'))),
+      );
+      expect(platforms.sent.where((s) => s.uri.host == 'rupload.facebook.com'), hasLength(1));
+    });
+  });
+
+  test('a reply in an unknown shape is shown rather than dropped', () async {
+    final dio = Dio()..httpClientAdapter = FakePlatforms([('GET', 'odd', (o) => json(400, {'code': 2207026, 'why': 'odd'}))]);
+    await expectLater(
+      platformCall('Instagram', () => dio.get<dynamic>('https://graph.facebook.com/odd')),
+      throwsA(isA<SocialException>().having((e) => e.message, 'message', contains('2207026'))),
+    );
+  });
+
   test('a vertical clip goes to the Facebook Page as a Reel', () async {
     final (path, bytes) = await videoFile(1000);
     final platforms = FakePlatforms([

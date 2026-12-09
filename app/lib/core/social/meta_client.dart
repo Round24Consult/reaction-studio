@@ -11,7 +11,7 @@ import 'social_models.dart';
 /// The Page's access token (it does not expire when made from a long-lived user token) posts to
 /// the Page and to the Instagram professional account linked to it.
 class MetaClient extends SocialClient {
-  MetaClient({required super.http, required super.webAuth, required super.server, this.pollEvery});
+  MetaClient({required super.http, required super.webAuth, required super.server, this.pollEvery, this.retryPause});
 
   static const graph = 'https://graph.facebook.com/v23.0';
   static const scopes = [
@@ -25,6 +25,12 @@ class MetaClient extends SocialClient {
 
   /// Shorter in tests.
   final Duration? pollEvery;
+
+  /// The wait before the first retry of a refused upload; later retries wait longer. Shorter in tests.
+  final Duration? retryPause;
+
+  /// How many times a video is sent to Meta's upload host before giving up.
+  static const uploadAttempts = 4;
 
   @override
   SocialService get service => SocialService.meta;
@@ -123,8 +129,8 @@ class MetaClient extends SocialClient {
     );
     final containerId = container.data!['id'] as String;
     final uploadUri = container.data!['uri'] as String? ?? 'https://rupload.facebook.com/ig-api-upload/v23.0/$containerId';
-    // 2. The video bytes.
-    await _rupload(uploadUri, token, request, onProgress);
+    // 2. The video bytes. Named, so a refused upload says it was the upload.
+    await _upload('Instagram upload', uploadUri, token, request, onProgress);
     // 3. Instagram processes the video.
     await SocialClient.poll(
       () async {
@@ -142,9 +148,12 @@ class MetaClient extends SocialClient {
       what: 'Instagram',
     );
     // 4. Publish it.
-    final published = await http.post<Map<String, dynamic>>(
-      '$graph/$igId/media_publish',
-      queryParameters: {'creation_id': containerId, 'access_token': token},
+    final published = await platformCall(
+      'Instagram publish',
+      () => http.post<Map<String, dynamic>>(
+        '$graph/$igId/media_publish',
+        queryParameters: {'creation_id': containerId, 'access_token': token},
+      ),
     );
     final mediaId = published.data!['id'] as String;
     final link = await http.get<Map<String, dynamic>>(
@@ -169,7 +178,7 @@ class MetaClient extends SocialClient {
       );
       final videoId = start.data!['video_id'] as String;
       final uploadUrl = start.data!['upload_url'] as String? ?? 'https://rupload.facebook.com/video-upload/v23.0/$videoId';
-      await _rupload(uploadUrl, token, request, onProgress);
+      await _upload('Facebook upload', uploadUrl, token, request, onProgress);
       await http.post<Map<String, dynamic>>(
         '$graph/$pageId/video_reels',
         queryParameters: {
@@ -195,6 +204,53 @@ class MetaClient extends SocialClient {
     );
     return PublishOutcome(url: 'https://www.facebook.com/$pageId/videos/${r.data!['id']}');
   });
+
+  /// Sends the video to Meta's upload host, trying again when the host refuses it for now.
+  ///
+  /// The host sometimes answers a good file with ProcessingFailedError ("Request processing
+  /// failed", even when marked not retriable) and takes the same bytes into the same container a
+  /// few seconds later; Meta's guide says to try the upload again.
+  Future<void> _upload(
+    String what,
+    String url,
+    String token,
+    PublishRequest request,
+    void Function(double) onProgress,
+  ) async {
+    final refused = await platformCall(what, () async {
+      for (var attempt = 1; ; attempt++) {
+        try {
+          await _rupload(url, token, request, onProgress);
+          return null;
+        } on DioException catch (e) {
+          if (!refusedForNow(e)) rethrow;
+          if (attempt == uploadAttempts) return e;
+          onProgress(0);
+          await Future<void>.delayed((retryPause ?? const Duration(seconds: 3)) * attempt);
+        }
+      }
+    });
+    if (refused != null) {
+      final reason = platformMessage(refused.response?.data) ?? failureDetail(refused);
+      throw SocialException(
+        "$what: Meta's server refused the video $uploadAttempts times ($reason). Try again in a few minutes.",
+      );
+    }
+  }
+
+  /// Whether the upload host refused for a passing reason, so the same upload may go through
+  /// on another try: a ProcessingFailedError that isn't about the login, a timeout or a server fault.
+  static bool refusedForNow(DioException e) {
+    final status = e.response?.statusCode;
+    if (status == null) return false;
+    if (status == 408 || status >= 500) return true;
+    final data = e.response?.data;
+    final debug = data is Map ? data['debug_info'] : null;
+    return status == 400 &&
+        debug is Map &&
+        debug['type'] == 'ProcessingFailedError' &&
+        !'${debug['message']}'.toLowerCase().contains('unauthorized');
+  }
 
   /// Meta's upload host: the whole file in one request, from offset 0.
   Future<void> _rupload(String url, String token, PublishRequest request, void Function(double) onProgress) async {

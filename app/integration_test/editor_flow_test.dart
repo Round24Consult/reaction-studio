@@ -324,6 +324,28 @@ void main() {
     // ignore: avoid_print
     print('STEP adjust, duck and cut-out set');
 
+    // The video's own timing: select its strip just before the playhead, play it at 2x, then
+    // pause that stretch. The camera (and so the export's length) is unaffected.
+    final strip = tester.getRect(find.byType(EditorTimeline));
+    await tester.tapAt(Offset(strip.center.dx - 40, strip.top + 33));
+    await pause(tester, 400);
+    expect(find.text('Split video'), findsOneWidget, reason: 'video stretch selected');
+    await tester.tap(find.textContaining('Speed'));
+    await pause(tester, 600);
+    await tester.tap(find.text('2×'));
+    await pause(tester, 1500);
+    var timing = (await saved()).edit.sourceTiming;
+    expect(timing, isNotNull);
+    expect(timing!.any((s) => s.speed == 2), isTrue, reason: 'a stretch plays at 2x');
+    await tester.tap(find.text('Pause'));
+    await pause(tester, 1500);
+    timing = (await saved()).edit.sourceTiming!;
+    expect(timing.first.freeze, isTrue, reason: 'the selected stretch now holds still');
+    await tester.tap(find.text('Done'));
+    await pause(tester, 300);
+    // ignore: avoid_print
+    print('STEP video timing: ${timing.map((s) => s.toString()).join(', ')}');
+
     // Export with the edits.
     await tester.tap(find.widgetWithText(FilledButton, 'Export'));
     await pause(tester, 800);
