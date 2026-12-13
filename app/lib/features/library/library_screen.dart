@@ -229,7 +229,7 @@ class _SourceTile extends ConsumerWidget {
       onLongPress: () async {
         final ok = await _confirm(
           context,
-          source.isImage ? 'Delete this photo?' : 'Delete this video?',
+          'Delete this ${source.kindName}?',
           source.title,
         );
         if (!ok) return;
@@ -238,7 +238,7 @@ class _SourceTile extends ConsumerWidget {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                'A reaction still uses this ${source.isImage ? 'photo' : 'video'}. '
+                'A reaction still uses this ${source.kindName}. '
                 'Delete the reaction first.',
               ),
             ),
@@ -260,7 +260,9 @@ class _SourceTile extends ConsumerWidget {
                   right: 6,
                   bottom: 6,
                   child: _Badge(
-                    source.isImage
+                    source.isTextStatus
+                        ? 'Text'
+                        : source.isImage
                         ? 'Photo'
                         : source.isScreenRecording
                         ? 'Screen · ${formatDuration(source.duration)}'

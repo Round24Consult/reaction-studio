@@ -109,3 +109,7 @@ Platforms you don't set up simply stay off in the app.
   connected before linking it. Link it, then connect again.
 - **"No Facebook Page found"**: create a Page, or make sure you chose it when Facebook asked which
   Pages the app may use.
+- **TikTok says "In your TikTok inbox" but the video isn't on your profile**: it's a draft until you
+  post it. Open the TikTok app on your phone, find the notification in **Inbox**, and finish the post
+  there. The TikTok website doesn't show these drafts. If TikTok refuses the video, the app shows
+  TikTok's reason.
