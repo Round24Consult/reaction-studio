@@ -5,6 +5,7 @@ import '../features/editor/editor_screen.dart';
 import '../features/export/result_screen.dart';
 import '../features/library/library_screen.dart';
 import '../features/settings/settings_screen.dart';
+import '../features/studio/status_composer.dart';
 import '../features/studio/studio_screen.dart';
 
 /// Start screen. Defaults to the library; `--dart-define=INITIAL_ROUTE=/export/<id>` opens a
@@ -31,6 +32,7 @@ GoRouter buildRouter() => GoRouter(
           builder: (context, state) => DownloaderScreen(initialUrl: state.uri.queryParameters['url']),
         ),
         GoRoute(path: 'settings', builder: (context, state) => const SettingsScreen()),
+        GoRoute(path: 'status', builder: (context, state) => const StatusComposerScreen()),
         GoRoute(
           path: 'player',
           builder: (context, state) => ResultScreen(args: state.extra! as PlayerArgs),
