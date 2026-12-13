@@ -494,6 +494,107 @@ void main() {
     expect(XClient.postText('a' * 300).length, 280);
   });
 
+  group('X when the connection drops', () {
+    ResponseBody reset(RequestOptions o) => throw const SocketException('Connection reset by peer');
+
+    List<(String, String, Reply)> routes({required Reply append, required Reply post}) => [
+      (
+        'POST',
+        'media/upload/initialize',
+        (o) => json(200, {
+          'data': {'id': 'mx'},
+        }),
+      ),
+      ('POST', 'media/upload/mx/append', append),
+      (
+        'POST',
+        'media/upload/mx/finalize',
+        (o) => json(200, {
+          'data': {'id': 'mx'},
+        }),
+      ),
+      ('POST', '/2/tweets', post),
+    ];
+
+    Future<PublishOutcome> post(FakePlatforms platforms) async {
+      final (path, bytes) = await videoFile(XClient.chunk * 2 + 10);
+      return XClient(
+        http: Dio()..httpClientAdapter = platforms,
+        webAuth: FakeWebAuth(),
+        server: fakeServer([]),
+        pollEvery: Duration.zero,
+        retryPause: Duration.zero,
+      ).publish(
+        SocialPlatform.x,
+        const SocialAccount(service: SocialService.x, name: '@me', data: {'accessToken': 'xa'}),
+        PublishRequest(
+          path: path,
+          facts: VideoFacts(width: 1080, height: 1920, durationSec: 37, bytes: bytes),
+          caption: 'Watch this',
+        ),
+        (_) {},
+      );
+    }
+
+    Iterable<Sent> appends(FakePlatforms p) => p.sent.where((s) => s.uri.path.endsWith('/append'));
+
+    test('a piece whose connection dropped is sent again, whole', () async {
+      var tries = 0;
+      final platforms = FakePlatforms(
+        routes(
+          append: (o) => ++tries == 2 ? reset(o) : json(204, {}),
+          post: (o) => json(201, {
+            'data': {'id': 't1'},
+          }),
+        ),
+      );
+      final outcome = await post(platforms);
+      expect(outcome.url, 'https://x.com/i/web/status/t1');
+      // Three pieces, the second one twice, each time in full.
+      expect(appends(platforms).map((s) => s.bytes > XClient.chunk), [true, true, true, false]);
+    });
+
+    test('gives up after a few tries, with a plain reason', () async {
+      final platforms = FakePlatforms(routes(append: reset, post: (o) => json(201, {})));
+      await expectLater(
+        post(platforms),
+        throwsA(
+          isA<SocialException>().having(
+            (e) => e.message,
+            'message',
+            'The connection to X dropped (Connection reset by peer). Check your connection and try again.',
+          ),
+        ),
+      );
+      expect(appends(platforms), hasLength(XClient.attempts));
+      expect(platforms.sent.where((s) => s.uri.path.endsWith('/tweets')), isEmpty);
+    });
+
+    test('the post itself is sent once, so it never appears twice', () async {
+      final platforms = FakePlatforms(routes(append: (o) => json(204, {}), post: reset));
+      await expectLater(post(platforms), throwsA(isA<SocialException>()));
+      expect(platforms.sent.where((s) => s.uri.path.endsWith('/tweets')), hasLength(1));
+    });
+
+    test('a server fault is tried again; a refusal is not', () {
+      DioException failed(int? status, {Object? error}) {
+        final o = RequestOptions();
+        return DioException(
+          requestOptions: o,
+          response: status == null ? null : Response<dynamic>(requestOptions: o, statusCode: status),
+          error: error,
+        );
+      }
+
+      expect(XClient.failedForNow(failed(503)), isTrue);
+      expect(XClient.failedForNow(failed(408)), isTrue);
+      expect(XClient.failedForNow(failed(null, error: const SocketException('Connection reset by peer'))), isTrue);
+      expect(XClient.failedForNow(failed(400)), isFalse);
+      expect(XClient.failedForNow(failed(402)), isFalse);
+      expect(XClient.failedForNow(failed(429)), isFalse);
+    });
+  });
+
   test('TikTok: one piece up to 64 MB, 10 MB pieces above, sent to the inbox', () async {
     expect(TikTokClient.pieces(1000), (1000, 1));
     expect(TikTokClient.pieces(100 * 1024 * 1024), (10 * 1024 * 1024, 10));
