@@ -609,6 +609,14 @@ void main() {
         }),
       ),
       ('PUT', 'open-upload.tiktokapis.com', (o) => json(201, {})),
+      (
+        'POST',
+        'status/fetch',
+        (o) => json(200, {
+          'data': {'status': 'SEND_TO_USER_INBOX'},
+          'error': {'code': 'ok'},
+        }),
+      ),
     ]);
     final client = TikTokClient(http: Dio()..httpClientAdapter = platforms, webAuth: FakeWebAuth(), server: fakeServer([]));
     final outcome = await client.publish(
@@ -617,9 +625,91 @@ void main() {
       PublishRequest(path: path, facts: VideoFacts(width: 1080, height: 1920, durationSec: 30, bytes: bytes), caption: ''),
       (_) {},
     );
-    expect(outcome.note, contains('TikTok inbox'));
-    expect(platforms.sent.last.headers['Content-Range'], 'bytes 0-2047/2048');
-    expect(platforms.sent.last.bytes, 2048);
+    expect(outcome.note, TikTokClient.inInbox);
+    final upload = platforms.sent.firstWhere((s) => s.method == 'PUT');
+    expect(upload.headers['Content-Range'], 'bytes 0-2047/2048');
+    expect(upload.bytes, 2048);
+  });
+
+  group('TikTok asks whether the video reached the inbox', () {
+    Future<PublishOutcome> post(FakePlatforms platforms, {Duration waitAtMost = const Duration(minutes: 1)}) async {
+      final (path, bytes) = await videoFile(2048);
+      return TikTokClient(
+        http: Dio()..httpClientAdapter = platforms,
+        webAuth: FakeWebAuth(),
+        server: fakeServer([]),
+        pollEvery: Duration.zero,
+        waitAtMost: waitAtMost,
+      ).publish(
+        SocialPlatform.tiktok,
+        const SocialAccount(service: SocialService.tiktok, name: 't', data: {'accessToken': 'tt'}),
+        PublishRequest(path: path, facts: VideoFacts(width: 1080, height: 1920, durationSec: 30, bytes: bytes), caption: ''),
+        (_) {},
+      );
+    }
+
+    FakePlatforms tiktok(Reply status) => FakePlatforms([
+      (
+        'POST',
+        'inbox/video/init',
+        (o) => json(200, {
+          'data': {'publish_id': 'v_inbox_file~v2.1', 'upload_url': 'https://open-upload.tiktokapis.com/video/?id=1'},
+          'error': {'code': 'ok'},
+        }),
+      ),
+      ('PUT', 'open-upload.tiktokapis.com', (o) => json(201, {})),
+      ('POST', 'status/fetch', status),
+    ]);
+
+    ResponseBody state(String status, {String? reason}) => json(200, {
+      'data': {'status': status, 'fail_reason': ?reason},
+      'error': {'code': 'ok'},
+    });
+
+    Iterable<Sent> questions(FakePlatforms p) => p.sent.where((s) => s.uri.path.endsWith('/status/fetch/'));
+
+    test('waits while TikTok processes the video, then says it is in the inbox', () async {
+      var asked = 0;
+      final platforms = tiktok((o) {
+        expect(o.data, {'publish_id': 'v_inbox_file~v2.1'});
+        return state(++asked < 3 ? 'PROCESSING_UPLOAD' : 'SEND_TO_USER_INBOX');
+      });
+      expect((await post(platforms)).note, TikTokClient.inInbox);
+      expect(questions(platforms), hasLength(3));
+      expect(questions(platforms).first.headers['Authorization'], 'Bearer tt');
+    });
+
+    test("TikTok's refusal is a failed post, with its reason in words", () async {
+      final platforms = tiktok((o) => state('FAILED', reason: 'duration_check_failed'));
+      await expectLater(
+        post(platforms),
+        throwsA(
+          isA<SocialException>().having((e) => e.message, 'message', "TikTok didn't take the video (duration check failed)."),
+        ),
+      );
+      expect(TikTokClient.refused('auth_removed').needsReconnect, isTrue);
+    });
+
+    test('when the question itself fails, the uploaded video still counts as sent', () async {
+      final platforms = tiktok(
+        (o) => json(403, {
+          'error': {'code': 'scope_not_authorized', 'message': 'The user did not authorize the scope.'},
+        }),
+      );
+      final outcome = await post(platforms);
+      expect(
+        outcome.note,
+        "Uploaded, but TikTok didn't say whether it reached your inbox (The user did not authorize the scope.). "
+        'Check your TikTok inbox.',
+      );
+      expect(questions(platforms), hasLength(1));
+    });
+
+    test('stops asking after a while and says TikTok is still processing it', () async {
+      final platforms = tiktok((o) => state('PROCESSING_UPLOAD'));
+      final outcome = await post(platforms, waitAtMost: Duration.zero);
+      expect(outcome.note, startsWith('Uploaded. TikTok is still processing it'));
+    });
   });
 
   test('posting to several platforms: one failing does not stop the others', () async {
