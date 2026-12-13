@@ -11,7 +11,7 @@ import 'social_models.dart';
 /// Sends videos to TikTok. Until TikTok audits the app, apps may only post privately, so the
 /// video goes to your TikTok inbox as a draft: open TikTok, add sounds or text, and post.
 class TikTokClient extends SocialClient {
-  TikTokClient({required super.http, required super.webAuth, required super.server});
+  TikTokClient({required super.http, required super.webAuth, required super.server, this.pollEvery, this.waitAtMost});
 
   static const api = 'https://open.tiktokapis.com/v2';
   static const scopes = ['user.info.basic', 'video.upload'];
@@ -20,6 +20,14 @@ class TikTokClient extends SocialClient {
   /// (TikTok accepts 5-64 MB pieces and a last piece of up to 128 MB).
   static const singleLimit = 64 * 1024 * 1024;
   static const pieceSize = 10 * 1024 * 1024;
+
+  /// The pause between questions about where the video is. Shorter in tests.
+  final Duration? pollEvery;
+
+  /// How long to wait for TikTok to put the video in the inbox. Shorter in tests.
+  final Duration? waitAtMost;
+
+  static const inInbox = 'In your TikTok inbox. Open TikTok to finish posting.';
 
   @override
   SocialService get service => SocialService.tiktok;
@@ -119,6 +127,57 @@ class TikTokClient extends SocialClient {
         onSendProgress: (sent, _) => onProgress((start + sent) / bytes),
       );
     }
-    return const PublishOutcome(note: 'Sent to your TikTok inbox. Open TikTok to finish posting.');
+    final publishId = init.data!['data']['publish_id'] as String?;
+    if (publishId == null) return const PublishOutcome(note: 'Sent to TikTok. Check your TikTok inbox.');
+    return _arrival(publishId, auth);
   });
+
+  /// Asks TikTok until the video is in the inbox or TikTok refuses it. TikTok checks and processes
+  /// the video first, which takes a few seconds to a minute.
+  Future<PublishOutcome> _arrival(String publishId, Map<String, String> auth) async {
+    final end = DateTime.now().add(waitAtMost ?? const Duration(minutes: 3));
+    while (true) {
+      final Map<String, dynamic>? reply;
+      try {
+        final r = await http.post<Map<String, dynamic>>(
+          '$api/post/publish/status/fetch/',
+          data: {'publish_id': publishId},
+          options: Options(headers: auth, contentType: 'application/json; charset=UTF-8'),
+        );
+        reply = r.data;
+      } on DioException catch (e) {
+        // The video is uploaded and only the question failed, so the post hasn't failed.
+        return _unconfirmed(platformMessage(e.response?.data) ?? failureDetail(e));
+      }
+      final error = reply?['error'] as Map?;
+      if (error != null && error['code'] != 'ok') return _unconfirmed('${error['message'] ?? error['code']}');
+      final data = reply?['data'] as Map?;
+      switch (data?['status']) {
+        case 'SEND_TO_USER_INBOX':
+          return const PublishOutcome(note: inInbox);
+        case 'PUBLISH_COMPLETE':
+          return const PublishOutcome(note: 'Posted on TikTok.');
+        case 'FAILED':
+          throw refused(data?['fail_reason'] as String?);
+      }
+      if (DateTime.now().isAfter(end)) {
+        return const PublishOutcome(
+          note: 'Uploaded. TikTok is still processing it, then it goes to your TikTok inbox. Open TikTok to finish posting.',
+        );
+      }
+      await Future<void>.delayed(pollEvery ?? const Duration(seconds: 3));
+    }
+  }
+
+  static PublishOutcome _unconfirmed(String why) => PublishOutcome(
+    note: "Uploaded, but TikTok didn't say whether it reached your inbox ($why). Check your TikTok inbox.",
+  );
+
+  /// TikTok's reason for refusing a video, in words.
+  static SocialException refused(String? reason) {
+    if (reason == 'auth_removed') {
+      return SocialException('TikTok: this app no longer has access. Connect TikTok again.', needsReconnect: true);
+    }
+    return SocialException("TikTok didn't take the video (${(reason ?? 'no reason given').replaceAll('_', ' ')}).");
+  }
 }
