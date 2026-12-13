@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:dio/dio.dart';
@@ -15,6 +16,10 @@ Future<T> platformCall<T>(String platform, Future<T> Function() body) async {
     final reconnect = status == 401 || (message?.toLowerCase().contains('expired') ?? false);
     if (e.type == DioExceptionType.connectionError || e.type == DioExceptionType.connectionTimeout) {
       throw SocialException("Can't reach $platform. Check your connection.");
+    }
+    final dropped = droppedReason(e);
+    if (dropped != null) {
+      throw SocialException('The connection to $platform dropped ($dropped). Check your connection and try again.');
     }
     throw SocialException('$platform: ${message ?? failureDetail(e)}', needsReconnect: reconnect);
   }
@@ -53,6 +58,16 @@ class JsonAnyContentType extends Interceptor {
 Dio platformDio() => Dio(
   BaseOptions(connectTimeout: const Duration(seconds: 20), receiveTimeout: const Duration(minutes: 5)),
 )..interceptors.add(JsonAnyContentType());
+
+/// Why the connection broke off before any reply (for example "Connection reset by peer"), or
+/// null when the request failed some other way.
+String? droppedReason(DioException e) {
+  if (e.response != null) return null;
+  final cause = e.error;
+  if (cause is SocketException) return cause.osError?.message ?? cause.message;
+  if (cause is HttpException) return cause.message;
+  return null;
+}
 
 /// What went wrong when a platform sent no readable error: the HTTP status, or the kind of
 /// network failure and its cause (for example a TLS or connection problem).

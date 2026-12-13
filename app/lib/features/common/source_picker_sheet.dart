@@ -8,7 +8,7 @@ import '../../core/models/source_item.dart';
 import '../../core/providers.dart';
 import 'format.dart';
 
-/// Asks where the video or photo to react to comes from, then opens the studio.
+/// Asks where the video, photo or typed status to react to comes from, then opens the studio.
 Future<void> showSourcePicker(BuildContext context, WidgetRef ref) async {
   final choice = await showModalBottomSheet<Object>(
     context: context,
@@ -27,6 +27,13 @@ Future<void> showSourcePicker(BuildContext context, WidgetRef ref) async {
   }
   if (choice == 'screen') {
     context.push('/studio/$kLiveScreenSourceId');
+    return;
+  }
+  if (choice == 'text') {
+    final item = await context.push<SourceItem>('/status');
+    if (item == null || !context.mounted) return;
+    await ref.read(libraryProvider.notifier).addSource(item);
+    if (context.mounted) context.push('/studio/${item.id}');
     return;
   }
   final importer = ref.read(importerProvider);
@@ -66,6 +73,12 @@ class _SourcePickerSheet extends ConsumerWidget {
               title: const Text('Download from a link'),
               subtitle: const Text('YouTube, TikTok, Instagram, Facebook, X'),
               onTap: () => Navigator.pop(context, 'download'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.text_fields),
+              title: const Text('Write something'),
+              subtitle: const Text('Type a status, then react to it'),
+              onTap: () => Navigator.pop(context, 'text'),
             ),
             ListTile(
               leading: const Icon(Icons.photo_library_outlined),
@@ -108,7 +121,11 @@ class _SourcePickerSheet extends ConsumerWidget {
                     [
                       if (s.platform != null) s.platform!,
                       if (s.isScreenRecording) 'Screen',
-                      s.isImage ? 'Photo' : formatDuration(s.duration),
+                      s.isTextStatus
+                          ? 'Text'
+                          : s.isImage
+                          ? 'Photo'
+                          : formatDuration(s.duration),
                     ].join('  ·  '),
                   ),
                   onTap: () => Navigator.pop(context, s),
