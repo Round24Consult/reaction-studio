@@ -19,6 +19,7 @@ import '../../core/ai/fal_client.dart';
 import '../../core/ai/ai_providers.dart';
 import '../../core/ai/ai_services.dart';
 import '../../core/auto_cut.dart';
+import '../../core/features.dart';
 import '../../core/edit_history.dart';
 import '../../core/export_builder.dart';
 import '../../core/highlights.dart';
@@ -586,6 +587,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     final keys = await ref.read(aiKeysProvider.future);
     final hasFal = keys.containsKey(AiService.fal);
     final hasHeyGen = keys.containsKey(AiService.heyGen);
+    final features = ref.read(featureFlagsProvider);
     if (!mounted) return;
     Widget key() => const Tooltip(message: 'Needs a fal.ai key', child: Icon(Icons.key_outlined, size: 18));
     final choice = await showModalBottomSheet<String>(
@@ -601,27 +603,30 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
               subtitle: const Text('A picture or video on this iPhone', style: TextStyle(fontSize: 12)),
               onTap: () => Navigator.pop(context, 'photos'),
             ),
-            ListTile(
-              leading: const Icon(Icons.auto_awesome_outlined),
-              title: const Text('AI picture'),
-              subtitle: const Text('Describe it and fal.ai draws it', style: TextStyle(fontSize: 12)),
-              trailing: hasFal ? null : key(),
-              onTap: () => Navigator.pop(context, 'picture'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.face_retouching_natural_outlined),
-              title: const Text('AI avatar'),
-              subtitle: const Text('A presenter that says your script (HeyGen)', style: TextStyle(fontSize: 12)),
-              trailing: hasHeyGen ? null : key(),
-              onTap: () => Navigator.pop(context, 'avatar'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.movie_creation_outlined),
-              title: const Text('AI video'),
-              subtitle: const Text('A short clip from words, or from this frame', style: TextStyle(fontSize: 12)),
-              trailing: hasFal ? null : key(),
-              onTap: () => Navigator.pop(context, 'video'),
-            ),
+            if (features.usesAi(AiService.fal))
+              ListTile(
+                leading: const Icon(Icons.auto_awesome_outlined),
+                title: const Text('AI picture'),
+                subtitle: const Text('Describe it and fal.ai draws it', style: TextStyle(fontSize: 12)),
+                trailing: hasFal ? null : key(),
+                onTap: () => Navigator.pop(context, 'picture'),
+              ),
+            if (features.usesAi(AiService.heyGen))
+              ListTile(
+                leading: const Icon(Icons.face_retouching_natural_outlined),
+                title: const Text('AI avatar'),
+                subtitle: const Text('A presenter that says your script (HeyGen)', style: TextStyle(fontSize: 12)),
+                trailing: hasHeyGen ? null : key(),
+                onTap: () => Navigator.pop(context, 'avatar'),
+              ),
+            if (features.usesAi(AiService.fal))
+              ListTile(
+                leading: const Icon(Icons.movie_creation_outlined),
+                title: const Text('AI video'),
+                subtitle: const Text('A short clip from words, or from this frame', style: TextStyle(fontSize: 12)),
+                trailing: hasFal ? null : key(),
+                onTap: () => Navigator.pop(context, 'video'),
+              ),
           ],
         ),
       ),
@@ -1492,7 +1497,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     if (out == null) {
       // Apple's translation can't do it here: Claude can, with a key.
       if (!mounted) return;
-      final key = (await ref.read(aiKeysProvider.future))[AiService.claude];
+      final key = ref.read(featureFlagsProvider).usesAi(AiService.claude)
+          ? (await ref.read(aiKeysProvider.future))[AiService.claude]
+          : null;
       if (key == null) {
         _snack(onDeviceProblem ?? "The captions couldn't be translated.");
         return;
@@ -1863,6 +1870,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
           // The video is fine without a cover picture.
         }
       }
+      ref.read(usageReporterProvider).report('export', detail: _aspect.label);
       final record = ExportRecord(file: paths.rel(file), aspect: _aspect, createdAt: DateTime.now());
       final next = _p.copyWith(exports: [record, ..._p.exports]);
       setState(() => _project = next);
@@ -2388,6 +2396,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
           );
         }
         final selected = _selectedClip;
+        final features = ref.watch(featureFlagsProvider);
+        bool on(AppFeature f) => features.on(f);
         return ToolBar(
           items: selected != null
               ? [
@@ -2397,24 +2407,32 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                 ]
               : [
                   ToolItem(Icons.content_cut, 'Split', _split),
-                  ToolItem(Icons.auto_fix_high, 'AutoCut', () => _openTool(EditorTool.autoCut)),
-                  ToolItem(Icons.movie_filter_outlined, 'AI clipper', () => _openTool(EditorTool.clipper)),
-                  ToolItem(Icons.library_music_outlined, 'Sounds', _openSounds),
-                  ToolItem(Icons.auto_awesome_outlined, 'Effects', () => _openTool(EditorTool.effects)),
-                  ToolItem(Icons.image_outlined, 'Cover', () {
-                    _openTool(EditorTool.cover);
-                    if (_coverPreview == null) unawaited(_renderCoverPreview());
-                  }),
-                  ToolItem(Icons.dashboard_outlined, 'Layout', () => _openTool(EditorTool.layout)),
-                  if (!project.sourceIsImage)
+                  if (on(AppFeature.editAutoCut))
+                    ToolItem(Icons.auto_fix_high, 'AutoCut', () => _openTool(EditorTool.autoCut)),
+                  if (on(AppFeature.editClipper))
+                    ToolItem(Icons.movie_filter_outlined, 'AI clipper', () => _openTool(EditorTool.clipper)),
+                  if (on(AppFeature.editSounds)) ToolItem(Icons.library_music_outlined, 'Sounds', _openSounds),
+                  if (on(AppFeature.editEffects))
+                    ToolItem(Icons.auto_awesome_outlined, 'Effects', () => _openTool(EditorTool.effects)),
+                  if (on(AppFeature.editCover))
+                    ToolItem(Icons.image_outlined, 'Cover', () {
+                      _openTool(EditorTool.cover);
+                      if (_coverPreview == null) unawaited(_renderCoverPreview());
+                    }),
+                  if (on(AppFeature.editLayout))
+                    ToolItem(Icons.dashboard_outlined, 'Layout', () => _openTool(EditorTool.layout)),
+                  if (!project.sourceIsImage && on(AppFeature.editVideo))
                     ToolItem(Icons.video_settings, 'Video', () => _openTool(EditorTool.video)),
-                  ToolItem(Icons.subtitles_outlined, 'Captions', () => _openTool(EditorTool.captions)),
-                  ToolItem(Icons.title, 'Text', _addText),
-                  ToolItem(Icons.add_photo_alternate_outlined, 'Media', _openMedia),
-                  ToolItem(Icons.zoom_in, 'Zoom', () => _openTool(EditorTool.zoom)),
-                  ToolItem(Icons.tune, 'Adjust', () => _openTool(EditorTool.adjust)),
-                  ToolItem(Icons.format_color_fill, 'Background', () => _openTool(EditorTool.background)),
-                  ToolItem(Icons.graphic_eq, 'Audio', () => _openTool(EditorTool.audio)),
+                  if (on(AppFeature.editCaptions))
+                    ToolItem(Icons.subtitles_outlined, 'Captions', () => _openTool(EditorTool.captions)),
+                  if (on(AppFeature.editText)) ToolItem(Icons.title, 'Text', _addText),
+                  if (on(AppFeature.editMedia)) ToolItem(Icons.add_photo_alternate_outlined, 'Media', _openMedia),
+                  if (on(AppFeature.editZoom)) ToolItem(Icons.zoom_in, 'Zoom', () => _openTool(EditorTool.zoom)),
+                  if (on(AppFeature.editAdjust)) ToolItem(Icons.tune, 'Adjust', () => _openTool(EditorTool.adjust)),
+                  if (on(AppFeature.editBackground))
+                    ToolItem(Icons.format_color_fill, 'Background', () => _openTool(EditorTool.background)),
+                  if (on(AppFeature.editAudio))
+                    ToolItem(Icons.graphic_eq, 'Audio', () => _openTool(EditorTool.audio)),
                 ],
         );
     }

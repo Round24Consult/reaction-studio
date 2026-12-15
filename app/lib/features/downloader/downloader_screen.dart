@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gal/gal.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/features.dart';
 import '../../core/models/source_item.dart';
 import '../../core/providers.dart';
 import '../../core/services/device_engine.dart';
@@ -197,6 +198,13 @@ class _DownloaderScreenState extends ConsumerState<DownloaderScreen> {
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
     final noRoute = !settings.hasServer && !(settings.downloadOnDevice && DeviceEngine.isAvailable);
+    if (!ref.watch(featureFlagsProvider).on(AppFeature.sourceDownload)) {
+      // Switched off in the admin dashboard, for example while this screen was open.
+      return Scaffold(
+        appBar: AppBar(title: const Text('Download a video')),
+        body: const Center(child: Text('Downloading is turned off.', style: TextStyle(color: Colors.white60))),
+      );
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('Download a video')),
       body: ListView(

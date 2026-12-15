@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/features.dart';
 import '../../core/providers.dart';
 import '../../core/social/social_config.dart';
 import '../../core/social/social_models.dart';
@@ -79,6 +80,7 @@ class _SocialAccountsSectionState extends ConsumerState<SocialAccountsSection> {
   Widget build(BuildContext context) {
     final hasServer = ref.watch(settingsProvider).hasServer;
     final accounts = ref.watch(socialAccountsProvider).value ?? const {};
+    final features = ref.watch(featureFlagsProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -96,7 +98,10 @@ class _SocialAccountsSectionState extends ConsumerState<SocialAccountsSection> {
             child: Text(_configError!, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 12)),
           ),
         const SizedBox(height: 6),
-        for (final service in SocialService.values)
+        // A login is offered while any platform it posts to is switched on in the dashboard.
+        for (final service in SocialService.values.where(
+          (s) => SocialPlatform.values.any((p) => p.service == s && features.posts(p)),
+        ))
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: Icon(_icon(service)),
@@ -119,7 +124,7 @@ class _SocialAccountsSectionState extends ConsumerState<SocialAccountsSection> {
                     child: const Text('Connect'),
                   ),
           ),
-        if (accounts[SocialService.tiktok] != null || _ready(SocialService.tiktok))
+        if (features.posts(SocialPlatform.tiktok) && (accounts[SocialService.tiktok] != null || _ready(SocialService.tiktok)))
           const Text(
             'TikTok: videos arrive in your TikTok inbox as drafts until TikTok approves this app for direct posting.',
             style: TextStyle(color: Colors.white54, fontSize: 12),

@@ -7,6 +7,7 @@ import '../../core/ai/acrcloud_client.dart';
 import '../../core/ai/ai_errors.dart';
 import '../../core/ai/ai_providers.dart';
 import '../../core/ai/ai_services.dart';
+import '../../core/features.dart';
 
 /// Settings: the API keys for paid AI tools. Each tool that needs one stays off until its key
 /// is added.
@@ -16,6 +17,7 @@ class AiServicesSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final keys = ref.watch(aiKeysProvider).value ?? const {};
+    final features = ref.watch(featureFlagsProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -27,7 +29,7 @@ class AiServicesSection extends ConsumerWidget {
           style: TextStyle(color: Colors.white60, fontSize: 13),
         ),
         const SizedBox(height: 6),
-        for (final service in AiService.values)
+        for (final service in AiService.values.where(features.usesAi))
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: Icon(_icon(service)),
@@ -70,6 +72,12 @@ Future<String?> requireAiKey(
   AiService service, {
   required String feature,
 }) async {
+  if (!ref.read(featureFlagsProvider).usesAi(service)) {
+    if (context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('$feature is turned off.')));
+    }
+    return null;
+  }
   final keys = await ref.read(aiKeysProvider.future);
   final existing = keys[service];
   if (existing != null) return existing;

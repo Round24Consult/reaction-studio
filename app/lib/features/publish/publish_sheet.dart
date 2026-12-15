@@ -15,6 +15,7 @@ import '../../core/ai/ai_errors.dart';
 import '../../core/ai/ai_providers.dart';
 import '../../core/ai/ai_services.dart';
 import '../../core/ai/post_writer.dart';
+import '../../core/features.dart';
 import '../../core/providers.dart';
 import '../../core/social/social_client.dart';
 import '../../core/social/social_hub.dart';
@@ -133,7 +134,9 @@ class _PublishSheetState extends ConsumerState<PublishSheet> {
   /// Apple Intelligence, or with Claude when you've added a key.
   Future<void> _writeForMe() async {
     final writer = ref.read(postWriterProvider);
-    var key = (await ref.read(aiKeysProvider.future))[AiService.claude];
+    var key = ref.read(featureFlagsProvider).usesAi(AiService.claude)
+        ? (await ref.read(aiKeysProvider.future))[AiService.claude]
+        : null;
     if (await writer.choose(key) == PostWriterChoice.none) {
       if (!mounted) return;
       final why = await writer.whyNotOnDevice();
@@ -184,10 +187,11 @@ class _PublishSheetState extends ConsumerState<PublishSheet> {
       final accounts = await ref.read(socialAccountsProvider.future);
       final facts = VideoFacts(width: info.width, height: info.height, durationSec: info.durationSec, bytes: bytes);
       if (!mounted) return;
+      final features = ref.read(featureFlagsProvider);
       setState(() {
         _facts = facts;
         // Start with every connected platform that can take this video.
-        for (final p in SocialPlatform.values) {
+        for (final p in SocialPlatform.values.where(features.posts)) {
           if ((accounts[p.service]?.covers(p) ?? false) && planFor(p, facts).ok) _selected.add(p);
         }
       });
@@ -223,9 +227,13 @@ class _PublishSheetState extends ConsumerState<PublishSheet> {
       coverAtMs: widget.coverAtMs,
     );
     final order = SocialPlatform.values.where(_selected.contains).toList();
-    await ref.read(socialHubProvider).publish(order, request, (platform, status) {
+    final results = await ref.read(socialHubProvider).publish(order, request, (platform, status) {
       if (mounted) setState(() => _status[platform] = status);
     });
+    final usage = ref.read(usageReporterProvider);
+    for (final MapEntry(key: platform, value: status) in results.entries) {
+      usage.report('post', platform: platform.name, ok: status.state == PublishState.done, detail: status.error);
+    }
     await WakelockPlus.disable();
     if (mounted) {
       setState(() {
@@ -273,17 +281,19 @@ class _PublishSheetState extends ConsumerState<PublishSheet> {
 
   List<Widget> _form(VideoFacts facts, Map<SocialService, SocialAccount> accounts) {
     final anyConnected = accounts.isNotEmpty;
+    final features = ref.watch(featureFlagsProvider);
     return [
       Row(
         children: [
           const Spacer(),
-          TextButton.icon(
-            onPressed: _checkingMusic ? null : _checkMusic,
-            icon: _checkingMusic
-                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.copyright_outlined, size: 18),
-            label: Text(_checkingMusic ? 'Listening…' : 'Check music'),
-          ),
+          if (features.usesAi(AiService.acrCloud))
+            TextButton.icon(
+              onPressed: _checkingMusic ? null : _checkMusic,
+              icon: _checkingMusic
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.copyright_outlined, size: 18),
+              label: Text(_checkingMusic ? 'Listening…' : 'Check music'),
+            ),
           TextButton.icon(
             onPressed: _writing ? null : _writeForMe,
             icon: _writing
@@ -306,7 +316,7 @@ class _PublishSheetState extends ConsumerState<PublishSheet> {
       ),
       if (_writtenBy != null)
         Text('$_writtenBy Check it before posting.', style: const TextStyle(fontSize: 12, color: Colors.white54)),
-      for (final platform in SocialPlatform.values) _platformTile(platform, facts, accounts),
+      for (final platform in SocialPlatform.values.where(features.posts)) _platformTile(platform, facts, accounts),
       if (_selected.contains(SocialPlatform.youtube)) ...[
         const SizedBox(height: 8),
         TextField(

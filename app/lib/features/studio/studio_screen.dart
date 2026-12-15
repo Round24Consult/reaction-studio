@@ -12,6 +12,7 @@ import 'package:uuid/uuid.dart';
 import 'package:video_player/video_player.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../../core/features.dart';
 import '../../core/models/export_preset.dart';
 import '../../core/models/layout_spec.dart';
 import '../../core/models/reaction_project.dart';
@@ -521,7 +522,7 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
                     cameraBuilder: (context, fill, mirror) => _cameraView(camera, fill, mirror),
                     sourceOverlay: _sourceButtons(player),
                   ),
-                  if (_prompter.active)
+                  if (_prompter.active && ref.watch(featureFlagsProvider).on(AppFeature.teleprompter))
                     Positioned(
                       top: 6,
                       left: 6,
@@ -650,11 +651,12 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
           else
             AspectPill(value: _aspect, onChanged: _setAspect),
           const Spacer(),
-          IconButton(
-            icon: Icon(_prompter.active ? Icons.subject : Icons.notes),
-            tooltip: 'Teleprompter',
-            onPressed: rec.state == RecState.idle ? _editScript : null,
-          ),
+          if (ref.watch(featureFlagsProvider).on(AppFeature.teleprompter))
+            IconButton(
+              icon: Icon(_prompter.active ? Icons.subject : Icons.notes),
+              tooltip: 'Teleprompter',
+              onPressed: rec.state == RecState.idle ? _editScript : null,
+            ),
           IconButton(
             icon: const Icon(Icons.cameraswitch_outlined),
             tooltip: 'Flip camera',

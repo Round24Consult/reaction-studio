@@ -5,6 +5,7 @@ import 'package:reaction_composer/reaction_composer.dart';
 import 'package:screen_mirror/screen_mirror.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'features.dart';
 import 'models/reaction_project.dart';
 import 'models/source_item.dart';
 import 'services/app_paths.dart';
@@ -130,6 +131,7 @@ class LibraryNotifier extends AsyncNotifier<LibraryData> {
   Future<void> addSource(SourceItem item) async {
     final cur = await _current();
     await _commit(cur.copyWith(sources: [item, ...cur.sources]));
+    ref.read(usageReporterProvider).report('source', platform: item.origin);
   }
 
   /// Deletes a source unless a reaction still uses it. Returns false if it is in use.
