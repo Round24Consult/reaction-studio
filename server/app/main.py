@@ -1,5 +1,5 @@
 """FastAPI app: /v1/health, /v1/resolve, /v1/downloads, /v1/social, /v1/features, /v1/events,
-the login redirect and the admin dashboard."""
+/v1/stats, the login redirect and the admin dashboard."""
 
 from __future__ import annotations
 
@@ -14,8 +14,9 @@ from typing import Literal
 import yt_dlp
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
+from . import channels
 from . import features as feature_list
 from .admin import AdminAuth, ServerFacts, build_router
 from .cleanup import CleanupThread, wipe_orphans
@@ -67,6 +68,15 @@ class Usage:
 
     def count(self, kind: str, platform: str | None = None, ok: bool = True, detail: str | None = None) -> None:
         self._pool.submit(self.store.record, kind, platform, ok, detail)
+
+    def keep_stats(self, snapshot: channels.Snapshot) -> None:
+        """Stores channel numbers from the app after the reply has gone."""
+        def save() -> None:
+            try:
+                channels.save(self.store, snapshot)
+            except StoreError as err:
+                log.warning("channel numbers not stored: %s", err)
+        self._pool.submit(save)
 
     def flush(self) -> None:
         self._pool.submit(lambda: None).result()
@@ -143,6 +153,21 @@ def create_app(settings: Settings | None = None, *, resolver: Resolver | None = 
     @private.post("/events", status_code=status.HTTP_202_ACCEPTED)
     def post_event(body: EventRequest) -> dict:
         usage.count(body.kind, body.platform, body.ok, body.detail)
+        return {"ok": True}
+
+    @private.post("/stats", status_code=status.HTTP_202_ACCEPTED)
+    async def post_stats(request: Request) -> dict:
+        """Your channels' numbers, read by the app with its own logins, for the dashboard."""
+        if int(request.headers.get("content-length") or 0) > channels.MAX_BODY:
+            raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "Too many numbers at once")
+        body = await request.body()
+        if len(body) > channels.MAX_BODY:
+            raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "Too many numbers at once")
+        try:
+            snapshot = channels.Snapshot.model_validate_json(body)
+        except ValidationError as err:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Bad numbers: {channels.problem(err)}") from err
+        usage.keep_stats(snapshot)
         return {"ok": True}
 
     @private.post("/resolve")

@@ -129,10 +129,14 @@ String _len(double s) {
 
 /// What happened when posting to one platform.
 class PublishOutcome {
-  const PublishOutcome({this.url, this.note});
+  const PublishOutcome({this.url, this.note, this.id});
 
   /// Link to the post, when the platform gives one.
   final String? url;
+
+  /// The platform's id for the post (Instagram media, Facebook video, YouTube video, X post), so
+  /// the dashboard can find its numbers later. TikTok gives none for an inbox draft.
+  final String? id;
 
   /// For example "Open TikTok to finish posting".
   final String? note;

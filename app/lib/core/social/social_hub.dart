@@ -70,6 +70,13 @@ class SocialHub {
 
   Future<void> disconnect(SocialService service) => store.delete(service);
 
+  /// [account] with a working access token, refreshed and saved if it had to be.
+  Future<SocialAccount> fresh(SocialAccount account) async {
+    final updated = await clients[account.service]!.fresh(account, await config());
+    if (!identical(updated, account)) await store.save(updated);
+    return updated;
+  }
+
   /// Posts [request] to every platform in [platforms] at the same time. Each platform reports
   /// through [onUpdate]; one failing does not stop the others.
   Future<Map<SocialPlatform, PublishStatus>> publish(
@@ -87,9 +94,7 @@ class SocialHub {
     Future<SocialAccount> freshAccount(SocialService service) => fresh.putIfAbsent(service, () async {
       final account = accounts[service];
       if (account == null) throw SocialException('Connect ${service.label} in Settings first.', needsReconnect: true);
-      final updated = await clients[service]!.fresh(account, await config());
-      if (!identical(updated, account)) await store.save(updated);
-      return updated;
+      return this.fresh(account);
     });
 
     await Future.wait([

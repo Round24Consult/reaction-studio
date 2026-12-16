@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-UPDATED = "15 December 2026"
+UPDATED = "16 December 2026"
 REPO = "https://github.com/Round24Consult/reaction-studio"
 
 _STYLE = """
@@ -53,9 +53,18 @@ service.</p>
 <h2>Usage counts</h2>
 <p>For the app owner's dashboard, the server counts what happens: downloads (which site, whether it
 worked), exports, posts (which platform, whether it worked, and the platform's reason when it
-failed), the kind of thing you reacted to and account connections. It stores only those counts and
-their times, in the owner's own database: no videos, captions, account names, tokens or other
+failed), the kind of thing you reacted to and account connections. For these counts it stores only what
+happened and when, in the owner's own database: no videos, captions, account names, tokens or other
 personal details. It also stores which app features the owner has switched on.</p>
+
+<h2>Your channels' numbers</h2>
+<p>So the app owner's dashboard can show how their posts do, the app reads the connected accounts'
+own posts and numbers (views, reach, likes, comments, shares, saves, watch time, followers, follower
+counts by country, age and gender, and the latest comments on those posts) with the logins kept on
+the iPhone, and sends them to the server, which keeps them in the owner's own database. It also sends
+how much is left on the AI keys added in the app and when each login expires. The logins and API
+keys themselves never leave the iPhone. The owner can turn this off in the dashboard, and
+disconnecting an account stops it for that account.</p>
 
 <h2>Connecting social media accounts</h2>
 <ul>
@@ -63,10 +72,12 @@ personal details. It also stores which app features the owner has switched on.</
 <li>For Meta (Instagram, Facebook) and TikTok, the server exchanges the one-time login code for an
 access token, because that step needs the app's secret key. It passes the token to your iPhone and
 does not store it.</li>
-<li>RV24 only uses the permissions you grant, to show your account name and to upload the videos you
-choose to post. With TikTok it uses the <code>user.info.basic</code> and <code>video.upload</code>
-scopes: it reads your display name and sends the video to your TikTok inbox as a draft, which you
-finish and post in TikTok.</li>
+<li>RV24 only uses the permissions you grant: to show your account name, to upload the videos you
+choose to post, and to read your own posts' numbers for the dashboard described above. With TikTok
+it uses the <code>user.info.basic</code>, <code>user.info.stats</code>, <code>video.upload</code> and
+<code>video.list</code> scopes: it reads your display name and follower counts, sends the video to
+your TikTok inbox as a draft, which you finish and post in TikTok, and reads your public videos'
+view, like, comment and share counts.</li>
 <li>Videos upload directly from your iPhone to the platforms you select. They do not pass through
 our server.</li>
 <li>You can disconnect an account at any time in RV24's Settings, and revoke RV24's access in the

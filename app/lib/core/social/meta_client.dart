@@ -21,6 +21,12 @@ class MetaClient extends SocialClient {
     'business_management',
     'instagram_basic',
     'instagram_content_publish',
+    // For the dashboard: views, reach and audience, comments, and Facebook video numbers.
+    'instagram_manage_insights',
+    'instagram_manage_comments',
+    'read_insights',
+    'pages_read_user_content',
+    'pages_manage_engagement',
   ];
 
   /// Shorter in tests.
@@ -161,7 +167,7 @@ class MetaClient extends SocialClient {
       '$graph/$mediaId',
       queryParameters: {'fields': 'permalink', 'access_token': token},
     );
-    return PublishOutcome(url: link.data?['permalink'] as String?);
+    return PublishOutcome(url: link.data?['permalink'] as String?, id: mediaId);
   });
 
   Future<PublishOutcome> _facebook(
@@ -190,7 +196,7 @@ class MetaClient extends SocialClient {
           'access_token': token,
         },
       );
-      return PublishOutcome(url: 'https://www.facebook.com/reel/$videoId');
+      return PublishOutcome(url: 'https://www.facebook.com/reel/$videoId', id: videoId);
     }
     // A normal Page video, uploaded in one request.
     final form = FormData.fromMap({
@@ -203,7 +209,8 @@ class MetaClient extends SocialClient {
       data: form,
       onSendProgress: (sent, total) => onProgress(total > 0 ? sent / total : 0),
     );
-    return PublishOutcome(url: 'https://www.facebook.com/$pageId/videos/${r.data!['id']}');
+    final videoId = '${r.data!['id']}';
+    return PublishOutcome(url: 'https://www.facebook.com/$pageId/videos/$videoId', id: videoId);
   });
 
   /// Sends the video to Meta's upload host, trying again when the host refuses it for now.

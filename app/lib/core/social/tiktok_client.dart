@@ -14,7 +14,8 @@ class TikTokClient extends SocialClient {
   TikTokClient({required super.http, required super.webAuth, required super.server, this.pollEvery, this.waitAtMost});
 
   static const api = 'https://open.tiktokapis.com/v2';
-  static const scopes = ['user.info.basic', 'video.upload'];
+  /// user.info.stats and video.list are for the dashboard: follower counts and your videos' numbers.
+  static const scopes = ['user.info.basic', 'user.info.stats', 'video.upload', 'video.list'];
 
   /// One piece when the file is up to 64 MB; otherwise 10 MB pieces, the last one taking the rest
   /// (TikTok accepts 5-64 MB pieces and a last piece of up to 128 MB).

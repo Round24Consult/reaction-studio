@@ -28,6 +28,28 @@ class ExportRecord {
   );
 }
 
+/// A post made from a reaction, so the dashboard can add up its views across platforms.
+class PostRecord {
+  const PostRecord({required this.platform, required this.id, this.url, required this.at});
+
+  /// SocialPlatform.name: instagram, facebook, youtube, x or tiktok.
+  final String platform;
+
+  /// The platform's id for the post.
+  final String id;
+  final String? url;
+  final DateTime at;
+
+  Map<String, dynamic> toJson() => {'platform': platform, 'id': id, 'url': url, 'at': at.toIso8601String()};
+
+  factory PostRecord.fromJson(Map<String, dynamic> j) => PostRecord(
+    platform: j['platform'] as String,
+    id: j['id'] as String,
+    url: j['url'] as String?,
+    at: DateTime.tryParse(j['at'] as String? ?? '') ?? DateTime.fromMillisecondsSinceEpoch(0),
+  );
+}
+
 /// One recorded take: the camera file, the source it reacted to, the play/pause timeline,
 /// and the export settings (layout per output shape, volumes, sync).
 class ReactionProject {
@@ -53,6 +75,7 @@ class ReactionProject {
     this.thumbFile,
     this.sourceIsImage = false,
     this.edit = const TakeEdit(),
+    this.posts = const [],
   });
 
   final String id;
@@ -87,6 +110,9 @@ class ReactionProject {
   /// Cuts, zooms and background, for every output shape.
   final TakeEdit edit;
 
+  /// Where this reaction was posted, newest first.
+  final List<PostRecord> posts;
+
   double get sourceAspect =>
       (sourceWidth > 0 && sourceHeight > 0) ? sourceWidth / sourceHeight : 16 / 9;
 
@@ -101,6 +127,7 @@ class ReactionProject {
     List<ExportRecord>? exports,
     String? thumbFile,
     TakeEdit? edit,
+    List<PostRecord>? posts,
   }) => ReactionProject(
     id: id,
     createdAt: createdAt,
@@ -123,6 +150,7 @@ class ReactionProject {
     thumbFile: thumbFile ?? this.thumbFile,
     sourceIsImage: sourceIsImage,
     edit: edit ?? this.edit,
+    posts: posts ?? this.posts,
   );
 
   ReactionProject withLayout(AspectPreset a, LayoutSpec spec) =>
@@ -150,6 +178,7 @@ class ReactionProject {
     'thumbFile': thumbFile,
     'sourceIsImage': sourceIsImage,
     'edit': edit.toJson(),
+    'posts': posts.map((p) => p.toJson()).toList(),
   };
 
   factory ReactionProject.fromJson(Map<String, dynamic> j) => ReactionProject(
@@ -182,5 +211,9 @@ class ReactionProject {
     thumbFile: j['thumbFile'] as String?,
     sourceIsImage: j['sourceIsImage'] as bool? ?? false,
     edit: TakeEdit.fromJson(j['edit'] as Map<String, dynamic>?),
+    posts: [
+      for (final p in j['posts'] as List? ?? const [])
+        if (p is Map && p['platform'] is String && p['id'] is String) PostRecord.fromJson(Map<String, dynamic>.from(p)),
+    ],
   );
 }

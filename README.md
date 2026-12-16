@@ -94,6 +94,10 @@ Export the result for TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook
 - **Publish everywhere at once.** Connect Instagram, your Facebook Page, YouTube, X and TikTok
   once, then post a finished video to any of them with one caption. See
   [docs/social-publishing.md](docs/social-publishing.md).
+- **See how your posts do.** Your server's `/admin` page shows every post's views, likes, comments
+  and shares, followers over time, your top reactions across all platforms, your audience, the
+  latest comments and what's left on your AI keys. The app reads them with your own logins. See
+  [docs/self-hosting.md](docs/self-hosting.md#your-channels-on-the-dashboard).
 - **Save and share.** Save to Photos or share straight to TikTok, Instagram and the rest.
 
 ## What you get

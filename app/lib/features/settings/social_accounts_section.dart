@@ -5,6 +5,7 @@ import '../../core/features.dart';
 import '../../core/providers.dart';
 import '../../core/social/social_config.dart';
 import '../../core/social/social_models.dart';
+import '../../core/stats/stats_sync.dart';
 
 /// Settings: connect the accounts the Publish button posts to.
 class SocialAccountsSection extends ConsumerStatefulWidget {
@@ -58,6 +59,19 @@ class _SocialAccountsSectionState extends ConsumerState<SocialAccountsSection> {
   Future<void> _disconnect(SocialService service) async {
     await ref.read(socialHubProvider).disconnect(service);
     ref.invalidate(socialAccountsProvider);
+  }
+
+  Future<void> _sendNow() async {
+    final why = await ref.read(statsSyncProvider).send();
+    _snack(why == null ? 'Sent. Open your server\'s /admin page to see them.' : 'Not sent: $why');
+  }
+
+  static String _ago(DateTime at) {
+    final d = DateTime.now().difference(at);
+    if (d.inMinutes < 2) return 'just now';
+    if (d.inHours < 1) return '${d.inMinutes} min ago';
+    if (d.inDays < 1) return '${d.inHours} h ago';
+    return '${d.inDays} d ago';
   }
 
   Future<int?> _choosePage(List<String> names) => showDialog<int>(
@@ -118,7 +132,21 @@ class _SocialAccountsSectionState extends ConsumerState<SocialAccountsSection> {
             trailing: _busy == service
                 ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
                 : accounts[service] != null
-                ? TextButton(onPressed: () => _disconnect(service), child: const Text('Disconnect'))
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Connecting again picks up permissions added since (the dashboard's numbers).
+                      TextButton(
+                        onPressed: hasServer && _ready(service) && _busy == null ? () => _connect(service) : null,
+                        child: const Text('Reconnect'),
+                      ),
+                      IconButton(
+                        tooltip: 'Disconnect',
+                        icon: const Icon(Icons.link_off, size: 20),
+                        onPressed: () => _disconnect(service),
+                      ),
+                    ],
+                  )
                 : FilledButton.tonal(
                     onPressed: hasServer && _ready(service) && _busy == null ? () => _connect(service) : null,
                     child: const Text('Connect'),
@@ -129,8 +157,39 @@ class _SocialAccountsSectionState extends ConsumerState<SocialAccountsSection> {
             'TikTok: videos arrive in your TikTok inbox as drafts until TikTok approves this app for direct posting.',
             style: TextStyle(color: Colors.white54, fontSize: 12),
           ),
+        if (hasServer && features.on(AppFeature.statsSync) && accounts.isNotEmpty) ..._dashboard(),
       ],
     );
+  }
+
+  /// When your channels' numbers last went to the dashboard, and what a login couldn't read.
+  List<Widget> _dashboard() {
+    final status = ref.watch(statsStatusProvider);
+    final sent = status.sentAt;
+    return [
+      const Divider(height: 24),
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.insights_outlined),
+        title: const Text('Numbers for your dashboard'),
+        subtitle: Text(
+          [
+            if (sent == null) 'Not sent yet.' else 'Sent ${_ago(sent)}.',
+            if (status.error != null) 'Last try failed: ${status.error}',
+            'Views, likes, followers and comments go to your server\'s /admin page every few hours.',
+          ].join(' '),
+          style: const TextStyle(fontSize: 12),
+        ),
+        trailing: status.sending
+            ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+            : TextButton(onPressed: _sendNow, child: const Text('Send now')),
+      ),
+      for (final MapEntry(key: platform, value: problem) in status.problems.entries)
+        Padding(
+          padding: const EdgeInsets.only(left: 40, bottom: 4),
+          child: Text('$platform: $problem', style: const TextStyle(color: Colors.white54, fontSize: 12)),
+        ),
+    ];
   }
 
   static IconData _icon(SocialService s) => switch (s) {

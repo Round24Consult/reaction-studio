@@ -8,7 +8,14 @@ import 'package:video_player/video_player.dart';
 import '../publish/publish_sheet.dart';
 
 class PlayerArgs {
-  const PlayerArgs({required this.path, required this.title, this.transcript = '', this.coverPath, this.coverAtMs});
+  const PlayerArgs({
+    required this.path,
+    required this.title,
+    this.transcript = '',
+    this.coverPath,
+    this.coverAtMs,
+    this.projectId,
+  });
 
   final String path;
   final String title;
@@ -19,6 +26,9 @@ class PlayerArgs {
   /// The cover picture made with this export, and where its frame is in the video.
   final String? coverPath;
   final int? coverAtMs;
+
+  /// The reaction the video came from.
+  final String? projectId;
 }
 
 /// Plays a finished video with Save to Photos, Share and Publish.
@@ -130,6 +140,7 @@ class _ResultScreenState extends State<ResultScreen> {
                     transcript: widget.args.transcript,
                     coverPath: widget.args.coverPath,
                     coverAtMs: widget.args.coverAtMs,
+                    projectId: widget.args.projectId,
                   );
                 },
                 icon: const Icon(Icons.rocket_launch_outlined),

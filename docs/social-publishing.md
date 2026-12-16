@@ -83,12 +83,34 @@ Platforms you don't set up simply stay off in the app.
 ### TikTok
 
 1. At [developers.tiktok.com](https://developers.tiktok.com), create an app and add **Login Kit**
-   and the **Content Posting API** with the scopes `user.info.basic` and `video.upload`.
+   and the **Content Posting API** with the scopes `user.info.basic` and `video.upload` (and, for the
+   dashboard, `user.info.stats` and `video.list`).
 2. Add `https://<your-server>/oauth/callback` as the redirect URI (web).
 3. Put the **Client key** in `RS_TIKTOK_CLIENT_KEY` and the **Client secret** in
    `RS_TIKTOK_CLIENT_SECRET`.
 4. Until TikTok reviews the app, use its sandbox with your TikTok account as a test user. Videos go
    to your TikTok inbox as drafts. Direct public posting needs TikTok's Content Posting audit.
+
+## Numbers for the dashboard
+
+The admin dashboard (`/admin`) shows your posts' views, likes, comments, followers and audience.
+The app reads them with the same logins, so each platform needs a few more permissions; after
+adding them, tap **Reconnect** next to each account in **Settings > Accounts for posting**.
+
+- **Meta**: add `instagram_manage_insights` and `instagram_manage_comments` to the Instagram use
+  case, and `read_insights`, `pages_read_user_content` and `pages_manage_engagement` to the Page
+  use case, then add all five to the configuration in `RS_META_CONFIG_ID` (or make a new one and
+  update `RS_META_CONFIG_ID`). Development mode is still enough for the app's admin.
+- **YouTube**: enable the **YouTube Analytics API** in the same Google Cloud project and add the
+  `yt-analytics.readonly` scope on the OAuth consent screen (Data access). Views, likes and
+  comments work without it; watch time and audience need it.
+- **TikTok**: add the scopes `user.info.stats` and `video.list` (Display API). TikTok shares no
+  comments or audience with apps.
+- **X**: nothing to add, but X charges for every read: the app reads your 20 newest posts at most
+  once a day, and shows "X needs API credits" when the developer account has none.
+
+Accounts connected before you add these keep posting as before; the dashboard says which ones to
+reconnect for the missing numbers.
 
 ## Use it
 
