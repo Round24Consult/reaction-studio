@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'ai/ai_services.dart';
 import 'providers.dart';
 import 'social/social_models.dart';
+import 'stats/stats_sync.dart';
 
 /// The server the app asks for its feature switches when none is set in Settings, so a fresh
 /// install already hides what the admin dashboard switched off.
@@ -47,7 +48,9 @@ enum AppFeature {
   aiFal('ai.fal'),
   aiClaude('ai.claude'),
   aiHeyGen('ai.heygen'),
-  aiAcrCloud('ai.acrcloud');
+  aiAcrCloud('ai.acrcloud'),
+  statsSync('stats.sync'),
+  statsX('stats.x');
 
   const AppFeature(this.key);
 
@@ -166,7 +169,8 @@ class UsageReporter {
   }
 }
 
-/// Refreshes the switches when the app starts and whenever it comes back to the front.
+/// Refreshes the switches when the app starts and whenever it comes back to the front, then sends
+/// your channels' numbers to the dashboard when they're due.
 class FeatureRefresher extends ConsumerStatefulWidget {
   const FeatureRefresher({super.key, required this.child});
 
@@ -186,7 +190,11 @@ class _FeatureRefresherState extends ConsumerState<FeatureRefresher> {
     _refresh();
   }
 
-  void _refresh() => ref.read(featureFlagsProvider.notifier).refresh();
+  void _refresh() => ref
+      .read(featureFlagsProvider.notifier)
+      .refresh()
+      .then((_) => ref.read(statsSyncProvider).syncIfDue())
+      .catchError((Object e) => debugPrint('channel numbers not sent: $e'));
 
   @override
   void dispose() {

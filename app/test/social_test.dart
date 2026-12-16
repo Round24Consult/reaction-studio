@@ -250,6 +250,7 @@ void main() {
       progress.add,
     );
     expect(outcome.url, 'https://www.instagram.com/reel/abc/');
+    expect(outcome.id, 'm1');
     final upload = platforms.sent.firstWhere((s) => s.uri.host == 'rupload.facebook.com');
     expect(upload.bytes, bytes);
     expect(upload.headers['Authorization'], 'OAuth pt');
@@ -371,6 +372,7 @@ void main() {
       (_) {},
     );
     expect(outcome.url, 'https://www.facebook.com/reel/v1');
+    expect(outcome.id, 'v1');
     expect(platforms.sent.last.uri.queryParameters['description'], 'Hello');
     expect(platforms.sent.last.uri.queryParameters['video_state'], 'PUBLISHED');
   });
@@ -404,6 +406,7 @@ void main() {
       (_) {},
     );
     expect(outcome.url, 'https://youtube.com/shorts/yt1');
+    expect(outcome.id, 'yt1');
     expect(outcome.note, 'Uploaded as unlisted.');
     expect(platforms.sent.first.headers['X-Upload-Content-Length'], '$bytes');
     expect(platforms.sent.last.bytes, bytes);
@@ -490,6 +493,7 @@ void main() {
       (_) {},
     );
     expect(outcome.url, 'https://x.com/i/web/status/t1');
+    expect(outcome.id, 't1');
     expect(platforms.sent.where((s) => s.uri.path.endsWith('/append')).length, 3);
     expect(XClient.postText('a' * 300).length, 280);
   });

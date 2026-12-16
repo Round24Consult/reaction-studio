@@ -16,10 +16,12 @@ import '../../core/ai/ai_providers.dart';
 import '../../core/ai/ai_services.dart';
 import '../../core/ai/post_writer.dart';
 import '../../core/features.dart';
+import '../../core/models/reaction_project.dart';
 import '../../core/providers.dart';
 import '../../core/social/social_client.dart';
 import '../../core/social/social_hub.dart';
 import '../../core/social/social_models.dart';
+import '../../core/stats/stats_sync.dart';
 import '../common/format.dart';
 import '../settings/ai_services_section.dart';
 
@@ -32,13 +34,21 @@ Future<void> showPublishSheet(
   String transcript = '',
   String? coverPath,
   int? coverAtMs,
+  String? projectId,
 }) => showModalBottomSheet<void>(
   context: context,
   isScrollControlled: true,
   showDragHandle: true,
   useSafeArea: true,
   builder: (_) =>
-      PublishSheet(path: path, title: title, transcript: transcript, coverPath: coverPath, coverAtMs: coverAtMs),
+      PublishSheet(
+        path: path,
+        title: title,
+        transcript: transcript,
+        coverPath: coverPath,
+        coverAtMs: coverAtMs,
+        projectId: projectId,
+      ),
 );
 
 class PublishSheet extends ConsumerStatefulWidget {
@@ -49,6 +59,7 @@ class PublishSheet extends ConsumerStatefulWidget {
     this.transcript = '',
     this.coverPath,
     this.coverAtMs,
+    this.projectId,
   });
 
   final String path;
@@ -56,6 +67,9 @@ class PublishSheet extends ConsumerStatefulWidget {
   final String transcript;
   final String? coverPath;
   final int? coverAtMs;
+
+  /// The reaction this video came from: its posts are remembered there for the dashboard.
+  final String? projectId;
 
   @override
   ConsumerState<PublishSheet> createState() => _PublishSheetState();
@@ -234,6 +248,7 @@ class _PublishSheetState extends ConsumerState<PublishSheet> {
     for (final MapEntry(key: platform, value: status) in results.entries) {
       usage.report('post', platform: platform.name, ok: status.state == PublishState.done, detail: status.error);
     }
+    await _remember(results);
     await WakelockPlus.disable();
     if (mounted) {
       setState(() {
@@ -241,6 +256,27 @@ class _PublishSheetState extends ConsumerState<PublishSheet> {
         _done = true;
       });
     }
+  }
+
+  /// Saves where the reaction was posted, then sends the numbers so the dashboard can find the posts.
+  Future<void> _remember(Map<SocialPlatform, PublishStatus> results) async {
+    final now = DateTime.now();
+    final posted = [
+      for (final MapEntry(key: platform, value: status) in results.entries)
+        if (status.state == PublishState.done && status.outcome?.id != null)
+          PostRecord(platform: platform.name, id: status.outcome!.id!, url: status.outcome!.url, at: now),
+    ];
+    final id = widget.projectId;
+    if (id != null && posted.isNotEmpty) {
+      try {
+        final library = ref.read(libraryProvider.notifier);
+        final project = (await ref.read(libraryProvider.future)).projects.where((p) => p.id == id).firstOrNull;
+        if (project != null) await library.upsertProject(project.copyWith(posts: [...posted, ...project.posts]));
+      } catch (e) {
+        debugPrint('posts not remembered: $e');
+      }
+    }
+    if (results.values.any((s) => s.state == PublishState.done)) unawaited(ref.read(statsSyncProvider).send());
   }
 
   @override

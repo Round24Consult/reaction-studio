@@ -107,9 +107,27 @@ server in Settings; build with `--dart-define=RS_SERVER_URL=https://<your-server
 2. On Render's free plan, also give it a database, or the switches and counts reset each time the
    service sleeps: create a free project at [neon.tech](https://neon.tech), copy its connection
    string (`postgresql://...?sslmode=require`) and add it as `RS_DATABASE_URL`. The server creates
-   its two tables by itself.
+   its tables by itself.
 3. Save and let Render redeploy, then open `/admin`. The **Server** section at the bottom says
    where the switches are kept.
+
+### Your channels on the dashboard
+
+The app also sends your channels' numbers, read with the logins on your iPhone (the server never
+holds a social login): when it opens or comes back to the front (at most every 3 hours), after you
+post, and when you tap **Send now** in **Settings > Accounts for posting**. The dashboard then shows:
+
+- **Overview**: followers per platform with their change over 7 and 30 days, growth charts,
+  your top reactions (views added up across every platform you posted them to), audience by
+  country, age and gender, what's left on your AI keys, and which logins need reconnecting.
+- **Posts**: every post with its views, likes, comments and shares, grouped by reaction, the best
+  and weakest posts, and the days and hours your posts did best.
+- **Comments**: the latest comments from Instagram, Facebook and YouTube.
+
+Views, reach, watch time and audience need the extra permissions in
+[social-publishing.md](social-publishing.md#numbers-for-the-dashboard); reconnect each account
+once after adding them. X bills every read, so the app reads X at most once a day; untick
+**Include X** under **Dashboard** to stop it, or **Send your channels' numbers here** to stop it all.
 
 ## Automatic deploys from GitHub
 

@@ -20,6 +20,7 @@ from urllib.parse import parse_qs
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from . import channels
 from . import features as feature_list
 from .jobs import JobManager
 from .legal import _STYLE
@@ -132,6 +133,29 @@ def build_router(auth: AdminAuth, store: Store, manager: JobManager, facts: Serv
             return HTMLResponse(login_page(failed=done == "wrong", locked=done == "locked"))
         return HTMLResponse(render_dashboard(gather(store, manager, facts), auth.csrf(cookie), done))
 
+    def channel_page(request: Request, active: str, title: str, draw) -> HTMLResponse:
+        if not auth.enabled:
+            raise HTTPException(status.HTTP_404_NOT_FOUND)
+        cookie = request.cookies.get(COOKIE)
+        if not auth.valid(cookie):
+            return RedirectResponse("/admin", status.HTTP_303_SEE_OTHER)
+        now = time.time()
+        try:
+            body = draw(channels.load(store, now), now)
+        except StoreError as err:
+            body = f'<div class="note"><b>The database didn\'t answer.</b> {html.escape(str(err))}</div>'
+        return HTMLResponse(page(title, top(auth.csrf(cookie)) + channels.nav(active) + body + channels.SCRIPT))
+
+    @router.get("/posts", response_class=HTMLResponse)
+    def posts(request: Request, platform: str | None = None, sort: str = "new"):
+        chosen = platform if platform in channels.PLATFORMS else None
+        return channel_page(request, "posts", "Posts",
+                            lambda ch, now: channels.posts_page(ch, now, chosen, "views" if sort == "views" else "new"))
+
+    @router.get("/comments", response_class=HTMLResponse)
+    def comments(request: Request):
+        return channel_page(request, "comments", "Comments", channels.comments_page)
+
     @router.post("/login")
     async def login(request: Request) -> RedirectResponse:
         if not auth.enabled:
@@ -189,11 +213,15 @@ DAY = 86400
 def gather(store: Store, manager: JobManager, facts: ServerFacts, now: float | None = None) -> dict[str, Any]:
     now = now or time.time()
     data: dict[str, Any] = {"now": now, "store": store, "error": None, "counts": {}, "recent": [],
-                            "features": feature_list.resolve({})}
+                            "features": feature_list.resolve({}), "channels": channels.Channels()}
     try:
-        data["features"] = feature_list.resolve(store.features())
-        data["counts"] = store.counts(now - 30 * DAY, now - 7 * DAY)
-        data["recent"] = store.recent(25)
+        # One connection for the whole page: the database may be a long way from the server.
+        rows = store.read_many([Store.FEATURES_QUERY, Store.counts_query(now - 30 * DAY, now - 7 * DAY),
+                                Store.recent_query(25), *channels.queries(now)])
+        data["features"] = feature_list.resolve(Store.parse_features(rows[0]))
+        data["counts"] = Store.parse_counts(rows[1])
+        data["recent"] = Store.parse_recent(rows[2])
+        data["channels"] = channels.parse(rows[3:])
     except StoreError as err:
         data["error"] = str(err)
     files = []
@@ -253,7 +281,7 @@ input[type=password]{background:#1d1824;color:#fff;border:1px solid #3a3146;bord
 padding:10px 12px;font:inherit;width:100%;box-sizing:border-box;margin:8px 0 14px}
 .top{display:flex;justify-content:space-between;align-items:center;gap:12px}
 h3{margin:18px 0 6px;font-size:15px;color:#cfc6dc}
-"""
+""" + channels.STYLE
 
 _DONE = {
     "features": "Saved. The app picks up the change the next time it opens or comes back to the front.",
@@ -338,13 +366,18 @@ def _platform_table(counts: dict, kind: str, title: str) -> str:
             f'<th class="n">All time</th></tr>{body}</table>')
 
 
+def top(csrf: str) -> str:
+    hidden = f'<input type="hidden" name="csrf" value="{html.escape(csrf)}">'
+    return f"""<div class="top"><header><div class="logo">RV</div><h1>RV24 admin</h1></header>
+<form method="post" action="/admin/logout">{hidden}<button class="quiet small">Sign out</button></form></div>"""
+
+
 def render_dashboard(data: dict[str, Any], csrf: str, done: str | None = None) -> str:
     esc = html.escape
     counts = data["counts"]
     store: Store = data["store"]
     hidden = f'<input type="hidden" name="csrf" value="{esc(csrf)}">'
-    parts = [f"""<div class="top"><header><div class="logo">RV</div><h1>RV24 admin</h1></header>
-<form method="post" action="/admin/logout">{hidden}<button class="quiet small">Sign out</button></form></div>"""]
+    parts = [top(csrf), channels.nav("overview")]
 
     def flash(*kinds: str) -> str:
         if done not in kinds:
@@ -359,6 +392,9 @@ def render_dashboard(data: dict[str, Any], csrf: str, done: str | None = None) -
                      "like Render's free plan wipes on every restart. Set <code>RS_DATABASE_URL</code> to a "
                      "Postgres database (for example a free Neon one) to keep them.</div>")
 
+    if not data["error"]:
+        parts.append(channels.overview(data["channels"], data["now"]))
+    parts.append('<h2 id="activity">App activity</h2>')
     downloads, exports, posts = totals(counts, "download", True), totals(counts, "export"), totals(counts, "post", True)
     failed_dl, failed_posts = totals(counts, "download", False), totals(counts, "post", False)
     files = data["files"]
@@ -373,7 +409,7 @@ def render_dashboard(data: dict[str, Any], csrf: str, done: str | None = None) -
     for kind in ("download", "export", "post", "source", "login"):
         ok, bad = totals(counts, kind, True), totals(counts, kind, False)
         rows.append(f"<tr><td>{_KIND_LABELS[kind]}</td>{_numbers(ok, bad)}</tr>")
-    parts.append('<h2>Activity</h2><table><tr><th></th><th class="n">7 days</th><th class="n">30 days</th>'
+    parts.append('<table><tr><th></th><th class="n">7 days</th><th class="n">30 days</th>'
                  f'<th class="n">All time</th></tr>{"".join(rows)}</table>')
     parts.append(_platform_table(counts, "post", "Posts by platform"))
     parts.append(_platform_table(counts, "download", "Downloads by site"))
@@ -430,4 +466,5 @@ app fetches them, and at most 2 hours after the download.</p>{flash("deleted", "
 <tr><td>JavaScript runtime</td><td>{esc(str(versions.get('js_runtime') or 'none'))}</td></tr>
 <tr><td>Free disk</td><td>{_size(data['disk_free'])}</td></tr>
 </table>""")
+    parts.append(channels.SCRIPT)
     return page("Admin", "\n".join(p for p in parts if p))

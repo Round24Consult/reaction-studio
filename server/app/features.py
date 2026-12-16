@@ -46,6 +46,8 @@ FEATURES: tuple[Feature, ...] = (
     Feature("ai.claude", "Claude", "AI services"),
     Feature("ai.heygen", "HeyGen", "AI services"),
     Feature("ai.acrcloud", "ACRCloud", "AI services"),
+    Feature("stats.sync", "Send your channels' numbers here", "Dashboard"),
+    Feature("stats.x", "Include X (X bills every read)", "Dashboard"),
 )
 
 KEYS = frozenset(f.key for f in FEATURES)

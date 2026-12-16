@@ -27,7 +27,18 @@ _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS events (at DOUBLE PRECISION NOT NULL, kind TEXT NOT NULL,"
     " platform TEXT, ok BOOLEAN NOT NULL, detail TEXT)",
     "CREATE INDEX IF NOT EXISTS events_at ON events (at)",
+    # Channel numbers the app sends (app/lib/core/stats): the latest snapshots, one row per day and
+    # platform for the growth charts, and the last-known numbers of every post.
+    "CREATE TABLE IF NOT EXISTS stat_snapshots (at DOUBLE PRECISION NOT NULL, body TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS stat_daily (day TEXT NOT NULL, platform TEXT NOT NULL, followers BIGINT,"
+    " views BIGINT, posts BIGINT, PRIMARY KEY (day, platform))",
+    "CREATE TABLE IF NOT EXISTS stat_posts (platform TEXT NOT NULL, post_id TEXT NOT NULL, project TEXT,"
+    " project_title TEXT, posted_at DOUBLE PRECISION, url TEXT, title TEXT, thumb TEXT, kind TEXT, views BIGINT,"
+    " likes BIGINT, comments BIGINT, shares BIGINT, saves BIGINT, reach BIGINT, watch_sec DOUBLE PRECISION,"
+    " minutes DOUBLE PRECISION, updated DOUBLE PRECISION NOT NULL, PRIMARY KEY (platform, post_id))",
 )
+
+Query = tuple[str, tuple]
 
 
 class StoreError(Exception):
@@ -60,20 +71,24 @@ class Store:
         return cls(lambda: sqlite3.connect(path, timeout=10), kind="sqlite", where=str(path))
 
     # -- SQL -------------------------------------------------------------------------------
-    def _execute(self, statements: list[tuple[str, tuple]], fetch: bool = False) -> list[tuple]:
+    def _execute(self, statements: list[Query], fetch: bool = False) -> list[tuple]:
+        results = self._execute_all(statements, fetch)
+        return results[-1] if results else []
+
+    def _execute_all(self, statements: list[Query], fetch: bool = False) -> list[list[tuple]]:
+        """Runs the statements over one connection, in one transaction; with fetch, each one's rows."""
         try:
             conn = self._connect()
         except Exception as err:  # noqa: BLE001 - any driver or network failure
             raise StoreError(f"Can't reach the {self.kind} database: {err}") from err
         try:
             cur = conn.cursor()
-            rows: list[tuple] = []
+            results: list[list[tuple]] = []
             for sql, params in statements:
                 cur.execute(sql.replace("?", self._placeholder), params)
-                if fetch:
-                    rows = [tuple(r) for r in cur.fetchall()]
+                results.append([tuple(r) for r in cur.fetchall()] if fetch else [])
             conn.commit()
-            return rows
+            return results
         except Exception as err:  # noqa: BLE001
             raise StoreError(f"The {self.kind} database refused a request: {err}") from err
         finally:
@@ -96,18 +111,51 @@ class Store:
                           + [("DELETE FROM events WHERE at < ?", (time.time() - KEEP_EVENTS,))])
             self._ready = True
 
+    def read_many(self, queries: list[Query]) -> list[list[tuple]]:
+        """Each query's rows, over one connection: a page that needs several reads waits once."""
+        self._prepare()
+        return self._execute_all(queries, fetch=True)
+
+    def write(self, statements: list[Query]) -> None:
+        """Runs the statements in one transaction."""
+        if not statements:
+            return
+        self._prepare()
+        self._execute(statements)
+
+    @staticmethod
+    def upsert(table: str, columns: tuple[str, ...], keys: tuple[str, ...], rows: list[tuple],
+               keep: tuple[str, ...] = (), chunk: int = 400) -> list[Query]:
+        """Multi-row INSERT ... ON CONFLICT statements: one round trip per [chunk] rows, not one per row.
+
+        Columns in [keep] keep their stored value when the new one is NULL.
+        """
+        updates = ", ".join(
+            f"{c} = COALESCE(excluded.{c}, {table}.{c})" if c in keep else f"{c} = excluded.{c}"
+            for c in columns if c not in keys)
+        one = "(" + ", ".join("?" for _ in columns) + ")"
+        out: list[Query] = []
+        for start in range(0, len(rows), chunk):
+            part = rows[start:start + chunk]
+            sql = (f"INSERT INTO {table} ({', '.join(columns)}) VALUES {', '.join(one for _ in part)}"
+                   f" ON CONFLICT ({', '.join(keys)}) DO UPDATE SET {updates}")
+            out.append((sql, tuple(v for row in part for v in row)))
+        return out
+
     # -- features --------------------------------------------------------------------------
+    FEATURES_QUERY: Query = ("SELECT key, enabled FROM features", ())
+
+    @staticmethod
+    def parse_features(rows: list[tuple]) -> dict[str, bool]:
+        return {key: bool(on) for key, on in rows}
+
     def features(self) -> dict[str, bool]:
-        return {key: bool(on) for key, on in self._run("SELECT key, enabled FROM features", fetch=True)}
+        return self.parse_features(self._run(*self.FEATURES_QUERY, fetch=True))
 
     def set_features(self, values: dict[str, bool]) -> None:
         now = time.time()
-        self._prepare()
-        self._execute([(
-            "INSERT INTO features (key, enabled, updated) VALUES (?, ?, ?)"
-            " ON CONFLICT (key) DO UPDATE SET enabled = excluded.enabled, updated = excluded.updated",
-            (key, bool(on), now),
-        ) for key, on in values.items()])
+        self.write(self.upsert("features", ("key", "enabled", "updated"), ("key",),
+                               [(key, bool(on), now) for key, on in values.items()]))
 
     # -- usage -----------------------------------------------------------------------------
     def record(self, kind: str, platform: str | None = None, ok: bool = True, detail: str | None = None,
@@ -120,19 +168,32 @@ class Store:
         except StoreError as err:
             log.warning("usage not recorded (%s): %s", kind, err)
 
-    def counts(self, *since: float) -> dict[tuple[str, str | None, bool], list[int]]:
-        """(kind, platform, ok) -> [how many ever, how many since each given time]."""
+    @staticmethod
+    def counts_query(*since: float) -> Query:
         windows = "".join(", SUM(CASE WHEN at >= ? THEN 1 ELSE 0 END)" for _ in since)
-        rows = self._run(f"SELECT kind, platform, ok, COUNT(*){windows} FROM events"
-                         " GROUP BY kind, platform, ok", tuple(since), fetch=True)
+        return (f"SELECT kind, platform, ok, COUNT(*){windows} FROM events GROUP BY kind, platform, ok",
+                tuple(since))
+
+    @staticmethod
+    def parse_counts(rows: list[tuple]) -> dict[tuple[str, str | None, bool], list[int]]:
         return {(kind, platform, bool(ok)): [int(n or 0) for n in numbers]
                 for kind, platform, ok, *numbers in rows}
 
-    def recent(self, limit: int = 25) -> list[dict[str, Any]]:
-        rows = self._run("SELECT at, kind, platform, ok, detail FROM events ORDER BY at DESC LIMIT ?",
-                         (limit,), fetch=True)
+    def counts(self, *since: float) -> dict[tuple[str, str | None, bool], list[int]]:
+        """(kind, platform, ok) -> [how many ever, how many since each given time]."""
+        return self.parse_counts(self._run(*self.counts_query(*since), fetch=True))
+
+    @staticmethod
+    def recent_query(limit: int = 25) -> Query:
+        return ("SELECT at, kind, platform, ok, detail FROM events ORDER BY at DESC LIMIT ?", (limit,))
+
+    @staticmethod
+    def parse_recent(rows: list[tuple]) -> list[dict[str, Any]]:
         return [{"at": at, "kind": kind, "platform": platform, "ok": bool(ok), "detail": detail}
                 for at, kind, platform, ok, detail in rows]
+
+    def recent(self, limit: int = 25) -> list[dict[str, Any]]:
+        return self.parse_recent(self._run(*self.recent_query(limit), fetch=True))
 
 
 def postgres_connector(url: str) -> Callable[[], Any]:

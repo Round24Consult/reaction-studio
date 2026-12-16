@@ -1885,6 +1885,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
               transcript: _spokenText(project),
               coverPath: coverPath,
               coverAtMs: coverAtMs,
+              projectId: project.id,
             ),
           ),
         );
@@ -1925,6 +1926,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             path: ref.read(appPathsProvider).abs(record.file),
             title: '${_p.sourceTitle} (${record.aspect.label})',
             transcript: _spokenText(_p),
+            projectId: _p.id,
           ),
         ),
       ),

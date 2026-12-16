@@ -182,7 +182,8 @@ class XClient extends SocialClient {
       },
       options: auth,
     );
-    return PublishOutcome(url: 'https://x.com/i/web/status/${tweet.data!['data']['id']}');
+    final postId = '${tweet.data!['data']['id']}';
+    return PublishOutcome(url: 'https://x.com/i/web/status/$postId', id: postId);
   });
 
   /// Sends one upload step, again when the connection drops or X has a passing fault.

@@ -281,6 +281,11 @@ class DownloadApi {
     return r.data!;
   });
 
+  /// Your channels' posts and numbers, read with the logins on this iPhone, for the dashboard.
+  Future<void> sendStats(Map<String, dynamic> snapshot) => _call(() async {
+    await _dio.post<dynamic>('/v1/stats', data: snapshot);
+  });
+
   /// Counts something the app did, for the admin dashboard: what happened, never what was in it.
   Future<void> reportEvent(String kind, {String? platform, bool ok = true, String? detail}) => _call(() async {
     await _dio.post<dynamic>(

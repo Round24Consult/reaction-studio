@@ -16,6 +16,8 @@ class YouTubeClient extends SocialClient {
   static const scopes = [
     'https://www.googleapis.com/auth/youtube.upload',
     'https://www.googleapis.com/auth/youtube.readonly',
+    // For the dashboard: watch time and audience.
+    'https://www.googleapis.com/auth/yt-analytics.readonly',
   ];
   static const tokenUrl = 'https://oauth2.googleapis.com/token';
 
@@ -167,6 +169,7 @@ class YouTubeClient extends SocialClient {
     final notes = [if (request.youtubePrivacy != 'public') 'Uploaded as ${request.youtubePrivacy}.', ?thumbNote];
     return PublishOutcome(
       url: short ? 'https://youtube.com/shorts/$id' : 'https://youtu.be/$id',
+      id: id,
       note: notes.isEmpty ? null : notes.join(' '),
     );
   });
