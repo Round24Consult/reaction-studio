@@ -24,6 +24,9 @@ Export the result for TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook
 - **Four layouts:** camera only, left and right, top and bottom, and a picture-in-picture bubble.
 - **Resize anything.** Drag the divider between the windows; drag and pinch the bubble to move and
   resize it. It snaps to the edges.
+- **Frame the video or photo.** Pinch and drag inside its window to zoom and move it, before or while
+  you record. A fitted picture grows past its blurred bands; a change during the take becomes a
+  smooth move in the export. *Reset zoom* puts it back.
 - **Pause to talk.** Tap the video to pause it while you keep talking. The export freezes that frame
   and mutes the video for the pause. *Pause all* stops both.
 - **Change your mind after recording.** The take is saved raw, so you can still change the layout,

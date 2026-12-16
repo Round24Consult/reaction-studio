@@ -29,8 +29,9 @@ class TakeClip {
   String toString() => 'TakeClip(${start.toStringAsFixed(3)}-${end.toStringAsFixed(3)})';
 }
 
-/// How far a picture is zoomed: [scale] times (1 = the whole picture) around ([cx], [cy]),
-/// normalized with the origin top-left.
+/// How far a picture is zoomed in its window: [scale] times its filled or fitted size, with the
+/// picture point ([cx], [cy]) (normalized, origin top-left) at the window's centre. See
+/// zoom_math.dart for how it sits in a window.
 class ZoomValue {
   const ZoomValue({this.scale = 1, this.cx = 0.5, this.cy = 0.5});
 
@@ -41,18 +42,16 @@ class ZoomValue {
   final double cx;
   final double cy;
 
-  bool get isNone => scale <= 1.0001;
+  /// The picture as it is, neither magnified nor moved.
+  bool get isNone => scale <= 1.0001 && (cx - 0.5).abs() < 1e-4 && (cy - 0.5).abs() < 1e-4;
 
-  /// Keeps the magnified part inside the picture (the export does the same).
-  ZoomValue clamped() {
-    final s = scale.clamp(1.0, maxScale).toDouble();
-    final half = 0.5 / s;
-    return ZoomValue(
-      scale: s,
-      cx: cx.clamp(half, 1 - half).toDouble(),
-      cy: cy.clamp(half, 1 - half).toDouble(),
-    );
-  }
+  /// Keeps the scale between 1 and [maxScale] and the centre on the picture (the export does the
+  /// same). Where the centre may go also depends on the window: see zoomInWindow.
+  ZoomValue clamped() => ZoomValue(
+    scale: scale.clamp(1.0, maxScale).toDouble(),
+    cx: cx.clamp(0.0, 1.0).toDouble(),
+    cy: cy.clamp(0.0, 1.0).toDouble(),
+  );
 
   Map<String, dynamic> toJson() => {'scale': scale, 'cx': cx, 'cy': cy};
 

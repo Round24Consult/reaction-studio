@@ -1236,26 +1236,36 @@ enum ZoomMath {
     return clamped(last)
   }
 
-  /// Keeps the magnified region inside the picture.
+  /// Keeps the scale between 1 and `maxScale` and the centre on the picture. Where the centre may
+  /// go also depends on the window's shape: see `inWindow`.
   static func clamped(_ k: ComposerZoomKey) -> Value {
-    let scale = min(max(k.scale, 1), maxScale)
-    let half = 0.5 / scale
-    return Value(scale: scale, cx: min(max(k.cx, half), 1 - half), cy: min(max(k.cy, half), 1 - half))
+    Value(scale: min(max(k.scale, 1), maxScale), cx: min(max(k.cx, 0), 1), cy: min(max(k.cy, 0), 1))
   }
 
-  /// The magnified part of `image`, moved to the origin.
-  static func apply(_ value: Value?, to image: CIImage) -> CIImage {
-    guard let value, value.scale > 1.0001 else { return image }
-    let e = image.extent
-    let w = e.width / value.scale
-    let h = e.height / value.scale
-    // Normalized top-left centre -> Core Image bottom-left pixels.
-    let rect = CGRect(
-      x: e.minX + value.cx * e.width - w / 2,
-      y: e.minY + (1 - value.cy) * e.height - h / 2,
-      width: w, height: h)
-    return image.cropped(to: rect).transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
+  /// Share of the picture's width and height a window shows. At scale 1 a filled window shows
+  /// the part of the picture of its own shape, and a fitted one the whole picture plus the bands
+  /// beside it (more than 1 on one side). Zooming divides both by the scale.
+  static func visible(scale: Double, pictureAspect: Double, windowAspect: Double, fill: Bool) -> (Double, Double) {
+    let s = max(1, scale)
+    guard pictureAspect > 0, windowAspect > 0 else { return (1 / s, 1 / s) }
+    let w = windowAspect / pictureAspect
+    let h = pictureAspect / windowAspect
+    return fill ? (min(1, w) / s, min(1, h) / s) : (max(1, w) / s, max(1, h) / s)
   }
+
+  /// The zoom with its centre moved where the window stays sensible: when the picture overflows
+  /// the window on a side, no gap opens on that side; when it is smaller, it stays wholly inside.
+  static func inWindow(_ v: Value, pictureAspect: Double, windowAspect: Double, fill: Bool) -> Value {
+    let (vw, vh) = visible(scale: v.scale, pictureAspect: pictureAspect, windowAspect: windowAspect, fill: fill)
+    func keep(_ c: Double, _ span: Double) -> Double {
+      let half = span / 2
+      return min(max(c, min(half, 1 - half)), max(half, 1 - half))
+    }
+    return Value(scale: v.scale, cx: keep(v.cx, vw), cy: keep(v.cy, vh))
+  }
+
+  /// The same zoom on a picture flipped left to right.
+  static func mirrored(_ v: Value) -> Value { Value(scale: v.scale, cx: 1 - v.cx, cy: v.cy) }
 }
 
 final class ReactionInstruction: NSObject, AVVideoCompositionInstructionProtocol {
@@ -1441,7 +1451,7 @@ final class ReactionCompositor: NSObject, AVVideoCompositing {
     for (pane, rect) in placed {
       let isSource = pane.content == .source
       guard var image = isSource ? source : camera else { continue }
-      image = ZoomMath.apply(ZoomMath.value(isSource ? look.sourceZoom : look.cameraZoom, at: takeTime), to: image)
+      let zoom = ZoomMath.value(isSource ? look.sourceZoom : look.cameraZoom, at: takeTime)
       image = adjusted(image, isSource ? look.sourceAdjust : look.cameraAdjust)
       var cut = false
       if !isSource && look.cameraCutout, let person = cutout?(image) {
@@ -1451,7 +1461,7 @@ final class ReactionCompositor: NSObject, AVVideoCompositing {
       if pane.mirror { image = upright(image, .upMirrored) }
       let drawn = place(
         image, in: rect, fill: pane.fill, cornerRadius: CGFloat(pane.cornerRadius) * minSide,
-        blurBackdrop: bg.blur && !cut)
+        blurBackdrop: bg.blur && !cut, zoom: pane.mirror ? zoom.map { ZoomMath.mirrored($0) } : zoom)
       canvas = drawn.composited(over: canvas)
     }
 
@@ -1629,29 +1639,38 @@ final class ReactionCompositor: NSObject, AVVideoCompositing {
       .cropped(to: rect)
   }
 
+  /// Draws `image` in `rect`: filling it (cropped to its shape) or fitted inside it, then zoomed
+  /// by `zoom` (picture point cx, cy at the window's centre, magnified by its scale). Where a
+  /// fitted picture doesn't reach, a blurred copy of it shows, or nothing so the background does.
   static func place(
-    _ image: CIImage, in rect: CGRect, fill: Bool, cornerRadius: CGFloat, blurBackdrop: Bool = true
+    _ image: CIImage, in rect: CGRect, fill: Bool, cornerRadius: CGFloat, blurBackdrop: Bool = true,
+    zoom: ZoomMath.Value? = nil
   ) -> CIImage {
     let e = image.extent
-    guard e.width > 0, e.height > 0 else { return CIImage.empty() }
-    func scaled(_ s: CGFloat) -> CIImage {
-      image
-        .transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
-        .transformed(by: CGAffineTransform(scaleX: s, y: s))
-        .transformed(
-          by: CGAffineTransform(
-            translationX: rect.minX + (rect.width - e.width * s) / 2,
-            y: rect.minY + (rect.height - e.height * s) / 2))
-    }
-    let fillScale = max(rect.width / e.width, rect.height / e.height)
+    guard e.width > 0, e.height > 0, rect.width > 0, rect.height > 0 else { return CIImage.empty() }
+    let base = fill
+      ? max(rect.width / e.width, rect.height / e.height)
+      : min(rect.width / e.width, rect.height / e.height)
+    let z = ZoomMath.inWindow(
+      zoom ?? ZoomMath.Value(scale: 1, cx: 0.5, cy: 0.5), pictureAspect: Double(e.width / e.height),
+      windowAspect: Double(rect.width / rect.height), fill: fill)
+    let s = base * CGFloat(z.scale)
+    // The picture point (cx, cy), measured from the top left, lands on the window's centre.
+    let placed = image
+      .transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+      .transformed(by: CGAffineTransform(scaleX: s, y: s))
+      .transformed(
+        by: CGAffineTransform(
+          translationX: rect.midX - CGFloat(z.cx) * e.width * s,
+          y: rect.midY - CGFloat(1 - z.cy) * e.height * s))
+      .cropped(to: rect)
+    let covers = placed.extent.insetBy(dx: 0.5, dy: 0.5).contains(rect.insetBy(dx: 1, dy: 1))
     var result: CIImage
-    if fill {
-      result = scaled(fillScale).cropped(to: rect)
+    if covers || !blurBackdrop {
+      result = placed
     } else {
-      let fitScale = min(rect.width / e.width, rect.height / e.height)
-      let fitted = scaled(fitScale).cropped(to: rect)
-      // Over a blurred copy of itself, or over nothing so the background colour shows.
-      result = blurBackdrop ? fitted.composited(over: blurredFill(image, in: rect)).cropped(to: rect) : fitted
+      // Over a blurred copy of itself where it doesn't reach.
+      result = placed.composited(over: blurredFill(image, in: rect)).cropped(to: rect)
     }
     if cornerRadius > 0.5,
       let mask = CIFilter(
