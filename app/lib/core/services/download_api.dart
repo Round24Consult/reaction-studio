@@ -280,4 +280,17 @@ class DownloadApi {
     );
     return r.data!;
   });
+
+  /// Counts something the app did, for the admin dashboard: what happened, never what was in it.
+  Future<void> reportEvent(String kind, {String? platform, bool ok = true, String? detail}) => _call(() async {
+    await _dio.post<dynamic>(
+      '/v1/events',
+      data: {
+        'kind': kind,
+        'platform': ?platform,
+        'ok': ok,
+        if (detail != null) 'detail': detail.length > 200 ? detail.substring(0, 200) : detail,
+      },
+    );
+  });
 }

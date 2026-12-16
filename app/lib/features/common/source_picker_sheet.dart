@@ -1,15 +1,19 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/features.dart';
 import '../../core/models/source_item.dart';
 import '../../core/providers.dart';
 import 'format.dart';
 
 /// Asks where the video, photo or typed status to react to comes from, then opens the studio.
+/// Only the ways switched on in the admin dashboard are offered.
 Future<void> showSourcePicker(BuildContext context, WidgetRef ref) async {
+  unawaited(ref.read(featureFlagsProvider.notifier).refresh());
   final choice = await showModalBottomSheet<Object>(
     context: context,
     showDragHandle: true,
@@ -57,6 +61,7 @@ class _SourcePickerSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final library = ref.watch(libraryProvider).value;
     final paths = ref.watch(appPathsProvider);
+    final features = ref.watch(featureFlagsProvider);
     final sources = library?.sources ?? const <SourceItem>[];
     return SafeArea(
       child: ConstrainedBox(
@@ -68,36 +73,41 @@ class _SourcePickerSheet extends ConsumerWidget {
               padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: Text('What are you reacting to?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
             ),
-            ListTile(
-              leading: const Icon(Icons.link),
-              title: const Text('Download from a link'),
-              subtitle: const Text('YouTube, TikTok, Instagram, Facebook, X'),
-              onTap: () => Navigator.pop(context, 'download'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.text_fields),
-              title: const Text('Write something'),
-              subtitle: const Text('Type a status, then react to it'),
-              onTap: () => Navigator.pop(context, 'text'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
-              title: const Text('Import from Photos'),
-              subtitle: const Text('A video or a photo'),
-              onTap: () => Navigator.pop(context, 'photos'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.folder_outlined),
-              title: const Text('Import from Files'),
-              subtitle: const Text('A video or a photo'),
-              onTap: () => Navigator.pop(context, 'files'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.desktop_mac_outlined),
-              title: const Text('Mirror your computer screen'),
-              subtitle: const Text('Your Mac screen on top, you below: for tutorials'),
-              onTap: () => Navigator.pop(context, 'screen'),
-            ),
+            if (features.on(AppFeature.sourceDownload))
+              ListTile(
+                leading: const Icon(Icons.link),
+                title: const Text('Download from a link'),
+                subtitle: const Text('YouTube, TikTok, Instagram, Facebook, X'),
+                onTap: () => Navigator.pop(context, 'download'),
+              ),
+            if (features.on(AppFeature.sourceText))
+              ListTile(
+                leading: const Icon(Icons.text_fields),
+                title: const Text('Write something'),
+                subtitle: const Text('Type a status, then react to it'),
+                onTap: () => Navigator.pop(context, 'text'),
+              ),
+            if (features.on(AppFeature.sourcePhotos))
+              ListTile(
+                leading: const Icon(Icons.photo_library_outlined),
+                title: const Text('Import from Photos'),
+                subtitle: const Text('A video or a photo'),
+                onTap: () => Navigator.pop(context, 'photos'),
+              ),
+            if (features.on(AppFeature.sourceFiles))
+              ListTile(
+                leading: const Icon(Icons.folder_outlined),
+                title: const Text('Import from Files'),
+                subtitle: const Text('A video or a photo'),
+                onTap: () => Navigator.pop(context, 'files'),
+              ),
+            if (features.on(AppFeature.sourceScreen))
+              ListTile(
+                leading: const Icon(Icons.desktop_mac_outlined),
+                title: const Text('Mirror your computer screen'),
+                subtitle: const Text('Your Mac screen on top, you below: for tutorials'),
+                onTap: () => Navigator.pop(context, 'screen'),
+              ),
             if (sources.isNotEmpty) ...[
               const Divider(),
               const Padding(

@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app/router.dart';
 import 'app/theme.dart';
+import 'core/features.dart';
 import 'core/providers.dart';
 import 'core/services/app_paths.dart';
 
@@ -20,7 +21,7 @@ Future<void> main() async {
         appPathsProvider.overrideWithValue(paths),
         prefsProvider.overrideWithValue(prefs),
       ],
-      child: ReactionStudioApp(router: buildRouter()),
+      child: FeatureRefresher(child: ReactionStudioApp(router: buildRouter())),
     ),
   );
 }

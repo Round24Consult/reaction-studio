@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-UPDATED = "8 December 2026"
+UPDATED = "15 December 2026"
 REPO = "https://github.com/Round24Consult/reaction-studio"
 
 _STYLE = """
@@ -46,9 +46,16 @@ stored in the iPhone's Keychain.</li>
 <h2>The download server</h2>
 <p>When the iPhone cannot download a video link by itself, it sends the link to the download server,
 which downloads the video and hands the file back to the app. Downloaded files are deleted 30 minutes
-after the app fetches them, and at most 2 hours after the download. The server has no user accounts,
-no database and no analytics. The hosting provider keeps standard request logs (time, address,
-request path) for operating the service.</p>
+after the app fetches them, and at most 2 hours after the download. The server has no user accounts.
+The hosting provider keeps standard request logs (time, address, request path) for operating the
+service.</p>
+
+<h2>Usage counts</h2>
+<p>For the app owner's dashboard, the server counts what happens: downloads (which site, whether it
+worked), exports, posts (which platform, whether it worked, and the platform's reason when it
+failed), the kind of thing you reacted to and account connections. It stores only those counts and
+their times, in the owner's own database: no videos, captions, account names, tokens or other
+personal details. It also stores which app features the owner has switched on.</p>
 
 <h2>Connecting social media accounts</h2>
 <ul>

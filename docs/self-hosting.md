@@ -94,6 +94,23 @@ downloads are deleted once the phone has them anyway.
 With Root Directory set to `server`, Render redeploys on every push to `main` that changes the
 server, so the GitHub deploy step below is not needed.
 
+## Admin dashboard
+
+`https://<your-server>/admin` shows how the app is used (downloads, exports, posts per platform,
+what you reacted to), lists the videos on the server with a delete button, and has a switch for
+every app feature: untick one and the app hides it the next time it opens or comes back to the
+front. A fresh install asks `reaction-studio-5gia.onrender.com` for its switches until you set a
+server in Settings; build with `--dart-define=RS_SERVER_URL=https://<your-server>` to change that.
+
+1. Add `RS_ADMIN_PASSWORD` to the server's environment (on Render: **Environment**). Use a long
+   password; sign-in locks for 15 minutes after five wrong tries.
+2. On Render's free plan, also give it a database, or the switches and counts reset each time the
+   service sleeps: create a free project at [neon.tech](https://neon.tech), copy its connection
+   string (`postgresql://...?sslmode=require`) and add it as `RS_DATABASE_URL`. The server creates
+   its two tables by itself.
+3. Save and let Render redeploy, then open `/admin`. The **Server** section at the bottom says
+   where the switches are kept.
+
 ## Automatic deploys from GitHub
 
 Every merge to `main` that touches `server/` publishes a new image

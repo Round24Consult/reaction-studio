@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/features.dart';
 import '../../core/models/reaction_project.dart';
 import '../../core/models/source_item.dart';
 import '../../core/providers.dart';
@@ -18,6 +19,7 @@ class LibraryScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final library = ref.watch(libraryProvider);
     final paths = ref.watch(appPathsProvider);
+    final canDownload = ref.watch(featureFlagsProvider).on(AppFeature.sourceDownload);
     return Scaffold(
       appBar: AppBar(
         title: const Text('Reaction Studio'),
@@ -47,14 +49,16 @@ class LibraryScreen extends ConsumerWidget {
                         onTap: () => showSourcePicker(context, ref),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _BigAction(
-                        icon: Icons.download,
-                        label: 'Download video',
-                        onTap: () => context.push('/download'),
+                    if (canDownload) ...[
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _BigAction(
+                          icon: Icons.download,
+                          label: 'Download video',
+                          onTap: () => context.push('/download'),
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
@@ -69,7 +73,7 @@ class LibraryScreen extends ConsumerWidget {
               ),
             _header('To react to', data.sources.isEmpty ? null : '${data.sources.length}'),
             if (data.sources.isEmpty)
-              const _Empty(text: 'Download a video, or import a video or photo.')
+              _Empty(text: canDownload ? 'Download a video, or import a video or photo.' : 'Import a video or photo.')
             else
               SliverPadding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),

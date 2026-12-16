@@ -9,6 +9,7 @@ import 'package:video_player/video_player.dart';
 import '../../core/ai/ai_errors.dart';
 import '../../core/ai/ai_providers.dart';
 import '../../core/ai/ai_services.dart';
+import '../../core/features.dart';
 import '../../core/ai/elevenlabs_client.dart';
 import '../../core/ai/heygen_client.dart';
 import '../../core/auto_cut.dart';
@@ -63,6 +64,7 @@ class SoundMenu extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final hasEleven = ref.watch(aiKeysProvider).value?.containsKey(AiService.elevenLabs) ?? false;
+    final elevenOn = ref.watch(featureFlagsProvider).usesAi(AiService.elevenLabs);
     Widget item(SoundAction a, IconData icon, String title, String subtitle, {bool paid = false}) => ListTile(
       leading: Icon(icon),
       title: Text(title),
@@ -88,13 +90,21 @@ class SoundMenu extends ConsumerWidget {
             item(SoundAction.speech, Icons.record_voice_over_outlined, 'Text to speech', "Your words, read by the iPhone's voices"),
             item(SoundAction.fromVideo, Icons.video_library_outlined, 'From a video', 'Use the sound of a video in Photos'),
             item(SoundAction.fromFiles, Icons.folder_outlined, 'From Files', 'An audio file of your own'),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: Text('ElevenLabs (your API key)', style: TextStyle(color: Colors.white60, fontSize: 13)),
-            ),
-            item(SoundAction.naturalVoice, Icons.graphic_eq, 'Natural voice', 'Lifelike voices read your text', paid: true),
-            item(SoundAction.generateEffect, Icons.bolt_outlined, 'Sound effect from words', 'Describe it: "crowd gasps"', paid: true),
-            item(SoundAction.generateMusic, Icons.queue_music, 'Music from words', 'Describe it: "chill lo-fi beat"', paid: true),
+            if (elevenOn) ...[
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+                child: Text('ElevenLabs (your API key)', style: TextStyle(color: Colors.white60, fontSize: 13)),
+              ),
+              item(SoundAction.naturalVoice, Icons.graphic_eq, 'Natural voice', 'Lifelike voices read your text', paid: true),
+              item(
+                SoundAction.generateEffect,
+                Icons.bolt_outlined,
+                'Sound effect from words',
+                'Describe it: "crowd gasps"',
+                paid: true,
+              ),
+              item(SoundAction.generateMusic, Icons.queue_music, 'Music from words', 'Describe it: "chill lo-fi beat"', paid: true),
+            ],
           ],
         ),
       ),

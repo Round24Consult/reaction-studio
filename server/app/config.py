@@ -26,6 +26,10 @@ class Settings:
     cookies_file: Path | None = None
     token_generated: bool = False
     social: SocialSettings = field(default_factory=SocialSettings)
+    # The admin dashboard at /admin is off until a password is set.
+    admin_password: str = ""
+    # Postgres for the dashboard's switches and counts (otherwise SQLite in data_dir).
+    database_url: str = ""
 
     @property
     def jobs_dir(self) -> Path:
@@ -89,4 +93,6 @@ def load_settings(env_file: Path = ENV_FILE, environ: dict[str, str] | None = No
         cookies_file=Path(cookies).expanduser() if cookies else None,
         token_generated=generated,
         social=load_social(env),
+        admin_password=env.get("RS_ADMIN_PASSWORD", "").strip(),
+        database_url=(env.get("RS_DATABASE_URL") or env.get("DATABASE_URL") or "").strip(),
     )

@@ -1,24 +1,30 @@
-"""FastAPI app: /v1/health, /v1/resolve, /v1/downloads, /v1/social and the login redirect."""
+"""FastAPI app: /v1/health, /v1/resolve, /v1/downloads, /v1/social, /v1/features, /v1/events,
+the login redirect and the admin dashboard."""
 
 from __future__ import annotations
 
 import hmac
 import logging
 import shutil
+import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from typing import Literal
 
 import yt_dlp
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from . import features as feature_list
+from .admin import AdminAuth, ServerFacts, build_router
 from .cleanup import CleanupThread, wipe_orphans
 from .config import Settings, ensure_tool_path, load_settings
 from .jobs import DownloadFn, JobManager
 from .legal import HOME, PRIVACY, TERMS
 from .media import have_ffmpeg
 from .social import SocialError, app_redirect, meta_token, tiktok_refresh, tiktok_token
+from .store import Store, StoreError, site_of
 from .ytdlp_service import BadURLError, ResolveError, Resolver, download_video, validate_url
 
 log = logging.getLogger("reaction_studio")
@@ -43,6 +49,32 @@ class RefreshRequest(BaseModel):
     refresh_token: str
 
 
+class EventRequest(BaseModel):
+    """Something the app did, for the dashboard's counts: no video, account or personal details."""
+
+    kind: Literal["export", "post", "source"]
+    platform: str | None = Field(default=None, max_length=40)
+    ok: bool = True
+    detail: str | None = Field(default=None, max_length=200)
+
+
+class Usage:
+    """Counts things in the background, so a slow database never holds up a request."""
+
+    def __init__(self, store: Store):
+        self.store = store
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rs-usage")
+
+    def count(self, kind: str, platform: str | None = None, ok: bool = True, detail: str | None = None) -> None:
+        self._pool.submit(self.store.record, kind, platform, ok, detail)
+
+    def flush(self) -> None:
+        self._pool.submit(lambda: None).result()
+
+    def shutdown(self) -> None:
+        self._pool.shutdown(wait=True)
+
+
 def js_runtime() -> str | None:
     if shutil.which("deno"):
         return "deno"
@@ -52,11 +84,18 @@ def js_runtime() -> str | None:
 
 
 def create_app(settings: Settings | None = None, *, resolver: Resolver | None = None,
-               download_fn: DownloadFn | None = None, background: bool = True) -> FastAPI:
+               download_fn: DownloadFn | None = None, background: bool = True,
+               store: Store | None = None) -> FastAPI:
     ensure_tool_path()
     settings = settings or load_settings()
     resolver = resolver or Resolver(settings)
-    manager = JobManager(settings, download_fn or download_video)
+    store = store or Store.open(settings.database_url, settings.data_dir)
+    usage = Usage(store)
+
+    def download_finished(job, ok: bool) -> None:
+        usage.count("download", site_of(job.url), ok, None if ok else job.error)
+
+    manager = JobManager(settings, download_fn or download_video, on_finish=download_finished)
     cleaner = CleanupThread(manager)
 
     @asynccontextmanager
@@ -67,11 +106,14 @@ def create_app(settings: Settings | None = None, *, resolver: Resolver | None = 
         yield
         cleaner.stop()
         manager.shutdown()
+        usage.shutdown()
 
     app = FastAPI(title="Reaction Studio download server", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.jobs = manager
     app.state.resolver = resolver
+    app.state.store = store
+    app.state.usage = usage
 
     def require_token(authorization: str | None = Header(default=None)) -> None:
         scheme, _, given = (authorization or "").partition(" ")
@@ -87,6 +129,21 @@ def create_app(settings: Settings | None = None, *, resolver: Resolver | None = 
     def health() -> dict:
         return {"ok": True, "yt_dlp": yt_dlp.version.__version__, "ffmpeg": have_ffmpeg(),
                 "js_runtime": js_runtime()}
+
+    # Public: a fresh install reads its switches before it has a token.
+    @public.get("/features")
+    def get_features() -> dict:
+        try:
+            stored = store.features()
+        except StoreError as err:
+            # The app keeps the switches it last saw rather than turning everything back on.
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(err)) from err
+        return {"features": feature_list.resolve(stored)}
+
+    @private.post("/events", status_code=status.HTTP_202_ACCEPTED)
+    def post_event(body: EventRequest) -> dict:
+        usage.count(body.kind, body.platform, body.ok, body.detail)
+        return {"ok": True}
 
     @private.post("/resolve")
     def resolve(body: ResolveRequest) -> dict:
@@ -134,11 +191,16 @@ def create_app(settings: Settings | None = None, *, resolver: Resolver | None = 
     # Social logins: the app posts by itself; these are the steps that need an app secret.
     social = settings.social
 
-    def social_call(fn, *args):
+    def social_call(fn, *args, counted: str | None = None):
         try:
-            return fn(social, *args)
+            result = fn(social, *args)
         except SocialError as err:
+            if counted:
+                usage.count("login", counted, False, str(err))
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(err)) from err
+        if counted:
+            usage.count("login", counted)
+        return result
 
     @private.get("/social/config")
     def social_config() -> dict:
@@ -146,11 +208,11 @@ def create_app(settings: Settings | None = None, *, resolver: Resolver | None = 
 
     @private.post("/social/meta/token")
     def meta_login(body: CodeRequest) -> dict:
-        return social_call(meta_token, body.code, body.redirect_uri)
+        return social_call(meta_token, body.code, body.redirect_uri, counted="meta")
 
     @private.post("/social/tiktok/token")
     def tiktok_login(body: CodeRequest) -> dict:
-        return social_call(tiktok_token, body.code, body.redirect_uri, body.code_verifier)
+        return social_call(tiktok_token, body.code, body.redirect_uri, body.code_verifier, counted="tiktok")
 
     @private.post("/social/tiktok/refresh")
     def tiktok_renew(body: RefreshRequest) -> dict:
@@ -182,4 +244,14 @@ def create_app(settings: Settings | None = None, *, resolver: Resolver | None = 
 
     app.include_router(public)
     app.include_router(private)
+
+    config = social.public_config()
+    facts = ServerFacts(
+        started=time.time(),
+        versions=lambda: {"yt_dlp": yt_dlp.version.__version__, "ffmpeg": have_ffmpeg(),
+                          "js_runtime": js_runtime()},
+        platforms={"Instagram & Facebook": config["meta"], "YouTube": config["youtube"], "X": config["x"],
+                   "TikTok": config["tiktok"]},
+    )
+    app.include_router(build_router(AdminAuth(settings.admin_password, settings.token), store, manager, facts))
     return app

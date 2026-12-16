@@ -19,6 +19,8 @@ log = logging.getLogger("reaction_studio.jobs")
 
 # (url, quality, job_dir, settings, report) -> final file path
 DownloadFn = Callable[[str, str, Path, Settings, Callable[..., None]], Path]
+# (job, succeeded) once a download has finished or failed
+FinishFn = Callable[["Job", bool], None]
 
 
 @dataclass
@@ -51,9 +53,11 @@ class Job:
 
 
 class JobManager:
-    def __init__(self, settings: Settings, download_fn: DownloadFn, max_workers: int = 2):
+    def __init__(self, settings: Settings, download_fn: DownloadFn, max_workers: int = 2,
+                 on_finish: FinishFn | None = None):
         self.settings = settings
         self.download_fn = download_fn
+        self.on_finish = on_finish
         self._jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
         self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="rs-dl")
@@ -128,6 +132,7 @@ class JobManager:
             size = path.stat().st_size
             self._update(job_id, status="done", progress=1.0, stage="Done", file=path, filesize=size)
             log.info("job %s done: %s (%d bytes)", job_id, path.name, size)
+            self._finished(job_id, True)
         except ResolveError as err:
             self._fail(job_id, str(err))
         except Exception as err:  # noqa: BLE001 - surface any failure to the app
@@ -139,3 +144,13 @@ class JobManager:
 
     def _fail(self, job_id: str, message: str) -> None:
         self._update(job_id, status="error", stage="Failed", error=message)
+        self._finished(job_id, False)
+
+    def _finished(self, job_id: str, ok: bool) -> None:
+        job = self.get(job_id)
+        if job is None or self.on_finish is None:
+            return
+        try:
+            self.on_finish(job, ok)
+        except Exception:  # noqa: BLE001 - counting must never break a download
+            log.exception("on_finish failed for job %s", job_id)

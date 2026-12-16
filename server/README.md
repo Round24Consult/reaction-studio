@@ -33,6 +33,8 @@ Requirements: Python 3.11+, `uv`, `ffmpeg`/`ffprobe` (Homebrew), and `deno` for 
 | `RS_TIKTOK_CLIENT_KEY`, `RS_TIKTOK_CLIENT_SECRET` | unset | TikTok app |
 | `RS_PUBLIC_URL` | `RENDER_EXTERNAL_URL` | The server's https address, for the login redirect `/oauth/callback` |
 | `RS_TIKTOK_SITE_VERIFICATION` | unset | TikTok URL-prefix verification codes (comma-separated): the server answers `/tiktok<code>.txt` |
+| `RS_ADMIN_PASSWORD` | unset | Turns on the admin dashboard at `/admin` (usage counts, the app's feature switches, files on the server) |
+| `RS_DATABASE_URL` | unset | Postgres address (for example a free [Neon](https://neon.tech) database) where the dashboard keeps switches and counts. Without it they go to SQLite in `RS_DATA_DIR`, which Render's free plan wipes on every restart |
 
 ## API (all `/v1` routes need `Authorization: Bearer <token>` except health)
 
@@ -45,6 +47,11 @@ Requirements: Python 3.11+, `uv`, `ffmpeg`/`ffprobe` (Homebrew), and `deno` for 
 - `GET /v1/downloads/{id}/file` -> the MP4 (409 until done)
 - `DELETE /v1/downloads/{id}` -> 204
 - `GET /v1/social/config` -> public ids of the platforms set up for posting, and the login redirect
+- `GET /v1/features` (no token) -> `{"features": {"source.download": true, ...}}`, every app feature
+  the dashboard can switch off (503 when the database doesn't answer, so the app keeps what it had)
+- `POST /v1/events {"kind": "export"|"post"|"source", "platform", "ok", "detail"}` -> 202, counted for
+  the dashboard
+- `GET /admin` -> the admin dashboard (password from `RS_ADMIN_PASSWORD`)
 - `POST /v1/social/meta/token {"code", "redirect_uri"}` -> long-lived Meta user token
 - `POST /v1/social/tiktok/token {"code", "redirect_uri"}`, `POST /v1/social/tiktok/refresh {"refresh_token"}`
 - `GET /oauth/callback?...` (no token) -> 302 to `rv24://oauth?...`, the platforms' login redirect into the app
