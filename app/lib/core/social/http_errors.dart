@@ -69,6 +69,19 @@ String? droppedReason(DioException e) {
   return null;
 }
 
+/// Whether a request got no reply because the connection failed, dropped or timed out, so the
+/// same request may go through on another try.
+bool connectionFailed(DioException e) {
+  if (e.response != null) return false;
+  return switch (e.type) {
+    DioExceptionType.connectionError ||
+    DioExceptionType.connectionTimeout ||
+    DioExceptionType.sendTimeout ||
+    DioExceptionType.receiveTimeout => true,
+    _ => droppedReason(e) != null,
+  };
+}
+
 /// What went wrong when a platform sent no readable error: the HTTP status, or the kind of
 /// network failure and its cause (for example a TLS or connection problem).
 String failureDetail(DioException e) {

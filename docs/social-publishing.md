@@ -131,6 +131,13 @@ reconnect for the missing numbers.
   connected before linking it. Link it, then connect again.
 - **"No Facebook Page found"**: create a Page, or make sure you chose it when Facebook asked which
   Pages the app may use.
+- **Facebook asks you to reconnect for a video over 90 seconds**: longer videos go through Meta's
+  resumable upload, which takes your Facebook login (kept since this change) and not the Page's.
+  Reconnect Instagram & Facebook once. That login lasts about 60 days; reconnect when Facebook says
+  it expired. Reels (vertical, 3-90 s) don't need it.
+- **X cuts the caption**: an account without X Premium gets 280, counted X's way: a link is 23
+  whatever its length, an emoji 2, and so are symbols such as • and …. The sheet shows the count
+  when X is ticked; a longer caption is cut after the last word that fits, never inside a link.
 - **TikTok says "In your TikTok inbox" but the video isn't on your profile**: it's a draft until you
   post it. Open the TikTok app on your phone, find the notification in **Inbox**, and finish the post
   there. The TikTok website doesn't show these drafts. If TikTok refuses the video, the app shows

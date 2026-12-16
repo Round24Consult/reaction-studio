@@ -21,6 +21,7 @@ import '../../core/providers.dart';
 import '../../core/social/social_client.dart';
 import '../../core/social/social_hub.dart';
 import '../../core/social/social_models.dart';
+import '../../core/social/x_client.dart';
 import '../../core/stats/stats_sync.dart';
 import '../common/format.dart';
 import '../settings/ai_services_section.dart';
@@ -352,6 +353,20 @@ class _PublishSheetState extends ConsumerState<PublishSheet> {
       ),
       if (_writtenBy != null)
         Text('$_writtenBy Check it before posting.', style: const TextStyle(fontSize: 12, color: Colors.white54)),
+      if (_selected.contains(SocialPlatform.x))
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _caption,
+          builder: (context, value, _) {
+            final used = XClient.length(value.text.trim());
+            const most = XClient.maxLength;
+            return Text(
+              used <= most
+                  ? 'X counts this as $used of $most.'
+                  : 'X counts this as $used of $most, so X gets it cut after the last word that fits.',
+              style: TextStyle(fontSize: 12, color: used <= most ? Colors.white54 : Colors.orangeAccent),
+            );
+          },
+        ),
       for (final platform in SocialPlatform.values.where(features.posts)) _platformTile(platform, facts, accounts),
       if (_selected.contains(SocialPlatform.youtube)) ...[
         const SizedBox(height: 8),

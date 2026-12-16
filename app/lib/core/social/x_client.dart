@@ -171,20 +171,37 @@ class XClient extends SocialClient {
       );
     }
     // 4. The post. Sent once only: if the connection drops after X made the post, sending it again
-    // would post twice.
-    final tweet = await http.post<Map<String, dynamic>>(
+    // would post twice. The one exception is X refusing the text as too long: then no post was
+    // made, and a shorter text is sent once.
+    Future<Response<Map<String, dynamic>>> post(String text) => http.post<Map<String, dynamic>>(
       '$api/tweets',
       data: {
-        'text': postText(request.caption),
+        'text': text,
         'media': {
           'media_ids': [mediaId],
         },
       },
       options: auth,
     );
+    final text = postText(request.caption);
+    Response<Map<String, dynamic>> tweet;
+    try {
+      tweet = await post(text);
+    } on DioException catch (e) {
+      final shorter = postText(request.caption, limit: shorterLimit);
+      if (!tooLong(e) || shorter == text) rethrow;
+      tweet = await post(shorter);
+    }
     final postId = '${tweet.data!['data']['id']}';
     return PublishOutcome(url: 'https://x.com/i/web/status/$postId', id: postId);
   });
+
+  /// Whether X refused a post because its text is too long for the account.
+  static bool tooLong(DioException e) {
+    final status = e.response?.statusCode;
+    final message = platformMessage(e.response?.data)?.toLowerCase() ?? '';
+    return (status == 400 || status == 403) && message.contains('longer than') && message.contains('characters');
+  }
 
   /// Sends one upload step, again when the connection drops or X has a passing fault.
   Future<T> _again<T>(Future<T> Function() send) async {
@@ -203,18 +220,105 @@ class XClient extends SocialClient {
   static bool failedForNow(DioException e) {
     final status = e.response?.statusCode;
     if (status != null) return status == 408 || status >= 500;
-    return switch (e.type) {
-      DioExceptionType.connectionError ||
-      DioExceptionType.connectionTimeout ||
-      DioExceptionType.sendTimeout ||
-      DioExceptionType.receiveTimeout => true,
-      _ => droppedReason(e) != null,
-    };
+    return connectionFailed(e);
   }
 
-  /// X's limit for accounts without Premium is 280 characters.
-  static String postText(String caption) {
+  /// The longest post, by X's count, for an account without Premium.
+  static const maxLength = 280;
+
+  /// The limit for the second try when X still finds the text too long.
+  static const shorterLimit = 200;
+
+  /// What a link counts as, whatever its length.
+  static const linkLength = 23;
+
+  /// [caption] as X post text: whole when it fits [limit] by X's count, otherwise cut after the
+  /// last word that fits, with "…". A link is kept whole or left out, never cut in the middle.
+  static String postText(String caption, {int limit = maxLength}) {
     final text = caption.trim();
-    return text.length > 280 ? '${text.substring(0, 279)}…' : text;
+    if (length(text) <= limit) return text;
+    const more = '…';
+    final room = limit - length(more);
+    final kept = StringBuffer();
+    var used = 0;
+    for (final part in RegExp(r'\S+|\s+').allMatches(text)) {
+      final weight = length(part[0]!);
+      if (used + weight > room) break;
+      kept.write(part[0]);
+      used += weight;
+    }
+    var cut = kept.toString();
+    if (cut.trim().isEmpty) {
+      // The first word alone is too long: cut it by characters.
+      final chars = StringBuffer();
+      for (final rune in text.runes) {
+        final next = '$chars${String.fromCharCode(rune)}';
+        if (length(next) > room) break;
+        chars.write(String.fromCharCode(rune));
+      }
+      cut = chars.toString();
+    }
+    return '${cut.replaceFirst(RegExp(r'[\s,;:.!?\-–—]+$'), '')}$more';
+  }
+
+  /// How long X counts [text] (its twitter-text rules): a link is 23 whatever its length; letters
+  /// and punctuation of Latin, Greek, Cyrillic, Hebrew, Arabic and other alphabets up to U+10FF,
+  /// and general punctuation such as ’ and —, are 1; everything else, including emoji, CJK, • and
+  /// …, is 2. An emoji made of several code points (skin tone, family, flag) counts 2 once.
+  /// Where this can't be sure it counts high, so a text it passes is never too long for X.
+  static int length(String text) {
+    var total = 0;
+    var from = 0;
+    for (final link in _link.allMatches(text)) {
+      total += _textLength(text.substring(from, link.start)) + linkLength;
+      from = link.end;
+    }
+    return total + _textLength(text.substring(from));
+  }
+
+  /// A web address, with or without http(s)://. Words such as "Node.js" are counted as links too,
+  /// which only counts high.
+  static final _link = RegExp(
+    r'(?:https?://)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?![a-z0-9-])(?::\d+)?'
+    r'''(?:[/?#]\S*[^\s.,!?;:)\]'"…])?''',
+    caseSensitive: false,
+  );
+
+  static bool _light(int c) =>
+      c <= 0x10FF || (c >= 0x2000 && c <= 0x200D) || (c >= 0x2010 && c <= 0x201F) || (c >= 0x2032 && c <= 0x2037);
+
+  static int _textLength(String text) {
+    var total = 0;
+    int? previous;
+    var joined = false;
+    var flagOpen = false;
+    for (final c in text.runes) {
+      final afterEmoji = previous != null && !_light(previous);
+      int weight;
+      if (joined) {
+        // The part after a zero-width joiner belongs to the emoji before it.
+        weight = 0;
+        joined = false;
+      } else if (c == 0x200D && afterEmoji) {
+        weight = 0;
+        joined = true;
+      } else if ((c == 0xFE0F || c == 0xFE0E) && afterEmoji) {
+        weight = 0; // emoji or text style of the emoji before it
+      } else if (c == 0x20E3 && (previous == 0xFE0F || previous == 0xFE0E)) {
+        weight = 0; // keycap: 1️⃣ counts 2 from its first two parts
+      } else if (c >= 0x1F3FB && c <= 0x1F3FF && afterEmoji) {
+        weight = 0; // skin tone
+      } else if (c >= 0xE0020 && c <= 0xE007F && afterEmoji) {
+        weight = 0; // the tags of a flag such as England's
+      } else if (c >= 0x1F1E6 && c <= 0x1F1FF && flagOpen) {
+        weight = 0; // the second letter of a country flag
+      } else {
+        weight = _light(c) ? 1 : 2;
+      }
+      flagOpen = c >= 0x1F1E6 && c <= 0x1F1FF && !flagOpen;
+      total += weight;
+      previous = c;
+    }
+    return total;
   }
 }
