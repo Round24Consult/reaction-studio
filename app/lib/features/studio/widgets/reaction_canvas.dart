@@ -9,6 +9,10 @@ import '../../../core/models/layout_spec.dart';
 typedef SourcePaneBuilder = Widget Function(BuildContext context, bool fill);
 typedef CameraPaneBuilder = Widget Function(BuildContext context, bool fill, bool mirror);
 
+/// A pinch or drag inside the source window: the gesture, the window's size and whether the
+/// picture fills it.
+typedef SourceScaleUpdate = void Function(ScaleUpdateDetails details, Size window, bool fill);
+
 /// The output frame at its export shape, with both windows placed by [computePanes].
 /// When [editable], the split divider can be dragged and the bubble dragged and pinched.
 class ReactionCanvas extends StatefulWidget {
@@ -21,6 +25,9 @@ class ReactionCanvas extends StatefulWidget {
     required this.cameraBuilder,
     this.onSpecChanged,
     this.onSourceTap,
+    this.onSourceScaleStart,
+    this.onSourceScaleUpdate,
+    this.onSourceScaleEnd,
     this.sourceOverlay,
     this.editable = true,
     this.background = Colors.black,
@@ -34,6 +41,11 @@ class ReactionCanvas extends StatefulWidget {
   final CameraPaneBuilder cameraBuilder;
   final ValueChanged<LayoutSpec>? onSpecChanged;
   final VoidCallback? onSourceTap;
+
+  /// Pinching and dragging inside the source window (not when it is the bubble, which moves).
+  final GestureScaleStartCallback? onSourceScaleStart;
+  final SourceScaleUpdate? onSourceScaleUpdate;
+  final VoidCallback? onSourceScaleEnd;
 
   /// Drawn on top of the source window (e.g. its side buttons).
   final Widget? sourceOverlay;
@@ -151,6 +163,15 @@ class _ReactionCanvasState extends State<ReactionCanvas> {
           ),
           child: content,
         ),
+      );
+    } else if (isSource && widget.onSourceScaleUpdate != null) {
+      content = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onSourceTap,
+        onScaleStart: widget.onSourceScaleStart,
+        onScaleUpdate: (d) => widget.onSourceScaleUpdate!(d, rect.size, pane.fill),
+        onScaleEnd: (_) => widget.onSourceScaleEnd?.call(),
+        child: content,
       );
     } else if (isSource && widget.onSourceTap != null) {
       content = GestureDetector(

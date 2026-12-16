@@ -326,6 +326,34 @@ def main():
         expect_colors("after the cut: take 5+ is zoomed on the left (cyan)", out, 1.5, 640, 360,
                       [((0.1, 0.5), "cyan"), ((0.9, 0.5), "cyan")])
 
+        print("zoom in a fitted window grows the picture into the bands")
+        # 16:9 source in a 9:16 window over cyan: fitted it is a 0.32-high band in the middle.
+        out = export(d, "fitzoom", sourcePath=src, cameraPath=cam, width=360, height=640,
+                     panes=[pane("source", 0, 0, 1, 1, fill=False)],
+                     segments=[{"camStart": 0, "camEnd": 6, "sourceStart": 0, "freeze": False}],
+                     background={"red": 0, "green": 1, "blue": 1, "blur": False},
+                     sourceZoom=[{"t": 0, "scale": 2, "cx": 0.25, "cy": 0.5}])
+        expect_colors("2x on the red half, twice as tall, bands still above and below", out, 0.5, 360, 640,
+                      [((0.1, 0.5), "red"), ((0.9, 0.5), "red"), ((0.5, 0.25), "red"), ((0.5, 0.05), "cyan")])
+        out = export(d, "fitzoomcover", sourcePath=src, cameraPath=cam, width=360, height=640,
+                     panes=[pane("source", 0, 0, 1, 1, fill=False)],
+                     segments=[{"camStart": 0, "camEnd": 6, "sourceStart": 0, "freeze": False}],
+                     background={"red": 0, "green": 1, "blue": 1, "blur": False},
+                     sourceZoom=[{"t": 0, "scale": 4, "cx": 0.25, "cy": 0.5}])
+        expect_colors("4x covers the whole window", out, 0.5, 360, 640,
+                      [((0.5, 0.02), "red"), ((0.5, 0.98), "red"), ((0.02, 0.5), "red")])
+
+        print("a filled window can be moved along the cropped side without zooming")
+        out = export(d, "fillpan", sourcePath=src, cameraPath=cam, width=360, height=640,
+                     panes=[pane("source", 0, 0, 1, 1)],
+                     segments=[{"camStart": 0, "camEnd": 6, "sourceStart": 0, "freeze": False}],
+                     sourceZoom=[{"t": 0, "scale": 1, "cx": 0.1, "cy": 0.5}])
+        expect_colors("moved to the left edge: only red", out, 0.5, 360, 640, [((0.1, 0.5), "red"), ((0.9, 0.5), "red")])
+        out = export(d, "fillcentre", sourcePath=src, cameraPath=cam, width=360, height=640,
+                     panes=[pane("source", 0, 0, 1, 1)],
+                     segments=[{"camStart": 0, "camEnd": 6, "sourceStart": 0, "freeze": False}])
+        expect_colors("not moved: the middle, red then blue", out, 0.5, 360, 640, [((0.1, 0.5), "red"), ((0.9, 0.5), "blue")])
+
         print("background colour with inset windows, and fit over the colour")
         out = export(d, "bgcolor", sourcePath=src, cameraPath=cam, width=360, height=640,
                      panes=[pane("source", 0.05, 0.05, 0.9, 0.4, radius=0.03),
