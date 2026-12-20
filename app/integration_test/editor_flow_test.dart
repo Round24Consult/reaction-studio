@@ -50,7 +50,7 @@ Future<void> pumpUntil(
 
 /// Scrolls the tool bar to [label] and taps it.
 Future<void> tapTool(WidgetTester tester, String label) async {
-  final tool = find.text(label);
+  final tool = find.descendant(of: find.byType(ToolBar), matching: find.text(label));
   final bar = find.descendant(of: find.byType(ToolBar), matching: find.byType(Scrollable));
   // Back to the start of the tool bar, then forward to the tool.
   await tester.drag(bar, const Offset(3000, 0));
@@ -367,17 +367,14 @@ void main() {
 
     // Cover: this frame, drawn by the export engine.
     await tapTool(tester, 'Cover');
-    await tester.ensureVisible(find.text('Use this frame'));
-    await tester.tap(find.text('Use this frame'));
     await pumpUntil(
       tester,
-      () => find.descendant(of: find.byType(ToolPanel), matching: find.byType(Image)).evaluate().isNotEmpty,
+      () => find.byKey(const Key('cover-preview')).evaluate().isNotEmpty,
       reason: 'cover preview drawn',
     );
-    await pause(tester, 1500); // saved after a short delay; screenshot: the cover
-    expect((await saved()).edit.cover, isNotNull);
-    await tester.tap(find.byTooltip('Done'));
-    await pause(tester, 300);
+    await tester.tap(find.text('Save'));
+    await pause(tester, 1500);
+    expect((await saved()).edit.cover?.previewFile, isNotNull);
 
     // Auto enhance looks at the frame and sets the light.
     await tapTool(tester, 'Adjust');

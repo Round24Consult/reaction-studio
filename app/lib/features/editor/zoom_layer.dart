@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/layout_math.dart';
 import '../../core/models/layout_spec.dart';
 import '../../core/models/take_edit.dart';
+import '../../core/zoom_math.dart';
 
 /// Drawn over the preview in the Zoom tool: pinch and drag the chosen picture inside its
 /// window. The other windows are dimmed.
@@ -78,22 +79,16 @@ class _ZoomLayerState extends State<ZoomLayer> {
         _focalStart = d.focalPoint;
       },
       onScaleUpdate: (d) {
-        final scale = (_start.scale * d.scale).clamp(1.0, ZoomValue.maxScale).toDouble();
-        final visible = visibleFraction(
-          scale: scale,
-          pictureAspect: widget.pictureAspect,
-          windowAspect: paneW / math.max(1, paneH),
-          fill: pane.fill,
-        );
-        final delta = d.focalPoint - _focalStart;
-        // Dragging right moves the picture right, so the centre moves left (mirrored: right).
-        final dir = pane.mirror ? 1.0 : -1.0;
         widget.onChanged(
-          ZoomValue(
-            scale: scale,
-            cx: _start.cx + dir * delta.dx / math.max(1, paneW) * visible.$1,
-            cy: _start.cy - delta.dy / math.max(1, paneH) * visible.$2,
-          ).clamped(),
+          gestureZoom(
+            _start,
+            scale: d.scale,
+            delta: d.focalPoint - _focalStart,
+            window: Size(paneW, paneH),
+            pictureAspect: widget.pictureAspect,
+            fill: pane.fill,
+            mirror: pane.mirror,
+          ),
         );
       },
       child: DecoratedBox(
@@ -107,10 +102,7 @@ class _ZoomLayerState extends State<ZoomLayer> {
           child: Container(
             margin: const EdgeInsets.all(6),
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            decoration: BoxDecoration(
-              color: Colors.black54,
-              borderRadius: BorderRadius.circular(8),
-            ),
+            decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
             child: Text(
               '${widget.value.scale.toStringAsFixed(1)}x',
               style: const TextStyle(fontSize: 11, color: Colors.white),
@@ -120,20 +112,4 @@ class _ZoomLayerState extends State<ZoomLayer> {
       ),
     );
   }
-}
-
-/// Share of the picture's width and height a window shows at [scale]: fitted windows show
-/// the whole magnified part, filled windows crop it to their own shape.
-(double, double) visibleFraction({
-  required double scale,
-  required double pictureAspect,
-  required double windowAspect,
-  required bool fill,
-}) {
-  final s = math.max(1.0, scale);
-  if (!fill || pictureAspect <= 0 || windowAspect <= 0) return (1 / s, 1 / s);
-  return (
-    math.min(1.0, windowAspect / pictureAspect) / s,
-    math.min(1.0, pictureAspect / windowAspect) / s,
-  );
 }

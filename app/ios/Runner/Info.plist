@@ -24,14 +24,19 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>screen-capture</string>
+		<string>audio</string>
+	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Reaction Studio records you on camera while you react to a video.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Reaction Studio records your voice with your reaction.</string>
+	<string>Reaction Studio records your voice for reactions, voice-overs and narrated screen tutorials.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Reaction Studio turns what you say into captions using only the recognition built into this iPhone; your voice isn't sent anywhere.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Pick a video from Photos to react to.</string>
+	<string>Pick a video to edit or a photo or video to react to.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Save your finished reactions and downloaded videos to Photos.</string>
 	<key>NSLocalNetworkUsageDescription</key>

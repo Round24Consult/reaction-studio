@@ -7,7 +7,7 @@ import SoundAnalysis
 public struct TakeMoment {
   public let start: Double
   public let end: Double
-  /// "laughter" or "excitement".
+  /// "laughter", "excitement", or (during review) "speech", "singing" or "music".
   public let kind: String
   public let confidence: Double
 }
@@ -18,6 +18,8 @@ public struct TakeAnalysis {
   /// Loudness (RMS, 0...1) every `step` seconds from the start.
   public let loudness: [Double]
   public let moments: [TakeMoment]
+  public var correlation: Double?
+  public var classified = true
 }
 
 public enum TakeAnalyzer {
@@ -40,6 +42,50 @@ public enum TakeAnalyzer {
     return TakeAnalysis(step: step, loudness: loud, moments: moments)
   }
 
+  /// The review already rendered audio-only files, with identical edit timing.
+  public static func inspect(url: URL, reference: URL?) async throws -> TakeAnalysis {
+    let loud = try loudness(url, step: 0.25)
+    let labels = try? classify(url, review: true)
+    return TakeAnalysis(step: 0.25, loudness: loud, moments: labels ?? [],
+                        correlation: reference.flatMap { try? correlation(url, $0) }, classified: labels != nil)
+  }
+
+  /// Pearson correlation on simultaneous mono frames. Never treat silence or a
+  /// mismatched sample clock as a perfect match. Memory stays constant for long takes.
+  static func correlation(_ lhs: URL, _ rhs: URL) throws -> Double? {
+    let a = try AVAudioFile(forReading: lhs)
+    let b = try AVAudioFile(forReading: rhs)
+    let size: AVAudioFrameCount = 8192
+    guard a.processingFormat.sampleRate == b.processingFormat.sampleRate,
+          let x = AVAudioPCMBuffer(pcmFormat: a.processingFormat, frameCapacity: size),
+          let y = AVAudioPCMBuffer(pcmFormat: b.processingFormat, frameCapacity: size) else { return nil }
+    let nx = Int(x.format.channelCount), ny = Int(y.format.channelCount)
+    var n = 0.0, sx = 0.0, sy = 0.0, xx = 0.0, yy = 0.0, xy = 0.0
+    while a.framePosition < a.length && b.framePosition < b.length {
+      try a.read(into: x, frameCount: size)
+      try b.read(into: y, frameCount: size)
+      let count = Int(min(x.frameLength, y.frameLength))
+      guard count > 0, let l = x.floatChannelData, let r = y.floatChannelData else { break }
+      for i in 0..<count {
+        var u = 0.0, v = 0.0
+        for c in 0..<nx { u += Double(l[c][i]) }
+        for c in 0..<ny { v += Double(r[c][i]) }
+        u /= Double(nx)
+        v /= Double(ny)
+        sx += u
+        sy += v
+        xx += u*u
+        yy += v*v
+        xy += u*v
+      }
+      n += Double(count)
+    }
+    guard n > 0 else { return nil }
+    let vx = xx - sx*sx/n, vy = yy - sy*sy/n
+    guard vx > n*1e-10, vy > n*1e-10 else { return nil }
+    return max(-1, min(1, (xy - sx*sy/n) / (vx*vy).squareRoot()))
+  }
+
   static func loudness(_ url: URL, step: Double) throws -> [Double] {
     let file = try AVAudioFile(forReading: url)
     let format = file.processingFormat
@@ -60,28 +106,37 @@ public enum TakeAnalyzer {
     return out
   }
 
-  static func classify(_ url: URL) throws -> [TakeMoment] {
+  static func classify(_ url: URL, review: Bool = false) throws -> [TakeMoment] {
     let analyzer = try SNAudioFileAnalyzer(url: url)
     let request = try SNClassifySoundRequest(classifierIdentifier: .version1)
     request.windowDuration = CMTime(seconds: 1.5, preferredTimescale: 48_000)
     request.overlapFactor = 0.5
     let observer = MomentObserver()
+    observer.review = review
     try analyzer.add(request, withObserver: observer)
     analyzer.analyze()
+    if review && !observer.received { throw AudioToolError.failed("Sound classification unavailable.") }
     return observer.moments
   }
 }
 
 final class MomentObserver: NSObject, SNResultsObserving {
+  var review = false
+  var received = false
   private(set) var moments: [TakeMoment] = []
 
   func request(_ request: SNRequest, didProduce result: SNResult) {
     guard let result = result as? SNClassificationResult else { return }
+    received = true
     let start = result.timeRange.start.seconds
     let end = CMTimeRangeGetEnd(result.timeRange).seconds
     var laugh = 0.0
     var excite = 0.0
     for c in result.classifications {
+      if review && c.confidence >= 0.35 && ["speech", "music", "singing", "choir_singing", "whistling"].contains(c.identifier) {
+        let kind = c.identifier == "choir_singing" ? "singing" : c.identifier
+        moments.append(TakeMoment(start: start, end: end, kind: kind, confidence: c.confidence))
+      }
       if TakeAnalyzer.laughter.contains(c.identifier) { laugh = max(laugh, c.confidence) }
       if TakeAnalyzer.excitement.contains(c.identifier) { excite = max(excite, c.confidence) }
     }

@@ -13,6 +13,11 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    #if compiler(>=6.4) && canImport(ScreenCaptureKit)
+    if #available(iOS 27.0, *), let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PhoneRecorder") {
+      PhoneRecorder.shared.register(with: registrar.messenger())
+    }
+    #endif
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "DeviceEngine") {
       DeviceEngine.shared.register(with: registrar.messenger())
     }

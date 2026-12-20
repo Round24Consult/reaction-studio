@@ -127,6 +127,34 @@ class FalClient {
     await _download(url, outPath);
   }
 
+  /// Return vocals first, then the three backing tracks. Only the extracted
+  /// source audio leaves the device. Bound the in-memory data URI on mobile.
+  Future<List<String>> separateSource(String key, {required String audio, required Directory output}) async {
+    final file = File(audio);
+    if (await file.length() > 8 * 1024 * 1024) {
+      throw AiException('The source audio is over 8 MB. Use a shorter source for separation.');
+    }
+    const names = ['vocals', 'drums', 'bass', 'other'];
+    final result = await run(key, 'fal-ai/demucs', {
+      'audio_url': 'data:audio/mp4;base64,${base64Encode(await file.readAsBytes())}',
+      'model': 'htdemucs',
+      'stems': names,
+      'output_format': 'wav',
+    }, timeout: const Duration(minutes: 10));
+    final files = <String>[];
+    for (final name in names) {
+      final item = result[name];
+      final url = item is Map ? item['url'] : null;
+      if (url is! String || Uri.tryParse(url)?.scheme != 'https') {
+        throw AiException('fal.ai did not return the full set of separated tracks.');
+      }
+      final destination = '${output.path}/$name.wav';
+      await _download(url, destination);
+      files.add(destination);
+    }
+    return files;
+  }
+
   // MARK: The queue
 
   /// Submits [input] to [model], waits for it and returns the result.

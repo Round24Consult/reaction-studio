@@ -189,6 +189,8 @@ void main() {
     expect(serverCalls.single, contains('the-code'));
     expect(account.name, 'My Page · @me');
     expect(account.str('pageToken'), 'page-token');
+    expect(account.str('userToken'), 'long-user');
+    expect(account.str('appId'), '111');
     expect(account.covers(SocialPlatform.instagram), isTrue);
     expect(platforms.sent.single.uri.queryParameters['access_token'], 'long-user');
   });
@@ -495,7 +497,7 @@ void main() {
     expect(outcome.url, 'https://x.com/i/web/status/t1');
     expect(outcome.id, 't1');
     expect(platforms.sent.where((s) => s.uri.path.endsWith('/append')).length, 3);
-    expect(XClient.postText('a' * 300).length, 280);
+    expect(XClient.length(XClient.postText('a' * 300)), 280);
   });
 
   group('X when the connection drops', () {
@@ -897,6 +899,226 @@ void main() {
     final after = pings;
     await Future<void>.delayed(const Duration(milliseconds: 80));
     expect(pings, after, reason: 'pinging stops when the login is done');
+  });
+
+  group('a Facebook video longer than a Reel', () {
+    const account = SocialAccount(
+      service: SocialService.meta,
+      name: 'p',
+      data: {'pageId': 'p1', 'pageToken': 'pt', 'userToken': 'ut', 'appId': '111'},
+    );
+
+    Future<PublishOutcome> post(FakePlatforms platforms, String path, int bytes, {SocialAccount who = account}) =>
+        MetaClient(
+          http: Dio()..httpClientAdapter = platforms,
+          webAuth: FakeWebAuth(),
+          server: fakeServer([]),
+          retryPause: Duration.zero,
+        ).publish(
+          SocialPlatform.facebook,
+          who,
+          PublishRequest(
+            path: path,
+            facts: VideoFacts(width: 1080, height: 1920, durationSec: 111, bytes: bytes),
+            caption: 'Long one',
+          ),
+          (_) {},
+        );
+
+    test('goes through an upload session, then becomes a Page video', () async {
+      final (path, bytes) = await videoFile(5000);
+      Map<dynamic, dynamic>? published;
+      final platforms = FakePlatforms([
+        ('POST', '/111/uploads', (o) => json(200, {'id': 'upload:abc?sig=s1'})),
+        ('POST', 'upload:abc', (o) => json(200, {'h': 'handle-1'})),
+        (
+          'POST',
+          '/p1/videos',
+          (o) {
+            published = o.data as Map;
+            return json(200, {'id': 'v9'});
+          },
+        ),
+      ]);
+      final outcome = await post(platforms, path, bytes);
+      expect(outcome.url, 'https://www.facebook.com/p1/videos/v9');
+      expect(outcome.id, 'v9');
+      final session = platforms.sent.first;
+      expect(session.uri.queryParameters, containsPair('file_length', '$bytes'));
+      expect(session.uri.queryParameters, containsPair('access_token', 'ut'));
+      final upload = platforms.sent[1];
+      expect(upload.uri.host, 'graph.facebook.com');
+      expect(upload.uri.queryParameters['sig'], 's1');
+      expect(upload.headers['Authorization'], 'OAuth ut');
+      expect(upload.headers['file_offset'], '0');
+      expect(upload.bytes, bytes);
+      expect(published, containsPair('fbuploader_video_file_chunk', 'handle-1'));
+      expect(published, containsPair('access_token', 'pt'));
+      expect(published, containsPair('description', 'Long one'));
+      expect(platforms.sent.any((s) => s.uri.host == 'graph-video.facebook.com'), isFalse);
+    });
+
+    test('when the connection drops, it asks how much arrived and sends the rest', () async {
+      final (path, bytes) = await videoFile(5000);
+      var tries = 0;
+      final platforms = FakePlatforms([
+        ('POST', '/111/uploads', (o) => json(200, {'id': 'upload:abc'})),
+        ('GET', 'upload:abc', (o) => json(200, {'id': 'upload:abc', 'file_offset': 4000})),
+        (
+          'POST',
+          'upload:abc',
+          (o) => ++tries == 1 ? throw const SocketException('Connection reset by peer') : json(200, {'h': 'handle-1'}),
+        ),
+        ('POST', '/p1/videos', (o) => json(200, {'id': 'v9'})),
+      ]);
+      final outcome = await post(platforms, path, bytes);
+      expect(outcome.id, 'v9');
+      final uploads = platforms.sent.where((s) => s.method == 'POST' && s.uri.path.contains('upload:')).toList();
+      expect(uploads, hasLength(2));
+      expect(uploads.last.headers['file_offset'], '4000');
+      expect(uploads.last.bytes, bytes - 4000);
+    });
+
+    test('a login from before this change is asked to reconnect, and nothing is sent', () async {
+      final (path, bytes) = await videoFile(1000);
+      final platforms = FakePlatforms([]);
+      await expectLater(
+        post(
+          platforms,
+          path,
+          bytes,
+          who: const SocialAccount(service: SocialService.meta, name: 'p', data: {'pageId': 'p1', 'pageToken': 'pt'}),
+        ),
+        throwsA(
+          isA<SocialException>()
+              .having((e) => e.needsReconnect, 'needsReconnect', isTrue)
+              .having((e) => e.message, 'message', contains('reconnect Instagram & Facebook')),
+        ),
+      );
+      expect(platforms.sent, isEmpty);
+    });
+
+    test('the app id is added to a login that lacks it', () async {
+      final client = MetaClient(http: Dio(), webAuth: FakeWebAuth(), server: fakeServer([]));
+      const old = SocialAccount(service: SocialService.meta, name: 'p', data: {'pageId': 'p1', 'pageToken': 'pt'});
+      expect((await client.fresh(old, config)).str('appId'), '111');
+      expect(identical(await client.fresh(account, config), account), isTrue);
+    });
+  });
+
+  group("X's count", () {
+    test('links are 23, emoji 2 however they are built, other alphabets mostly 1', () {
+      expect(XClient.length('hello'), 5);
+      expect(XClient.length('https://example.com/a/very/long/path/that/goes/on/and/on'), 23);
+      expect(XClient.length('see github.com.'), 4 + 23 + 1);
+      expect(XClient.length('x.com'), 23);
+      expect(XClient.length('Node.mp4 v2.0 e.g.'), 'Node.mp4 v2.0 e.g.'.length);
+      expect(XClient.length('😀'), 2);
+      expect(XClient.length('👍🏽'), 2);
+      expect(XClient.length('👨‍👩‍👧'), 2);
+      expect(XClient.length('🇳🇬🇬🇧'), 4);
+      expect(XClient.length('❤️'), 2);
+      expect(XClient.length('café — it’s'), 11);
+      expect(XClient.length('…•'), 4);
+      expect(XClient.length('日本'), 4);
+      expect(XClient.length('a\nb'), 3);
+    });
+
+    test('a caption that fits is left alone', () {
+      final caption = 'a' * 280;
+      expect(XClient.postText(' $caption \n'), caption);
+    });
+
+    test('a long caption is cut after a word, never inside a link, and fits', () {
+      final words = '${'word ' * 60}#tag https://example.com/page';
+      final cut = XClient.postText(words);
+      expect(XClient.length(cut), lessThanOrEqualTo(280));
+      expect(cut, endsWith('word…'));
+      final linkAtEdge = '${'a ' * 130}https://example.com/abcdef more';
+      final cut2 = XClient.postText(linkAtEdge);
+      expect(cut2, isNot(contains('http')));
+      expect(cut2, endsWith('a…'));
+      final emoji = XClient.postText('😀' * 150);
+      expect(XClient.length(emoji), 280);
+      expect(emoji, endsWith('😀…'));
+    });
+  });
+
+  group('X refusing the text as too long', () {
+    List<(String, String, Reply)> routes(Reply post) => [
+      (
+        'POST',
+        'media/upload/initialize',
+        (o) => json(200, {
+          'data': {'id': 'mx'},
+        }),
+      ),
+      ('POST', 'media/upload/mx/append', (o) => json(204, {})),
+      (
+        'POST',
+        'media/upload/mx/finalize',
+        (o) => json(200, {
+          'data': {'id': 'mx'},
+        }),
+      ),
+      ('POST', '/2/tweets', post),
+    ];
+
+    Future<PublishOutcome> post(FakePlatforms platforms, String caption) async {
+      final (path, bytes) = await videoFile(100);
+      return XClient(
+        http: Dio()..httpClientAdapter = platforms,
+        webAuth: FakeWebAuth(),
+        server: fakeServer([]),
+        pollEvery: Duration.zero,
+        retryPause: Duration.zero,
+      ).publish(
+        SocialPlatform.x,
+        const SocialAccount(service: SocialService.x, name: '@me', data: {'accessToken': 'xa'}),
+        PublishRequest(
+          path: path,
+          facts: VideoFacts(width: 1080, height: 1920, durationSec: 30, bytes: bytes),
+          caption: caption,
+        ),
+        (_) {},
+      );
+    }
+
+    ResponseBody refusal(String detail) => json(403, {'title': 'Forbidden', 'detail': detail, 'status': 403});
+
+    test('sends a shorter text once, and it posts', () async {
+      final texts = <String>[];
+      final platforms = FakePlatforms(
+        routes((o) {
+          texts.add((o.data as Map)['text'] as String);
+          return texts.length == 1
+              ? refusal('This account cannot create Posts longer than 280 characters. Shorten the text.')
+              : json(201, {
+                  'data': {'id': 't2'},
+                });
+        }),
+      );
+      final outcome = await post(platforms, 'word ' * 55);
+      expect(outcome.id, 't2');
+      expect(texts, hasLength(2));
+      expect(XClient.length(texts.last), lessThanOrEqualTo(XClient.shorterLimit));
+      expect(texts.last.length, lessThan(texts.first.length));
+    });
+
+    test('any other refusal is not sent again', () async {
+      var posts = 0;
+      final platforms = FakePlatforms(
+        routes((o) {
+          posts++;
+          return refusal('You are not allowed to create a Tweet with duplicate content.');
+        }),
+      );
+      await expectLater(
+        post(platforms, 'word ' * 55),
+        throwsA(isA<SocialException>().having((e) => e.message, 'message', contains('duplicate content'))),
+      );
+      expect(posts, 1);
+    });
   });
 }
 

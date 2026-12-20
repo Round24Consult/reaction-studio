@@ -17,9 +17,11 @@ import '../../core/models/export_preset.dart';
 import '../../core/models/layout_spec.dart';
 import '../../core/models/reaction_project.dart';
 import '../../core/models/source_item.dart';
+import '../../core/models/take_edit.dart';
 import '../../core/providers.dart';
 import '../../core/services/settings_store.dart';
 import '../../core/timeline.dart';
+import '../../core/zoom_math.dart';
 import '../common/aspect_selector.dart';
 import '../common/fit_fill_view.dart';
 import '../common/format.dart';
@@ -27,6 +29,7 @@ import '../common/layout_picker.dart';
 import 'recording_controller.dart';
 import 'teleprompter.dart';
 import 'widgets/reaction_canvas.dart';
+import 'zoom_recorder.dart';
 
 class StudioScreen extends ConsumerStatefulWidget {
   const StudioScreen({super.key, required this.sourceId});
@@ -48,6 +51,14 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
   late AspectPreset _aspect;
   late LayoutSpec _spec;
   bool _monitorMuted = false;
+
+  // The source picture's zoom now, and over the take.
+  ZoomValue _sourceZoom = ZoomValue.none;
+  final _takeZoom = TakeZoomRecorder();
+  ZoomValue _gestureZoom = ZoomValue.none;
+  Offset _gestureFocal = Offset.zero;
+  double? _gestureTake;
+  RecState _lastRecState = RecState.idle;
   bool _headphones = true;
   bool _flipping = false;
   String? _error;
@@ -91,6 +102,10 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
         final found = library.source(widget.sourceId);
         if (found == null) throw StateError('That video or photo is no longer in your library.');
         source = found;
+        if (source.isPhoneRecording) {
+          _aspect = AspectPreset.closest(source.aspect);
+          _spec = const LayoutSpec(type: LayoutType.pip, swap: true, pipX: 0.68, pipWidth: 0.28);
+        }
       }
       final paths = ref.read(appPathsProvider);
       // A photo or a screen needs no player.
@@ -239,6 +254,7 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
       return FitFillView(
         contentSize: Size(width.toDouble(), height.toDouble()),
         fill: fill,
+        zoom: _sourceZoom,
         builder: (_) => Texture(textureId: id),
       );
     }
@@ -282,7 +298,53 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
   }
 
   void _onRec() {
+    final state = _rec?.state;
+    if (state == RecState.recording && (_lastRecState == RecState.idle || _lastRecState == RecState.countdown)) {
+      // The take begins: it starts at the zoom shown now.
+      _takeZoom.begin(_sourceZoom);
+    }
+    if (state != null) _lastRecState = state;
     if (mounted) setState(() {});
+  }
+
+  bool get _taking => _rec?.state == RecState.recording || _rec?.state == RecState.paused;
+
+  double get _takeTime => (_rec?.elapsed.inMicroseconds ?? 0) / 1e6;
+
+  void _zoomStart(ScaleStartDetails d) {
+    _gestureZoom = _sourceZoom;
+    _gestureFocal = d.focalPoint;
+    _gestureTake = _taking ? _takeTime : null;
+  }
+
+  void _zoomUpdate(ScaleUpdateDetails d, Size window, bool fill, double pictureAspect) {
+    setState(
+      () => _sourceZoom = gestureZoom(
+        _gestureZoom,
+        scale: d.scale,
+        delta: d.focalPoint - _gestureFocal,
+        window: window,
+        pictureAspect: pictureAspect,
+        fill: fill,
+      ),
+    );
+  }
+
+  void _zoomEnd() => _zoomMoved(_gestureZoom, _sourceZoom, from: _gestureTake);
+
+  void _resetZoom() {
+    final before = _sourceZoom;
+    setState(() => _sourceZoom = ZoomValue.none);
+    _zoomMoved(before, ZoomValue.none, from: _taking ? _takeTime : null);
+  }
+
+  /// Keeps a change of the source's zoom: before the take, where it starts; during it, a move.
+  void _zoomMoved(ZoomValue before, ZoomValue after, {double? from}) {
+    if (_taking) {
+      _takeZoom.move(before, after, from: from, now: _takeTime);
+    } else {
+      _takeZoom.setStart(after);
+    }
   }
 
   @override
@@ -398,6 +460,13 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
         layouts: {_aspect: _spec},
         thumbFile: thumb,
         sourceIsImage: source.isImage,
+        sourceVolume: source.isLyrics ? 0 : 0.8,
+        edit: TakeEdit(
+          sourceZoom: _takeZoom.track(
+            shift: (info.durationSec - result.stopwatchSec).clamp(-1.0, 1.0).toDouble(),
+            fileSec: info.durationSec,
+          ),
+        ),
       );
       await ref.read(libraryProvider.notifier).upsertProject(project);
       rec.reset();
@@ -505,18 +574,23 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
                     sourceAspect: source.aspect,
                     onSpecChanged: (s) => setState(() => _spec = s),
                     onSourceTap: rec.toggleSource,
+                    onSourceScaleStart: _zoomStart,
+                    onSourceScaleUpdate: (d, window, fill) => _zoomUpdate(d, window, fill, source.aspect),
+                    onSourceScaleEnd: _zoomEnd,
                     sourceBuilder: (context, fill) => _screenMode
                         ? _screenView(fill)
                         : player == null
                         ? FitFillView(
                             contentSize: Size(source.width.toDouble(), source.height.toDouble()),
                             fill: fill,
+                            zoom: _sourceZoom,
                             builder: (_) =>
                                 Image.file(File(paths.abs(source.file)), fit: BoxFit.fill),
                           )
                         : FitFillView(
                             contentSize: player.value.size,
                             fill: fill,
+                            zoom: _sourceZoom,
                             builder: (_) => VideoPlayer(player),
                           ),
                     cameraBuilder: (context, fill, mirror) => _cameraView(camera, fill, mirror),
@@ -549,7 +623,7 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
         if (player != null)
           _SourceScrubber(player: player, onSeek: rec.seekSource, onToggle: rec.toggleSource),
         if (_screenMode) _ScreenStatusLine(status: _mirrorStatus),
-        if (!_headphones && !recording && player != null)
+        if (!_headphones && !recording && player != null && !source.isLyrics)
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 2, 16, 4),
             child: Row(
@@ -612,7 +686,7 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (player != null)
+            if (player != null && _source?.isLyrics != true)
               button(
                 _monitorMuted ? Icons.volume_off : Icons.volume_up,
                 _monitorMuted ? 'Unmute video' : 'Mute video while recording',
@@ -621,6 +695,7 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
                   player.setVolume(_monitorMuted ? 0 : 1);
                 },
               ),
+            if (_sourceZoom != ZoomValue.none) button(Icons.zoom_out_map, 'Reset zoom', _resetZoom),
             button(
               _spec.sourceFill ? Icons.fit_screen : Icons.crop,
               _spec.sourceFill ? 'Fit $what' : 'Fill window',
@@ -694,7 +769,9 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
                 icon: rec.player!.value.isPlaying
                     ? Icons.pause_circle_outline
                     : Icons.play_circle_outline,
-                label: rec.player!.value.isPlaying ? 'Pause video' : 'Play video',
+                label: _source?.isLyrics == true
+                    ? (rec.player!.value.isPlaying ? 'Pause lyrics' : 'Play lyrics')
+                    : (rec.player!.value.isPlaying ? 'Pause video' : 'Play video'),
                 onTap: paused ? null : rec.toggleSource,
               ),
             ],

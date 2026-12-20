@@ -74,6 +74,7 @@ class ReactionProject {
     this.exports = const [],
     this.thumbFile,
     this.sourceIsImage = false,
+    this.standalone = false,
     this.edit = const TakeEdit(),
     this.posts = const [],
   });
@@ -107,6 +108,10 @@ class ReactionProject {
   /// The source is a photo: shown for the whole take, no timeline and no sound.
   final bool sourceIsImage;
 
+  /// Imported clips use the main take clock, without a second video or audio bed.
+  final bool standalone;
+  bool get hasSourceVideo => !standalone && !sourceIsImage;
+
   /// Cuts, zooms and background, for every output shape.
   final TakeEdit edit;
 
@@ -116,7 +121,12 @@ class ReactionProject {
   double get sourceAspect =>
       (sourceWidth > 0 && sourceHeight > 0) ? sourceWidth / sourceHeight : 16 / 9;
 
-  LayoutSpec layoutFor(AspectPreset a) => layouts[a] ?? LayoutSpec.defaultFor(a);
+  LayoutSpec layoutFor(AspectPreset a) {
+    if (standalone) {
+      return (layouts[a] ?? const LayoutSpec(cameraFill: false)).copyWith(type: LayoutType.cameraOnly);
+    }
+    return layouts[a] ?? LayoutSpec.defaultFor(a);
+  }
 
   ReactionProject copyWith({
     AspectPreset? aspect,
@@ -149,6 +159,7 @@ class ReactionProject {
     exports: exports ?? this.exports,
     thumbFile: thumbFile ?? this.thumbFile,
     sourceIsImage: sourceIsImage,
+    standalone: standalone,
     edit: edit ?? this.edit,
     posts: posts ?? this.posts,
   );
@@ -177,6 +188,7 @@ class ReactionProject {
     'exports': exports.map((e) => e.toJson()).toList(),
     'thumbFile': thumbFile,
     'sourceIsImage': sourceIsImage,
+    if (standalone) 'standalone': true,
     'edit': edit.toJson(),
     'posts': posts.map((p) => p.toJson()).toList(),
   };
@@ -209,6 +221,7 @@ class ReactionProject {
         ExportRecord.fromJson(e as Map<String, dynamic>),
     ],
     thumbFile: j['thumbFile'] as String?,
+    standalone: j['standalone'] == true,
     sourceIsImage: j['sourceIsImage'] as bool? ?? false,
     edit: TakeEdit.fromJson(j['edit'] as Map<String, dynamic>?),
     posts: [

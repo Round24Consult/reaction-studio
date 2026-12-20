@@ -30,12 +30,20 @@ class AcrCredentials {
 
 /// A recognized song.
 class MusicMatch {
-  const MusicMatch({required this.title, required this.artists, this.album, this.label, required this.at});
+  const MusicMatch({
+    required this.title,
+    required this.artists,
+    this.album,
+    this.label,
+    required this.at,
+    this.melody = false,
+  });
 
   final String title;
   final String artists;
   final String? album;
   final String? label;
+  final bool melody;
 
   /// Where in the video it was heard (seconds).
   final double at;
@@ -56,7 +64,10 @@ class AcrCloudClient {
 
   /// The song in [samplePath] (an audio file, best under 15 s), heard at [at] in the video, or
   /// null when it isn't known music.
-  Future<MusicMatch?> identify(AcrCredentials c, String samplePath, {required double at, int? now}) async {
+  Future<MusicMatch?> identify(AcrCredentials c, String samplePath, {required double at, int? now}) async =>
+      (await identifyAll(c, samplePath, at: at, now: now)).firstOrNull;
+
+  Future<List<MusicMatch>> identifyAll(AcrCredentials c, String samplePath, {required double at, int? now}) async {
     final timestamp = now ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final bytes = await File(samplePath).length();
     try {
@@ -76,33 +87,63 @@ class AcrCloudClient {
       if (data is String) data = jsonDecode(data);
       final status = data is Map ? data['status'] as Map? : null;
       final code = (status?['code'] as num?)?.toInt();
-      if (code == 1001) return null; // No result: not known music.
+      if (code == 1001) return const []; // No result: not known music.
       if (code != 0) {
         final msg = status?['msg'] as String? ?? 'error $code';
         if (code == 3001 || code == 3014) {
-          throw AiException("ACRCloud didn't accept your project's keys ($msg). Check them in Settings → AI services.", needsKey: true);
+          throw AiException(
+            "ACRCloud didn't accept your project's keys ($msg). Check them in Settings → AI services.",
+            needsKey: true,
+          );
         }
         if (code == 3003) throw AiException('Your ACRCloud project has used up its checks for now ($msg).');
         throw AiException('ACRCloud: $msg');
       }
-      final music = ((data as Map)['metadata'] as Map?)?['music'];
-      if (music is! List || music.isEmpty || music.first is! Map) return null;
-      final m = music.first as Map;
-      return MusicMatch(
-        title: m['title'] as String? ?? 'Unknown song',
-        artists: [
-          for (final a in m['artists'] as List? ?? const [])
-            if (a is Map && a['name'] is String) a['name'] as String,
-        ].join(', '),
-        album: (m['album'] as Map?)?['name'] as String?,
-        label: m['label'] as String?,
-        at: at,
-      );
+      final metadata = (data as Map)['metadata'];
+      if (metadata is! Map) throw AiException('ACRCloud sent back an incomplete result.');
+      final matches = <MusicMatch>[];
+      // Humming results are ranked alternatives. Show just the strongest
+      // candidate per sample, distinct from exact recording results.
+      for (final type in ['music', 'humming']) {
+        final items = metadata[type];
+        if (items is! List) continue;
+        for (final m in items.whereType<Map>()) {
+          final title = m['title'];
+          if (title is! String || title.trim().isEmpty) continue;
+          final artists = m['artists'];
+          final album = m['album'];
+          matches.add(
+            MusicMatch(
+              title: title,
+              artists: artists is List
+                  ? artists.whereType<Map>().map((a) => a['name']).whereType<String>().join(', ')
+                  : '',
+              album: album is Map ? album['name'] as String? : null,
+              label: m['label'] as String?,
+              at: at,
+              melody: type == 'humming',
+            ),
+          );
+          if (type == 'humming') break;
+        }
+      }
+      return matches;
     } on DioException catch (e) {
       if (e.type == DioExceptionType.connectionError || e.type == DioExceptionType.connectionTimeout) {
         throw AiException("Can't reach ACRCloud. Check your connection and the host in Settings → AI services.");
       }
-      throw AiException('ACRCloud: the check failed${e.response?.statusCode == null ? '' : ' (${e.response!.statusCode})'}.');
+      throw AiException(
+        'ACRCloud: the check failed${e.response?.statusCode == null ? '' : ' (${e.response!.statusCode})'}.',
+      );
     }
   }
+}
+
+/// Cover short exports continuously and spread the same eight-request budget
+/// across longer ones, including the ending. Times mark samples, not claims.
+List<({double start, double length})> musicSamples(double duration) {
+  if (!duration.isFinite || duration <= 0) return [];
+  if (duration <= 10) return [(start: 0.0, length: duration)];
+  final count = (duration / 10).ceil().clamp(2, 8);
+  return [for (var i = 0; i < count; i++) (start: (duration - 10) * i / (count - 1), length: 10.0)];
 }

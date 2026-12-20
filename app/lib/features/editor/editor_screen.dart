@@ -34,14 +34,19 @@ import '../../core/models/take_edit.dart';
 import '../../core/providers.dart';
 import '../../core/services/media_import.dart';
 import '../../core/source_timing.dart';
+import '../../core/models/whistles.dart';
 import '../../core/timeline.dart';
 import '../common/aspect_selector.dart';
 import '../common/format.dart';
 import '../export/result_screen.dart';
 import '../studio/widgets/reaction_canvas.dart';
+import 'cover_editor.dart';
 import 'editor_timeline.dart';
 import 'overlay_layer.dart';
+import 'review_sheet.dart';
 import 'sound_tools.dart';
+import 'source_stems.dart';
+import 'whistle_sheet.dart';
 import 'tool_panels.dart';
 import 'zoom_layer.dart';
 
@@ -59,7 +64,6 @@ enum EditorTool {
   sound,
   effects,
   effect,
-  cover,
   clipper,
 }
 
@@ -110,9 +114,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   double _clipLength = 30;
   bool _clipping = false;
   List<Highlight>? _highlights;
-  String? _coverPreview;
-  bool _coverRendering = false;
-  int _coverRender = 0;
   List<TimelineThumb> _thumbs = const [];
 
   final _history = UndoStack<EditSnapshot>();
@@ -142,9 +143,19 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   Future<void> _init() async {
     try {
       final library = await ref.read(libraryProvider.future);
-      final project = library.project(widget.projectId);
-      if (project == null) throw StateError('This reaction was deleted.');
+      final saved = library.project(widget.projectId);
+      if (saved == null) throw StateError('This reaction was deleted.');
       final paths = ref.read(appPathsProvider);
+      final stems = saved.edit.stems;
+      final missing = stems != null && stems.files.any((file) => !File(paths.abs(file)).existsSync());
+      // Let the project open for repair, without bringing back muted music.
+      var project = missing
+          ? saved.copyWith(edit: saved.edit.copyWith(clearStems: true), sourceVolume: stems.enabled ? 0 : saved.sourceVolume)
+          : saved;
+      final track = project.edit.whistles;
+      if (track != null && track.enhanced != null && !File(paths.abs(track.enhanced!)).existsSync()) {
+        project = project.copyWith(edit: project.edit.copyWith(whistles: track.withFile(null)));
+      }
       final camera = await _composer.probe(paths.abs(project.cameraFile));
       final id = await _composer.createPreview(_previewRequest(project));
       if (!mounted) {
@@ -161,6 +172,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
           _adjustTarget = PaneKind.camera;
         }
       });
+      if (missing) _snack('Separated audio is missing. Check the Video volume and import the tracks again in Audio.');
       unawaited(_loadThumbs(project));
     } on PlatformException catch (e) {
       setState(() => _error = e.message ?? 'The preview could not start.');
@@ -222,6 +234,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       for (final a in p.edit.audio)
         '${a.file}:${audioPieces(a, clips).map((x) => '${x.at},${x.from},${x.duration}').join('/')}',
       'voice=${p.edit.voiceFile}',
+      if (p.edit.stems?.enabled == true) 'stems=${p.edit.stems!.files.join("|")}',
     ].join(';');
   }
 
@@ -958,7 +971,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   // MARK: Video timing
 
   void _selectVideo(double outputTime) {
-    if (_p.sourceIsImage) return;
+    if (!_p.hasSourceVideo) return;
+    _seekTo(outputTime);
     setState(() {
       _videoSelection = outputToTake(_clips, outputTime);
       _selectedClip = null;
@@ -1056,7 +1070,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   /// Outline for the selected stretch on the video's strip.
   List<(double, double)> _videoHighlights(ReactionProject project, List<TakeClip> clips) {
     final t = _videoSelection;
-    if (t == null || project.sourceIsImage) return const [];
+    if (t == null || !project.hasSourceVideo) return const [];
     final segments = sourceSegments(project);
     if (segments.isEmpty) return const [];
     return [
@@ -1586,50 +1600,24 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
 
   // MARK: Cover
 
-  /// Draws the cover at preview size for the Cover panel.
-  Future<void> _renderCoverPreview() async {
-    final project = _p;
-    if (project.edit.cover == null) {
-      setState(() => _coverPreview = null);
-      return;
-    }
-    final render = ++_coverRender;
-    setState(() => _coverRendering = true);
-    final paths = ref.read(appPathsProvider);
-    final out = path.join(paths.projectDir(project.id), 'cover_preview_$render.jpg');
-    try {
-      final (request, at) = buildCoverRequest(
-        project: project,
-        aspect: project.aspect,
-        spec: project.layoutFor(project.aspect),
-        sourcePath: paths.abs(project.sourceFile),
-        cameraPath: paths.abs(project.cameraFile),
-        size: previewSize(project.aspect),
-        resolve: paths.abs,
-      );
-      await _composer.renderFrame(request, at, out);
-      if (!mounted || render != _coverRender) return;
-      final old = _coverPreview;
-      setState(() => _coverPreview = out);
-      if (old != null && old != out) unawaited(File(old).delete().catchError((_) => File(old)));
-    } on PlatformException catch (e) {
-      _snack(e.message ?? "The cover couldn't be drawn.");
-    } finally {
-      if (mounted && render == _coverRender) setState(() => _coverRendering = false);
-    }
-  }
-
-  void _setCover(CoverSettings? cover) {
-    _change(_p.copyWith(edit: _p.edit.withCover(cover)));
-    unawaited(_renderCoverPreview());
-  }
-
-  Future<void> _coverTitle() async {
-    final cover = _p.edit.cover;
-    if (cover == null) return;
-    final text = await askText(context, title: 'Cover title', initial: cover.title);
-    if (text == null || !mounted) return;
-    _setCover(cover.copyWith(title: text.trim()));
+  Future<void> _editCover() async {
+    if (_recordingVoice || _exporting) return;
+    if (_playing) await _togglePlay();
+    if (!mounted) return;
+    final result = await Navigator.of(context).push<CoverResult>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => CoverEditor(
+          project: _p,
+          initialTime: _takePosition,
+          paths: ref.read(appPathsProvider),
+          composer: _composer,
+          onCarousel: _saveCarousel,
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    _change(_p.copyWith(edit: _p.edit.withCover(result.cover)));
   }
 
   /// Draws the cover at full size into [out] and returns its time on the finished video.
@@ -1645,21 +1633,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     );
     await _composer.renderFrame(request, at, out);
     return at;
-  }
-
-  Future<void> _saveCover() async {
-    final out = path.join(ref.read(appPathsProvider).projectDir(_p.id), 'cover.jpg');
-    try {
-      if (!await Gal.hasPermission() && !await Gal.requestPermission()) return;
-      if (!mounted) return;
-      await withBusy(context, 'Drawing the cover…', () => _renderCover(_p, out));
-      await Gal.putImage(out);
-      _snack('Cover saved to Photos.');
-    } on PlatformException catch (e) {
-      _snack(e.message ?? "The cover couldn't be saved.");
-    } on GalException catch (e) {
-      _snack(e.type.message);
-    }
   }
 
   // MARK: Effects
@@ -1769,6 +1742,155 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     _selectSound(item.id);
   }
 
+  Future<void> _whistle() async {
+    if (_recordingVoice || _exporting) return;
+    if (_previewId != null) await _composer.previewPause(_previewId!);
+    if (!mounted) return;
+    final paths = ref.read(appPathsProvider);
+    final project = _p;
+    final file = paths.abs(project.cameraFile);
+    final saved = project.edit.whistles;
+    try {
+      final notes = saved?.notes ?? await withBusy(context, 'Finding whistle pitches…', () => _composer.scanWhistles(file));
+      if (!mounted || notes == null) return;
+      final choice = await showModalBottomSheet<WhistleChoice>(
+        context: context,
+        isScrollControlled: true, useSafeArea: true, showDragHandle: true,
+        builder: (_) => FractionallySizedBox(heightFactor: 0.88,child: WhistleSheet(
+          track: saved ?? WhistleTrack(notes: notes), clips: _clips, position: _position,
+          muted: project.micVolume == 0, cleanVoice: project.edit.cleanVoice,
+        )),
+      );
+      if (!mounted || choice == null || _p.edit != project.edit) return;
+      var track = choice.track;
+      final tones = track.active.where((n) => n.hz.isNotEmpty).toList();
+      if (track.preset != WhistlePreset.natural && tones.isNotEmpty) {
+        if (saved?.enhanced != null && saved!.preset == track.preset &&
+            listEquals(saved.active.where((n) => n.hz.isNotEmpty).toList(),tones)) {
+          track = track.withFile(saved.enhanced);
+        } else {
+          final out = _newSoundPath('.caf');
+          final written = await withBusy(context,'Enhancing your whistle…',() async {
+            await Directory(_soundsDir).create(recursive:true);
+            try {
+              await _composer.enhanceWhistles(file,out,tones,track.preset.name);
+              return paths.rel(out);
+            } catch (_) {
+              await File(out).delete().catchError((_)=>File(out));
+              rethrow;
+            }
+          });
+          if (!mounted || written == null) return;
+          track = track.withFile(written);
+        }
+      }
+      final edit = _p.edit.copyWith(whistles:track,cleanVoice:track.enhanced == null && _p.edit.cleanVoice);
+      final seek = choice.seek;
+      if (edit != _p.edit) {
+        _change(_p.copyWith(edit:edit),takeTime:seek==null?null:outputToTake(_clips,seek));
+      }
+      if (seek != null) _seekTo(seek);
+    } on PlatformException catch (e) {
+      _snack(e.message ?? 'Could not process the camera mic.');
+    } on FileSystemException {
+      _snack('Could not save the whistle audio. Check free storage.');
+    }
+  }
+
+  // MARK: Reaction review
+
+  Future<void> _review() async {
+    if (_recordingVoice || _exporting) return;
+    if (_previewId != null) await _composer.previewPause(_previewId!);
+    if (!mounted) return;
+    final project = _p;
+    final features = ref.read(featureFlagsProvider);
+    final choice = await showModalBottomSheet<ReviewChoice>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (_) => FractionallySizedBox(
+        heightFactor: 0.88,
+        child: ReviewSheet(
+          project: project,
+          composer: _composer,
+          request: _previewRequest,
+          features: features,
+          position: _position,
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (_p.edit != project.edit) {
+      _snack('The edit changed during review. Run Review again.');
+      return;
+    }
+    switch (choice.action) {
+      case ReviewAction.whistle:
+        await _whistle();
+      case ReviewAction.solo:
+        _openTool(EditorTool.none);
+        final spans = keptRanges(_clips,choice.at,choice.at+4);
+        _editTiming((base) => pauseForCommentary(base,[for(final s in spans) (s.start,s.end)],_p.syncOffset),
+          unchanged: 'The source is already paused there.');
+        _seekTo(choice.at);
+      case ReviewAction.seek:
+        _openTool(EditorTool.none);
+        _seekTo(choice.at);
+      case ReviewAction.audio:
+        _openTool(EditorTool.audio);
+      case ReviewAction.pause:
+        _openTool(EditorTool.none);
+        _editTiming(
+          (base) => pauseForCommentary(base, choice.review.pauseRanges, _p.syncOffset),
+          unchanged: 'The source is already paused there.',
+        );
+      case ReviewAction.duck:
+        if (commentaryIntervals(_p).isEmpty && !_p.edit.captions.hasTranscript) {
+          await _transcribe(showCaptions: false);
+        }
+        if (!mounted || commentaryIntervals(_p).isEmpty) return;
+        _setCaptions(_p.edit.captions.copyWith(duck: true));
+        _openTool(EditorTool.audio);
+      case ReviewAction.record:
+        final at = outputDuration(_clips) - choice.at < 0.5 ? 0.0 : choice.at;
+        _seekTo(at);
+        final record = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text('Voice-over at ${formatDuration(at)}'),
+            content: const Text('The preview will play silently while you record. Tap Stop to add your voice.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Start recording')),
+            ],
+          ),
+        );
+        if (!mounted || record != true) return;
+        try {
+          await _startVoiceover();
+        } on PlatformException catch (e) {
+          _snack(e.message ?? 'Unable to start recording.');
+        }
+    }
+  }
+
+  Future<void> _separateSource({bool local = false}) async {
+    try {
+      final stems = await prepareStems(context, ref, _p, local: local);
+      if (!mounted || stems == null) return;
+      _change(_p.copyWith(edit: _p.edit.copyWith(stems: stems)));
+      _snack('Vocals selected. Adjust Video and Backing in Audio to set the mix.');
+    } on PlatformException catch (e) {
+      _snack(e.message ?? 'Could not read the source audio.');
+    } on AiException catch (e) {
+      _snack(e.message);
+    } on FileSystemException {
+      _snack('Could not save the tracks. Check the available space.');
+    }
+  }
+
   // MARK: Clean voice (ElevenLabs)
 
   Future<void> _setCleanVoice(bool on) async {
@@ -1864,7 +1986,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       if (project.edit.cover != null) {
         try {
           final cover = file.replaceFirst(RegExp(r'\.mp4$'), '_cover.jpg');
-          coverAtMs = ((await _renderCover(project, cover)) * 1000).round();
+          final at = await _renderCover(project, cover);
+          if (project.edit.cover!.photoFile == null) coverAtMs = (at * 1000).round();
           coverPath = cover;
         } on PlatformException {
           // The video is fine without a cover picture.
@@ -1919,6 +2042,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       isScrollControlled: true,
       builder: (sheetContext) => ExportSheet(
         project: _p,
+        onReview: _p.standalone ? null : _review,
         // The sheet is closed by now, so navigate from the editor.
         onOpen: (record) => context.push(
           '/player',
@@ -1968,7 +2092,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                 Padding(
                   padding: const EdgeInsets.only(right: 8, left: 4),
                   child: FilledButton(
-                    onPressed: _exporting ? null : _showExportSheet,
+                    onPressed: _exporting || _recordingVoice ? null : _showExportSheet,
                     child: const Text('Export'),
                   ),
                 ),
@@ -2032,6 +2156,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             ],
           ),
           EditorTimeline(
+            onCover: !_recordingVoice && ref.watch(featureFlagsProvider).on(AppFeature.editCover) ? _editCover : null,
+            coverPath: switch (project.edit.cover?.previewFile ?? project.thumbFile) {
+              final file? => ref.read(appPathsProvider).abs(file),
+              null => _thumbs.firstOrNull?.path,
+            },
             clips: clips,
             pieces: outputPieces(_segmentsFor(project), clips),
             takeDuration: project.cameraDuration,
@@ -2040,6 +2169,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             thumbs: _thumbs,
             cameraAspect: _cameraAspect,
             sourceIsImage: project.sourceIsImage,
+            standalone: project.standalone,
+            whistleMarkers: [
+              for (final n in project.edit.whistles?.active ?? const <WhistleSpec>[])
+                (takeToOutput(_clips,n.start), takeToOutput(_clips,n.end)),
+            ],
             sourceKeys: [for (final k in project.edit.sourceZoom.keys) k.t],
             cameraKeys: [for (final k in project.edit.cameraZoom.keys) k.t],
             selectedClip: _selectedClip,
@@ -2059,7 +2193,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             overlays: project.edit.overlays,
             selectedOverlay: _selectedOverlay,
             onSelectOverlay: _selectOverlay,
-            onSelectVideo: project.sourceIsImage ? null : _selectVideo,
+            onSelectVideo: project.hasSourceVideo ? _selectVideo : null,
             videoHighlights: _videoHighlights(project, clips),
             sounds: [
               for (final a in project.edit.audio)
@@ -2142,6 +2276,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
           title: 'Layout',
           onDone: () => _openTool(EditorTool.none),
           child: LayoutPanel(
+            standalone: project.standalone,
             spec: spec,
             onChanged: (s, {group}) => _setSpec(s, group: group),
             cutout: project.edit.cameraCutout,
@@ -2188,6 +2323,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             onDuck: (v) => _setCaptions(_p.edit.captions.copyWith(duck: v)),
             onDuckLevel: (v) => _setCaptions(_p.edit.captions.copyWith(duckLevel: v), group: 'duckLevel'),
             onCleanVoice: _setCleanVoice,
+            onSeparate: ref.watch(featureFlagsProvider).on(AppFeature.aiFal) ? _separateSource : null,
+            onImportStems: () => _separateSource(local: true),
+            onStems: (stems, group) => _change(
+              _p.copyWith(edit: _p.edit.copyWith(stems: stems)),
+              group: group,
+            ),
             hasElevenLabsKey: ref.watch(aiKeysProvider).value?.containsKey(AiService.elevenLabs) ?? false,
           ),
         );
@@ -2295,22 +2436,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             onUse: _useHighlight,
           ),
         );
-      case EditorTool.cover:
-        return ToolPanel(
-          title: 'Cover',
-          onDone: () => _openTool(EditorTool.none),
-          child: CoverPanel(
-            cover: project.edit.cover,
-            preview: _coverPreview,
-            rendering: _coverRendering,
-            onUseFrame: () => _setCover((project.edit.cover ?? CoverSettings(time: _takePosition)).copyWith(time: _takePosition)),
-            onTitle: _coverTitle,
-            onChanged: _setCover,
-            onSave: _saveCover,
-            onRemove: () => _setCover(null),
-            onCarousel: _saveCarousel,
-          ),
-        );
       case EditorTool.effects:
         return ToolPanel(
           title: 'Effects',
@@ -2352,7 +2477,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
           onDone: () => _selectSound(null),
           child: SoundPanel(
             item: item,
-            hasTranscript: project.edit.captions.hasTranscript,
+            hasTranscript: commentaryIntervals(project).isNotEmpty,
             onChanged: (a, {group}) => _setSound(a, group: group),
             onStartHere: () => _soundStartHere(item),
             onEndHere: () => _soundEndHere(item),
@@ -2382,7 +2507,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             ),
           );
         }
-        if (_videoSelection != null && !project.sourceIsImage) {
+        if (_videoSelection != null && project.hasSourceVideo) {
           final piece = baseTiming(project)[_selectedPiece];
           return ToolBar(
             items: [
@@ -2390,6 +2515,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
               piece.freeze
                   ? ToolItem(Icons.play_arrow, 'Play', _togglePause)
                   : ToolItem(Icons.pause, 'Pause', _togglePause),
+              if (!piece.freeze)
+                ToolItem(Icons.replay, 'Replay 3s', () {
+                  _editTiming(
+                    (b) => replaySource(b, _takePosition - _p.syncOffset, 3),
+                    unchanged: 'Move the playhead inside a playing stretch of the video.',
+                  );
+                  setState(() => _videoSelection = null);
+                }),
               if (!piece.freeze) ToolItem(Icons.fast_forward, 'Skip', _skipVideo),
               if (!piece.freeze) ToolItem(Icons.speed, 'Speed ${_speedLabel(piece.speed)}×', _chooseSpeed),
               ToolItem(Icons.stop_circle_outlined, 'End here', _endVideoHere),
@@ -2409,6 +2542,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                 ]
               : [
                   ToolItem(Icons.content_cut, 'Split', _split),
+                  if (!project.standalone) ToolItem(Icons.fact_check_outlined, 'Review', _review),
+                  if (!project.standalone && on(AppFeature.editAudio)) ToolItem(Icons.graphic_eq, 'Whistle', _whistle),
                   if (on(AppFeature.editAutoCut))
                     ToolItem(Icons.auto_fix_high, 'AutoCut', () => _openTool(EditorTool.autoCut)),
                   if (on(AppFeature.editClipper))
@@ -2417,13 +2552,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                   if (on(AppFeature.editEffects))
                     ToolItem(Icons.auto_awesome_outlined, 'Effects', () => _openTool(EditorTool.effects)),
                   if (on(AppFeature.editCover))
-                    ToolItem(Icons.image_outlined, 'Cover', () {
-                      _openTool(EditorTool.cover);
-                      if (_coverPreview == null) unawaited(_renderCoverPreview());
-                    }),
+                    ToolItem(Icons.image_outlined, 'Cover', _editCover),
                   if (on(AppFeature.editLayout))
                     ToolItem(Icons.dashboard_outlined, 'Layout', () => _openTool(EditorTool.layout)),
-                  if (!project.sourceIsImage && on(AppFeature.editVideo))
+                  if (project.hasSourceVideo && on(AppFeature.editVideo))
                     ToolItem(Icons.video_settings, 'Video', () => _openTool(EditorTool.video)),
                   if (on(AppFeature.editCaptions))
                     ToolItem(Icons.subtitles_outlined, 'Captions', () => _openTool(EditorTool.captions)),

@@ -61,7 +61,10 @@ struct Job: Decodable {
   let duck: JobDuck?
   let audioClips: [JobAudioClip]?
   let musicDuck: JobDuck?
+  let whistleDuck: JobDuck?
   let micAudioPath: String?
+  let sourceAudioPaths: [String]?
+  let sourceAudioGains: [Double]?
   let effects: [JobEffect]?
   let transition: String?
   let transitionDuration: Double?
@@ -116,6 +119,20 @@ if args.count == 4 && args[1] == "suggest" {
   let a = try await Retouch.suggest(url: URL(fileURLWithPath: args[2]), atSec: Double(args[3])!, face: true)
   print(String(format: "SUGGEST brightness=%.2f vibrance=%.2f shadows=%.2f highlights=%.2f sharpen=%.2f",
                a.brightness, a.vibrance, a.shadows, a.highlights, a.sharpen))
+  exit(0)
+}
+if args.count == 4 && args[1] == "review" {
+  let a = try await TakeAnalyzer.inspect(url: URL(fileURLWithPath: args[2]), reference: URL(fileURLWithPath: args[3]))
+  print("REVIEW correlation=\(String(describing: a.correlation)) classified=\(a.classified) labels=\(Dictionary(grouping: a.moments, by: { $0.kind }).mapValues { $0.count })")
+  exit(0)
+}
+if args.count == 4 && args[1] == "whistle" {
+  let input = URL(fileURLWithPath: args[2])
+  let notes = try await WhistleStudio.scan(input)
+  for note in notes {
+    print("WHISTLE \(note.start) \(note.end) \(note.hz.first ?? 0)")
+  }
+  try await WhistleStudio.enhance(input, output: URL(fileURLWithPath: args[3]), phrases: notes, preset: "studio")
   exit(0)
 }
 if args.count == 3 && args[1] == "analyze" {
@@ -185,13 +202,21 @@ let request = ComposerExportRequest(
       fadeIn: $0.fadeIn ?? 0, fadeOut: $0.fadeOut ?? 0, duck: $0.duck ?? false)
   },
   musicDuck: job.musicDuck.map { d in ComposerDuck(intervals: d.intervals.map { (start: $0[0], end: $0[1]) }, level: d.level) },
+  whistleDuck: job.whistleDuck.map { d in ComposerDuck(intervals: d.intervals.map { (start: $0[0], end: $0[1]) }, level: d.level) },
   micAudioURL: job.micAudioPath.map { URL(fileURLWithPath: $0) },
+  sourceAudioURLs: (job.sourceAudioPaths ?? []).map { URL(fileURLWithPath: $0) },
+  sourceAudioGains: job.sourceAudioGains ?? [],
   effects: (job.effects ?? []).map {
     ComposerEffect(kind: ComposerEffect.Kind(rawValue: $0.kind) ?? .flash, start: $0.start, end: $0.end, intensity: $0.intensity ?? 0.7)
   },
   transition: job.transition.flatMap { ComposerTransition(rawValue: $0) } ?? .none,
   transitionDuration: job.transitionDuration ?? 0.3)
 
+if let audio = ProcessInfo.processInfo.environment["AUDIO_OUT"] {
+  let seconds = try await AudioTools.renderAudio(request, to: URL(fileURLWithPath: audio))
+  print("MIX \(seconds)")
+  exit(0)
+}
 if let frameAt = ProcessInfo.processInfo.environment["FRAME_AT"] {
   // A single frame instead of the video.
   try await ReactionComposer.renderFrame(request, atSec: Double(frameAt)!, to: request.outputURL)

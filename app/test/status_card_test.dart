@@ -9,6 +9,7 @@ import 'package:reaction_studio/core/models/layout_spec.dart';
 import 'package:reaction_studio/core/models/source_item.dart';
 import 'package:reaction_studio/core/providers.dart';
 import 'package:reaction_studio/core/status_card.dart';
+import 'package:reaction_studio/core/lyric_roll.dart';
 import 'package:reaction_studio/features/studio/status_composer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -113,11 +114,7 @@ void main() {
     expect(image.height, 216);
     final rgba = (await image.toByteData())!.buffer.asUint8List();
     final colour = kStatusColors[2];
-    expect(rgba.sublist(0, 3), [
-      (colour.r * 255).round(),
-      (colour.g * 255).round(),
-      (colour.b * 255).round(),
-    ]);
+    expect(rgba.sublist(0, 3), [(colour.r * 255).round(), (colour.g * 255).round(), (colour.b * 255).round()]);
     var white = 0;
     for (var i = 0; i < rgba.length; i += 4) {
       if (rgba[i] > 245 && rgba[i + 1] > 245 && rgba[i + 2] > 245) white++;
@@ -125,6 +122,24 @@ void main() {
     expect(white, greaterThan(100));
     image.dispose();
     codec.dispose();
+  });
+
+  testWidgets('lyrics advance upwards with a short hold at both ends', (tester) async {
+    for (final aspect in AspectPreset.values) {
+      for (final lines in [1, 6, 100]) {
+        final roll = LyricRoll(
+          StatusSpec(text: List.filled(lines, 'Whistle').join('\n'), scrollSeconds: 30),
+          statusCardSize(aspect),
+        );
+        expect(roll.lineCount, lines);
+        expect(roll.travel, greaterThan(0));
+        expect(roll.offset(.3), 0);
+        expect(roll.offset(15), closeTo(roll.travel / 2, .001));
+        expect(roll.offset(29.9), roll.travel);
+        expect(roll.tileCount * roll.size.height, greaterThanOrEqualTo(roll.travel + roll.size.height));
+        roll.dispose();
+      }
+    }
   });
 
   group('the composer', () {
@@ -165,9 +180,8 @@ void main() {
             home: Builder(
               builder: (context) => TextButton(
                 onPressed: () async => results.add(
-                  await Navigator.of(
-                    context,
-                  ).push<SourceItem>(MaterialPageRoute(builder: (_) => const StatusComposerScreen())),
+                  await Navigator.of(context)
+                      .push<SourceItem>(MaterialPageRoute(builder: (_) => const StatusComposerScreen())),
                 ),
                 child: const Text('open'),
               ),
@@ -180,8 +194,7 @@ void main() {
       return results;
     }
 
-    Color background(WidgetTester tester) =>
-        tester.widget<Scaffold>(find.byType(Scaffold).last).backgroundColor!;
+    Color background(WidgetTester tester) => tester.widget<Scaffold>(find.byType(Scaffold).last).backgroundColor!;
 
     testWidgets('shows send only once there is text', (tester) async {
       await open(tester);
@@ -224,6 +237,38 @@ void main() {
       expect(spec.color, 2);
       expect(size, const Size(1350, 1080));
       expect(results.single?.id, 'status-1');
+      expect(find.byType(StatusComposerScreen), findsNothing);
+    });
+
+    testWidgets('scroll mode accepts long text, rehearses and saves exact timing', (tester) async {
+      tester.view.physicalSize = const Size(393, 852);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await open(tester);
+      await tester.tap(find.byKey(const Key('status-lyrics')));
+      await tester.pumpAndSettle();
+      final text = List.filled(60, 'An original phrase').join('\n');
+      await tester.enterText(find.byKey(const Key('status-text')), text);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('status-send')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const Key('lyrics-preview')), findsOneWidget);
+      await tester.ensureVisible(find.byTooltip('Pause preview'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Pause preview'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('15s'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('15s'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('One second faster'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('lyrics-create')));
+      await tester.pumpAndSettle();
+      expect(saved.single.$1.text, text);
+      expect(saved.single.$1.scrollSeconds, 14);
       expect(find.byType(StatusComposerScreen), findsNothing);
     });
 

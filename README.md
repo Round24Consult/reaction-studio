@@ -19,11 +19,35 @@ Export the result for TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook
 
 ## What it does
 
+- **Edit an existing video.** Tap **Edit video** and choose Photos, Files or a video from
+  your library. The editor keeps a separate copy, fits the whole frame and uses one audio
+  track. Trim, add captions or a cover, then export to save, share or post through a connected account.
+- **Record a phone tutorial.** Tap **Phone tutorial → Record screen** on iOS 27 or later
+  with a supported device and SDK. Hide notifications and passwords first. Choose the mic
+  in the iOS picker and wait for the recording indicator before switching apps. Stop from
+  iOS or return to the app and tap **Stop recording**. Reopen **Phone tutorial** to pick up
+  a pending take. Tap **Edit recording** to trim off the app switch and check for private details.
+  Some apps restrict capture. App sound and optional narration are mixed into one track.
+- **Add your face if you want.** Enable **Add face camera after recording** before opening
+  the take or importing a screen recording. Use headphones, tap Record, and narrate as the
+  screen replays. Drag the camera bubble away from your demo. The screen clip stays in the
+  library for another attempt. Full-display recording does not include live face capture.
+  Older iPhones can record from Control Center, then import through Photos. You can also
+  transfer a recording from another device and choose Files.
+
 - **Record while you watch.** The video plays in one window while the front (or back) camera
   records you in the other, with a 3-2-1 countdown.
+- **Scroll lyrics while you perform.** Choose **New reaction → Write something → Scroll lyrics**.
+  Paste up to 12,000 characters, tap Play and adjust the text size and total duration.
+  **Auto** estimates 2.5 seconds per displayed line. Choose **Use scrolling lyrics** to save
+  a silent video and open the camera. Tap the words to pause and resume. Your viewers see
+  the same scroll and pauses in the export. Leave the toggle off for a static status.
 - **Four layouts:** camera only, left and right, top and bottom, and a picture-in-picture bubble.
 - **Resize anything.** Drag the divider between the windows; drag and pinch the bubble to move and
   resize it. It snaps to the edges.
+- **Frame the video or photo.** Pinch and drag inside its window to zoom and move it, before or while
+  you record. A fitted picture grows past its blurred bands; a change during the take becomes a
+  smooth move in the export. *Reset zoom* puts it back.
 - **Pause to talk.** Tap the video to pause it while you keep talking. The export freezes that frame
   and mutes the video for the pause. *Pause all* stops both.
 - **Change your mind after recording.** The take is saved raw, so you can still change the layout,
@@ -48,7 +72,14 @@ Export the result for TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook
   presets (Vivid, Warm, Cool, Mono, Fade).
 - **Cut yourself out.** Remove your background so only you stay in the camera window; in the
   bubble layout you appear right over the video.
-- **Lower the video while you talk.** Uses the times you speak from your captions.
+- **Review before export.** Tap Review in the editor to check your mic, find long stretches
+  without commentary, and jump to possible music or singing. Record a voice-over at a suggestion,
+  pause the source during speech or lower its volume. Tap the video strip for Replay 3s.
+  [How the review works](docs/reaction-review.md).
+- **Mix the singer and backing separately.** Import two full-length tracks under Audio.
+  [Make them locally on a Mac](docs/reaction-review.md#separate-a-performance-on-your-mac)
+  or use Demucs with your fal.ai account. The original source stays intact.
+- **Lower the video while you talk.** Uses caption timing and recorded voice-overs.
 - **AutoCut.** Listens to your take on the iPhone and cuts the long pauses, "um"s and repeated
   words in one tap. You see how much shorter it gets first, and Undo brings it all back.
 - **Sounds.** Sound effects (whoosh, pop, ding, boom, sad trombone and more) and music beds that
@@ -59,8 +90,12 @@ Export the result for TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook
 - **Auto enhance and Retouch.** One tap sets the light, colour and sharpness to suit the frame;
   Light my face brightens a face that sits too dark; Smooth skin softens skin and leaves eyes,
   hair and the background sharp. All on the iPhone.
-- **Cover.** Pick the frame and add a title. YouTube gets it as the thumbnail (on verified
-  channels), Instagram starts the Reel on that frame, and you can save it to Photos.
+- **Cover.** Tap the Cover tile before the first clip or open Cover in the toolbar.
+  Slide across the filmstrip and use the arrows to fine-tune your frame, or choose Upload
+  for a photo. Add a title with Text, then adjust its style, colour, size and position.
+  Save updates the timeline and library. To Photos saves a separate full-size JPEG.
+  The video opens as before. Publishing sends the image where custom thumbnails are
+  supported. Instagram gets a frame offset only when you chose a video frame.
 - **AI pictures and video (fal.ai key).** Media → AI picture draws a picture or sticker from a
   description; AI video makes a short clip from words or from the frame you're on. A picture on
   the video can be edited with words ("add sunglasses"), expanded to a new shape or upscaled.
@@ -72,8 +107,8 @@ Export the result for TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook
 - **Carousel.** Saves frames spread across the finished video to Photos for a carousel post.
 - **AI avatar (HeyGen key).** Media → AI avatar: pick a HeyGen avatar, type the script, and the
   video appears on the timeline when HeyGen has made it.
-- **Check music (ACRCloud project).** In Publish, listens to pieces of the finished video and names
-  any known songs, so you know before a platform mutes or blocks it.
+- **Check music (optional ACRCloud project).** Review and Publish can sample your mix and show
+  recording and possible melody matches with timestamps. Matches cannot predict platform claims.
 - **Write the post for me.** In Publish, Apple Intelligence writes the caption, hashtags and
   YouTube title from what you said, on the iPhone (iOS 26). Without it, a Claude key does it.
 - **AI tools with your own key (optional).** Add an ElevenLabs API key in Settings → AI services

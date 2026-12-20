@@ -65,8 +65,10 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
           path: $0.path, at: $0.at, from: $0.from, duration: $0.duration, volume: Float($0.volume),
           fadeIn: $0.fadeIn, fadeOut: $0.fadeOut, duck: $0.duck)
       },
-      musicDuck: request.musicDuck.map(duck),
+      musicDuck: request.musicDuck.map(duck), whistleDuck: request.whistleDuck.map(duck),
       micAudioURL: request.micAudioPath.map { URL(fileURLWithPath: $0) },
+      sourceAudioURLs: (request.sourceAudioPaths ?? []).map { URL(fileURLWithPath: $0) },
+      sourceAudioGains: request.sourceAudioGains ?? [],
       effects: (request.effects ?? []).map {
         ComposerEffect(
           kind: ComposerEffect.Kind(rawValue: "\($0.kind)") ?? .flash, start: $0.start, end: $0.end,
@@ -370,6 +372,57 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
   }
 
   // MARK: Listening and translating
+
+  func renderAudio(request: ExportRequest, outputPath: String) async throws -> Double {
+    do {
+      return try await AudioTools.renderAudio(Self.core(request), to: URL(fileURLWithPath: outputPath))
+    } catch AudioToolError.noSound {
+      throw PigeonError(code: "no_sound", message: AudioToolError.noSound.localizedDescription, details: nil)
+    } catch {
+      throw PigeonError(code: "failed", message: error.localizedDescription, details: nil)
+    }
+  }
+
+  func scrollText(tiles: [String], guide: String, outputPath: String, startY: Double, endY: Double, seconds: Double) async throws {
+    do {
+      try await LyricMovie.render(tiles: tiles, guide: guide, output: URL(fileURLWithPath: outputPath),
+                                  startY: startY, endY: endY, seconds: seconds)
+    } catch {
+      throw PigeonError(code: "failed", message: error.localizedDescription, details: nil)
+    }
+  }
+
+  func scanWhistles(path: String) async throws -> [WhistleSpec] {
+    do {
+      return try await WhistleStudio.scan(URL(fileURLWithPath: path)).map {
+        WhistleSpec(start: $0.start, end: $0.end, hz: $0.hz)
+      }
+    } catch {
+      throw PigeonError(code: "failed", message: error.localizedDescription, details: nil)
+    }
+  }
+
+  func enhanceWhistles(path: String, outputPath: String, phrases: [WhistleSpec], preset: String) async throws {
+    do {
+      try await WhistleStudio.enhance(URL(fileURLWithPath: path), output: URL(fileURLWithPath: outputPath),
+        phrases: phrases.map { WhistlePhrase(start: $0.start, end: $0.end, hz: $0.hz) }, preset: preset)
+    } catch {
+      throw PigeonError(code: "failed", message: error.localizedDescription, details: nil)
+    }
+  }
+
+  func inspectAudio(path: String, referencePath: String?) async throws -> TakeAnalysisSpec {
+    do {
+      let a = try await TakeAnalyzer.inspect(url: URL(fileURLWithPath: path),
+                                             reference: referencePath.map { URL(fileURLWithPath: $0) })
+      return TakeAnalysisSpec(
+        step: a.step, loudness: a.loudness,
+        moments: a.moments.map { MomentSpec(start: $0.start, end: $0.end, kind: $0.kind, confidence: $0.confidence) },
+        correlation: a.correlation, classified: a.classified)
+    } catch {
+      throw PigeonError(code: "failed", message: error.localizedDescription, details: nil)
+    }
+  }
 
   func analyzeTake(path: String) async throws -> TakeAnalysisSpec {
     do {

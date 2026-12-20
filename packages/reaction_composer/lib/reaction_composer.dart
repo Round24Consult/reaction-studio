@@ -31,6 +31,7 @@ export 'src/messages.g.dart'
         TakeAnalysisSpec,
         TransitionKindSpec,
         VoiceSpec,
+        WhistleSpec,
         ZoomKeySpec;
 
 /// Where a live preview is: output-clock seconds.
@@ -127,6 +128,9 @@ class ReactionComposer implements ComposerFlutterApi {
   Future<MediaInfo> importImage(String path, String outputPath, {int maxSide = 2560}) =>
       _host.importImage(path, outputPath, maxSide);
 
+  Future<void> scrollText(List<String> tiles, String guide, String outputPath, double startY, double endY, double seconds) =>
+      _host.scrollText(tiles, guide, outputPath, startY, endY, seconds);
+
   Future<void> configureRecordingAudioSession() =>
       _host.configureRecordingAudioSession();
 
@@ -171,6 +175,17 @@ class ReactionComposer implements ComposerFlutterApi {
 
   /// Loudness over time and where the take at [path] sounds like laughing or excitement.
   Future<TakeAnalysisSpec> analyzeTake(String path) => _host.analyzeTake(path);
+
+  Future<List<WhistleSpec>> scanWhistles(String path) => _host.scanWhistles(path);
+
+  Future<void> enhanceWhistles(String path, String outputPath, List<WhistleSpec> phrases, String preset) =>
+      _host.enhanceWhistles(path, outputPath, phrases, preset);
+
+  Future<double> renderAudio(ExportRequest request, String outputPath) => _host.renderAudio(request, outputPath);
+
+  Future<TakeAnalysisSpec> inspectAudio(String path, {String? referencePath}) =>
+      _host.inspectAudio(path, referencePath);
+
 
   /// [texts] translated on the device into [to] ("es"...). Throws a PlatformException (codes
   /// needs_download, unsupported, unavailable, failed).

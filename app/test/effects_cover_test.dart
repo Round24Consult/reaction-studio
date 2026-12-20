@@ -91,4 +91,56 @@ void main() {
     );
     expect(req2.overlays, isEmpty);
   });
+
+  test('a photo is isolated from video edits and never changes the movie request', () {
+    final old = CoverSettings.fromJson({'time': 5});
+    expect(old, const CoverSettings(time: 5));
+    final photo = cover.copyWith(photoFile: 'p/photo.jpg', previewFile: 'p/cover.jpg', fill: false, size: 0.12);
+    expect(CoverSettings.fromJson(photo.toJson()), photo);
+    expect(photo.copyWith(useVideo: true).photoFile, isNull);
+    final project = sampleProject().copyWith(
+      edit: const TakeEdit(effects: [flash], transition: CutTransition.zoom, cameraCutout: true).withCover(photo),
+    );
+    final (req, _) = buildCoverRequest(
+      project: project,
+      aspect: project.aspect,
+      spec: project.layoutFor(project.aspect),
+      sourcePath: '/s.mp4',
+      cameraPath: '/c.mov',
+      resolve: (file) => '/root/$file',
+    );
+    expect(req.sourcePath, '/root/p/photo.jpg');
+    expect(req.sourceIsImage, isTrue);
+    expect(req.panes.single.content, PaneContent.source);
+    expect(req.panes.single.fill, isFalse);
+    expect(req.effects, isEmpty);
+    expect(req.cameraCutout, isFalse);
+    expect(req.transition, TransitionKindSpec.none);
+    expect(req.overlays!.single.size, 0.12);
+    final movie = buildExportRequest(
+      project: project,
+      aspect: project.aspect,
+      spec: project.layoutFor(project.aspect),
+      sourcePath: '/s.mp4',
+      cameraPath: '/c.mov',
+      outputPath: '/out.mp4',
+    );
+    expect(movie.sourcePath, '/s.mp4');
+    expect(movie.effects, hasLength(1));
+    expect(movie.overlays, isEmpty);
+  });
+
+  test('cover title stays visible when trimming removes the selected moment', () {
+    final p = sampleProject().copyWith(edit: const TakeEdit(clips: [TakeClip(0, 2), TakeClip(9, 12)]).withCover(cover));
+    final (req, at) = buildCoverRequest(
+      project: p,
+      aspect: p.aspect,
+      spec: p.layoutFor(p.aspect),
+      sourcePath: '/s.mp4',
+      cameraPath: '/c.mov',
+    );
+    expect(at, 2);
+    final title = req.overlays!.single;
+    expect(title.start < 9 && title.end > 9, isTrue);
+  });
 }

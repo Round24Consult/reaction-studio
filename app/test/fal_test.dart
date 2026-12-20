@@ -70,6 +70,29 @@ void main() {
 
   FalClient client(FakeFal fake) => FalClient(Dio()..httpClientAdapter = fake, pollEvery: Duration.zero);
 
+  test('Demucs submits source audio alone and downloads vocals before backing tracks', () async {
+    final input = File('${dir.path}/source.m4a')..writeAsBytesSync([1, 2, 3]);
+    final fake = queue({
+      for (final name in ['drums', 'other', 'vocals', 'bass']) name: {'url': 'https://v3.fal.media/$name.wav'},
+    });
+    final result = await client(fake).separateSource('k', audio: input.path, output: dir);
+    expect(fake.sent.first.uri.path, '/fal-ai/demucs');
+    final body = jsonDecode(fake.sent.first.body) as Map;
+    expect(body['audio_url'], 'data:audio/mp4;base64,AQID');
+    expect(body['model'], 'htdemucs');
+    expect(body['stems'], ['vocals', 'drums', 'bass', 'other']);
+    expect(result.map((file) => file.split('/').last), ['vocals.wav', 'drums.wav', 'bass.wav', 'other.wav']);
+    expect(result.every((file) => File(file).lengthSync() == 500), isTrue);
+  });
+
+  test('incomplete separation fails instead of enabling incomplete audio', () async {
+    final input = File('${dir.path}/sample')..writeAsBytesSync([1]);
+    await expectLater(
+      client(queue({})).separateSource('k', audio: input.path, output: dir),
+      throwsA(isA<AiException>()),
+    );
+  });
+
   test('a picture: submitted to the queue with the key, waited for, and downloaded', () async {
     final fake = queue({
       'images': [

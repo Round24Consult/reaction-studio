@@ -1,8 +1,10 @@
+import 'dart:ui';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reaction_studio/core/edit_history.dart';
 import 'package:reaction_studio/core/models/take_edit.dart';
 import 'package:reaction_studio/core/timeline.dart';
-import 'package:reaction_studio/features/editor/zoom_layer.dart';
+import 'package:reaction_studio/core/zoom_math.dart';
 
 import 'models_test.dart' show sampleProject;
 
@@ -64,11 +66,10 @@ void main() {
         const Segment(6, 10, 4, freeze: false),
       ];
       final pieces = outputPieces(segments, const [TakeClip(2, 5), TakeClip(8, 10)]);
-      expect([for (final p in pieces) (p.start, p.end, p.freeze)], [
-        (0.0, 2.0, false),
-        (2.0, 3.0, true),
-        (3.0, 5.0, false),
-      ]);
+      expect(
+        [for (final p in pieces) (p.start, p.end, p.freeze)],
+        [(0.0, 2.0, false), (2.0, 3.0, true), (3.0, 5.0, false)],
+      );
     });
   });
 
@@ -81,28 +82,51 @@ void main() {
     });
 
     test('between keys it eases in and out, and holds outside them', () {
-      const track = ZoomTrack([
-        ZoomKey(0, ZoomValue()),
-        ZoomKey(4, ZoomValue(scale: 3, cx: 0.5, cy: 0.5)),
-      ]);
+      const track = ZoomTrack([ZoomKey(0, ZoomValue()), ZoomKey(4, ZoomValue(scale: 3, cx: 0.5, cy: 0.5))]);
       expect(track.valueAt(-1).scale, 1);
       expect(track.valueAt(2).scale, closeTo(2, 1e-9), reason: 'halfway is halfway');
       expect(track.valueAt(1).scale, lessThan(1.5), reason: 'eases in');
       expect(track.valueAt(5).scale, 3);
     });
 
-    test('the magnified part stays inside the picture', () {
-      final v = const ZoomValue(scale: 2, cx: 0.05, cy: 0.99).clamped();
-      expect(v.cx, 0.25);
-      expect(v.cy, 0.75);
+    test('the scale stays between 1 and 5 and the centre on the picture', () {
+      final v = const ZoomValue(scale: 2, cx: -0.2, cy: 1.4).clamped();
+      expect(v.cx, 0);
+      expect(v.cy, 1);
       expect(const ZoomValue(scale: 9).clamped().scale, ZoomValue.maxScale);
       expect(const ZoomValue(scale: 0.3).clamped().scale, 1);
     });
 
+    test('in its window the magnified part leaves no gap where the picture overflows', () {
+      // Same shape as the window: at 2x the centre keeps a quarter from each edge.
+      final v = zoomInWindow(
+        const ZoomValue(scale: 2, cx: 0.05, cy: 0.99),
+        pictureAspect: 1,
+        windowAspect: 1,
+        fill: true,
+      );
+      expect(v.cx, 0.25);
+      expect(v.cy, 0.75);
+      // A wide picture filling a tall window can be moved sideways without zooming.
+      final pan = zoomInWindow(const ZoomValue(cx: 0), pictureAspect: 16 / 9, windowAspect: 9 / 16, fill: true);
+      expect(pan.cx, closeTo((9 / 16) / (16 / 9) / 2, 1e-9));
+      expect(pan.cy, 0.5);
+      // Fitted, it may move up and down while it stays wholly inside the window.
+      final fit = zoomInWindow(const ZoomValue(cy: 0.1), pictureAspect: 16 / 9, windowAspect: 9 / 16, fill: false);
+      expect(fit.cy, 0.1);
+      expect(fit.cx, 0.5, reason: 'it already spans the width');
+      // Zoomed until it overflows the window's height, it can't leave a gap at the top.
+      final tall = zoomInWindow(
+        const ZoomValue(scale: 5, cy: 0),
+        pictureAspect: 16 / 9,
+        windowAspect: 9 / 16,
+        fill: false,
+      );
+      expect(tall.cy, closeTo((16 / 9) / (9 / 16) / 5 / 2, 1e-9));
+    });
+
     test('without animation an edit changes the whole video', () {
-      final track = const ZoomTrack()
-          .withValue(3, const ZoomValue(scale: 2))
-          .withValue(8, const ZoomValue(scale: 3));
+      final track = const ZoomTrack().withValue(3, const ZoomValue(scale: 2)).withValue(8, const ZoomValue(scale: 3));
       expect(track.keys.length, 1);
       expect(track.valueAt(0).scale, 3);
     });
@@ -124,7 +148,64 @@ void main() {
       final wide = visibleFraction(scale: 1, pictureAspect: 16 / 9, windowAspect: 9 / 8, fill: true);
       expect(wide.$1, closeTo((9 / 8) / (16 / 9), 1e-9));
       expect(wide.$2, 1);
-      expect(visibleFraction(scale: 2, pictureAspect: 16 / 9, windowAspect: 9 / 8, fill: false), (0.5, 0.5));
+      // Fitted, the window also shows the bands above and below the picture.
+      final fitted = visibleFraction(scale: 2, pictureAspect: 16 / 9, windowAspect: 9 / 8, fill: false);
+      expect(fitted.$1, 0.5);
+      expect(fitted.$2, closeTo((16 / 9) / (9 / 8) / 2, 1e-9));
+    });
+
+    test('a picture in its window, as the export places it', () {
+      const window = Size(360, 640);
+      const picture = Size(1600, 900);
+      final fitted = placedPicture(window: window, picture: picture, fill: false);
+      expect(fitted.left, closeTo(0, 1e-9));
+      expect(fitted.width, closeTo(360, 1e-9));
+      expect(fitted.center.dy, closeTo(320, 1e-9));
+      // 2x on the left half: twice as big, its left half across the window.
+      final zoomed = placedPicture(
+        window: window,
+        picture: picture,
+        fill: false,
+        zoom: const ZoomValue(scale: 2, cx: 0.25),
+      );
+      expect(zoomed.width, closeTo(720, 1e-9));
+      expect(zoomed.left, closeTo(0, 1e-9));
+      final filled = placedPicture(window: window, picture: picture, fill: true);
+      expect(filled.height, closeTo(640, 1e-9));
+      expect(filled.center, const Offset(180, 320));
+    });
+
+    test('pinching and dragging follow the fingers', () {
+      const window = Size(400, 400);
+      // Same shape, 2x: dragging the full width moves the centre by half the picture.
+      final moved = gestureZoom(
+        const ZoomValue(scale: 2),
+        scale: 1,
+        delta: const Offset(100, 0),
+        window: window,
+        pictureAspect: 1,
+        fill: true,
+      );
+      expect(moved.cx, closeTo(0.5 - 0.125, 1e-9));
+      final pinched = gestureZoom(
+        const ZoomValue(),
+        scale: 3,
+        delta: Offset.zero,
+        window: window,
+        pictureAspect: 1,
+        fill: true,
+      );
+      expect(pinched.scale, 3);
+      final mirrored = gestureZoom(
+        const ZoomValue(scale: 2),
+        scale: 1,
+        delta: const Offset(100, 0),
+        window: window,
+        pictureAspect: 1,
+        fill: true,
+        mirror: true,
+      );
+      expect(mirrored.cx, closeTo(0.5 + 0.125, 1e-9));
     });
   });
 

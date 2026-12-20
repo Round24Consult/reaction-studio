@@ -62,9 +62,13 @@ const double kStatusMinFont = 0.02;
 const double kStatusCardShortSide = 1080;
 
 class StatusSpec {
-  const StatusSpec({this.text = '', this.font = 0, this.color = 0});
+  const StatusSpec({this.text = '', this.font = 0, this.color = 0, this.scrollSeconds, this.lyricSize = .082});
 
   final String text;
+
+  /// Null for a static status.
+  final int? scrollSeconds;
+  final double lyricSize;
 
   /// Index into [kStatusFonts].
   final int font;
@@ -82,8 +86,13 @@ class StatusSpec {
     return first.length <= 40 ? first : '${first.substring(0, 39).trimRight()}…';
   }
 
-  StatusSpec copyWith({String? text, int? font, int? color}) =>
-      StatusSpec(text: text ?? this.text, font: font ?? this.font, color: color ?? this.color);
+  StatusSpec copyWith({String? text, int? font, int? color, int? scrollSeconds, double? lyricSize}) => StatusSpec(
+    text: text ?? this.text,
+    font: font ?? this.font,
+    color: color ?? this.color,
+    scrollSeconds: scrollSeconds ?? this.scrollSeconds,
+    lyricSize: lyricSize ?? this.lyricSize,
+  );
 
   StatusSpec nextFont() => copyWith(font: (font + 1) % kStatusFonts.length);
   StatusSpec nextColor() => copyWith(color: (color + 1) % kStatusColors.length);

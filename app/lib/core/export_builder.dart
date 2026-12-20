@@ -40,6 +40,10 @@ ExportRequest buildExportRequest({
 }) {
   final edit = project.edit;
   final captions = edit.captions;
+  final stems = edit.stems;
+  final separated = stems != null && stems.enabled && project.hasSourceVideo;
+  final duckMusic = edit.audio.any((a) => a.duck);
+  final speech = captions.duck || duckMusic ? commentaryIntervals(project) : const <(double, double)>[];
   // A photo has no timeline: it is shown for the whole take.
   final segments = sourceSegments(project);
   final clips = effectiveClips(edit.clips, project.cameraDuration);
@@ -76,6 +80,8 @@ ExportRequest buildExportRequest({
         ),
     ],
     sourceVolume: project.sourceVolume,
+    sourceAudioPaths: separated ? stems.files.map(abs).toList() : null,
+    sourceAudioGains: separated ? stems.gains : null,
     micVolume: project.micVolume,
     sourceIsImage: project.sourceIsImage,
     clips: [for (final c in clips) ClipSpec(camStart: c.start, camEnd: c.end)],
@@ -138,9 +144,8 @@ ExportRequest buildExportRequest({
     sourceAdjust: _adjust(edit.sourceAdjust),
     cameraAdjust: _adjust(edit.cameraAdjust),
     cameraCutout: edit.cameraCutout,
-    duck: captions.duck && captions.hasTranscript && !project.sourceIsImage
+    duck: captions.duck && speech.isNotEmpty && project.hasSourceVideo
         ? () {
-            final speech = speechIntervals(captions.words);
             return DuckSpec(
               starts: [for (final s in speech) s.$1],
               ends: [for (final s in speech) s.$2],
@@ -162,9 +167,8 @@ ExportRequest buildExportRequest({
             duck: a.duck,
           ),
     ],
-    musicDuck: captions.hasTranscript && edit.audio.any((a) => a.duck)
+    musicDuck: speech.isNotEmpty && duckMusic
         ? () {
-            final speech = speechIntervals(captions.words);
             return DuckSpec(
               starts: [for (final s in speech) s.$1],
               ends: [for (final s in speech) s.$2],
@@ -172,6 +176,7 @@ ExportRequest buildExportRequest({
             );
           }()
         : null,
+    whistleDuck: project.micVolume > 0 ? edit.whistles?.duck : null,
     micAudioPath: edit.voiceFile == null ? null : abs(edit.voiceFile!),
     effects: [
       for (final e in edit.effects)
@@ -223,36 +228,53 @@ List<ZoomKeySpec> _zoomKeys(ZoomTrack track) => [
   final cover = project.edit.cover!;
   final clips = effectiveClips(project.edit.clips, project.cameraDuration);
   final at = takeToOutput(clips, cover.time);
+  // A later trim can move the chosen frame to the next kept clip.
+  final frameTime = outputToTake(clips, at);
+  final photo = cover.photoFile;
   final title = cover.title.trim();
-  final withTitle = title.isEmpty
-      ? project
-      : project.copyWith(
-          edit: project.edit.copyWith(
-            overlays: [
-              ...project.edit.overlays,
-              OverlayItem(
-                id: 'cover-title',
-                type: OverlayType.text,
-                start: cover.time - 0.5,
-                end: cover.time + 0.5,
-                cy: cover.cy,
-                size: 0.1,
-                text: title,
-                textLook: cover.boxed ? TextLook.box : TextLook.outline,
-                color: cover.color,
-              ),
-            ],
-          ),
-        );
+  final edit = photo == null ? project.edit : TakeEdit(clips: clips);
   final request = buildExportRequest(
-    project: withTitle,
+    project: project.copyWith(
+      edit: edit.copyWith(
+        overlays: [
+          ...edit.overlays,
+          if (title.isNotEmpty)
+            OverlayItem(
+              id: 'cover-title',
+              type: OverlayType.text,
+              start: frameTime - 0.5,
+              end: frameTime + 0.5,
+              cy: cover.cy,
+              size: cover.size,
+              text: title,
+              textLook: cover.boxed ? TextLook.box : TextLook.outline,
+              color: cover.color,
+            ),
+        ],
+      ),
+    ),
     aspect: aspect,
     spec: spec,
-    sourcePath: sourcePath,
+    sourcePath: photo == null ? sourcePath : resolve?.call(photo) ?? photo,
     cameraPath: cameraPath,
     outputPath: '',
     size: size,
     resolve: resolve,
   );
+  if (photo != null) {
+    request.sourceIsImage = true;
+    request.panes = [
+      PaneSpec(
+        content: PaneContent.source,
+        x: 0,
+        y: 0,
+        width: 1,
+        height: 1,
+        fill: cover.fill,
+        cornerRadius: 0,
+        mirror: false,
+      ),
+    ];
+  }
   return (request, at);
 }

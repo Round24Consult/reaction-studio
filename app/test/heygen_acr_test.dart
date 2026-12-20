@@ -130,6 +130,38 @@ void main() {
       expect(AcrCloudClient.signature(creds, 1700000000), expected);
     });
 
+    test('recording and top melody matches retain their own sample times', () async {
+      final sample = File('${dir.path}/s.m4a')..writeAsBytesSync([1]);
+      final fake = Fake(
+        (o, n) => json(200, {
+          'status': {'code': 0},
+          'metadata': {
+            if (n == 1)
+              'music': [
+                {'title': 'Performance'},
+              ],
+            'humming': [
+              {
+                'title': 'Composition',
+                'artists': [
+                  {'name': 'Singer'},
+                ],
+              },
+              {'title': 'Lower ranked guess'},
+            ],
+          },
+        }),
+      );
+      final client = AcrCloudClient(Dio()..httpClientAdapter = fake);
+      final matches = await client.identifyAll(creds, sample.path, at: 30);
+      expect(matches.map((m) => m.title), ['Performance', 'Composition']);
+      expect(matches.first.melody, isFalse);
+      expect(matches.last.melody, isTrue);
+      expect(matches.last.artists, 'Singer');
+      final next = await client.identify(creds, sample.path, at: 45);
+      expect((next!.title, next.at, next.melody), ('Composition', 45, true));
+    });
+
     test('a known song is named, and no result means none', () async {
       final sample = File('${dir.path}/s.m4a')..writeAsBytesSync(List<int>.filled(100, 2));
       var answer = 0;

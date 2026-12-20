@@ -9,7 +9,8 @@ import 'social_models.dart';
 /// Instagram Reels and Facebook Page videos through one Facebook login.
 ///
 /// The Page's access token (it does not expire when made from a long-lived user token) posts to
-/// the Page and to the Instagram professional account linked to it.
+/// the Page and to the Instagram professional account linked to it. The user token (about 60
+/// days) is kept too: Meta's upload sessions for longer Facebook videos take only that one.
 class MetaClient extends SocialClient {
   MetaClient({required super.http, required super.webAuth, required super.server, this.pollEvery, this.retryPause});
 
@@ -92,10 +93,20 @@ class MetaClient extends SocialClient {
         'pageId': page['id'],
         'pageName': page['name'],
         'pageToken': page['access_token'],
+        'userToken': userToken,
+        'appId': appId,
         if (ig != null) 'igId': ig['id'],
         'igUsername': ?igName,
       },
     );
+  }
+
+  /// Adds the app id to logins made before it was kept: longer Facebook videos need it.
+  @override
+  Future<SocialAccount> fresh(SocialAccount account, SocialConfig config) async {
+    final appId = config.metaAppId;
+    if (appId == null || account.str('appId') == appId) return account;
+    return account.copyWith(data: {...account.data, 'appId': appId});
   }
 
   @override
@@ -198,20 +209,85 @@ class MetaClient extends SocialClient {
       );
       return PublishOutcome(url: 'https://www.facebook.com/reel/$videoId', id: videoId);
     }
-    // A normal Page video, uploaded in one request.
-    final form = FormData.fromMap({
-      'description': request.caption,
-      'access_token': token,
-      'source': await MultipartFile.fromFile(request.path, filename: 'video.mp4'),
-    });
+    // Longer or wide: a Page video. Meta refuses a big file sent in one request (413), so the file
+    // goes through a resumable upload session first and the video is made from it.
+    final handle = await _uploadSession(account, request, onProgress);
     final r = await http.post<Map<String, dynamic>>(
-      'https://graph-video.facebook.com/v23.0/$pageId/videos',
-      data: form,
-      onSendProgress: (sent, total) => onProgress(total > 0 ? sent / total : 0),
+      '$graph/$pageId/videos',
+      data: {
+        'access_token': token,
+        'description': request.caption,
+        if (request.title.trim().isNotEmpty) 'title': request.title.trim(),
+        'fbuploader_video_file_chunk': handle,
+      },
+      options: Options(contentType: Headers.formUrlEncodedContentType),
     );
     final videoId = '${r.data!['id']}';
     return PublishOutcome(url: 'https://www.facebook.com/$pageId/videos/$videoId', id: videoId);
   });
+
+  /// Sends the video through Meta's resumable upload and returns the handle a Page video is made
+  /// from. The session takes the user's login, not the Page's. When the connection drops or Meta
+  /// has a passing fault, it asks Meta how much arrived and sends the rest.
+  Future<String> _uploadSession(SocialAccount account, PublishRequest request, void Function(double) onProgress) async {
+    final appId = account.str('appId');
+    final userToken = account.str('userToken');
+    if (appId == null || userToken == null) {
+      throw SocialException(
+        'Facebook: to post videos longer than 90 seconds, reconnect Instagram & Facebook in Settings.',
+        needsReconnect: true,
+      );
+    }
+    return platformCall('Facebook upload', () async {
+      final bytes = request.facts.bytes;
+      final session = await http.post<Map<String, dynamic>>(
+        '$graph/$appId/uploads',
+        queryParameters: {
+          'file_name': 'video.mp4',
+          'file_length': '$bytes',
+          'file_type': 'video/mp4',
+          'access_token': userToken,
+        },
+      );
+      // "upload:<session>", sometimes with "?sig=..." after it: used as given.
+      final url = '$graph/${session.data!['id']}';
+      final auth = 'OAuth $userToken';
+      for (var attempt = 1; ; attempt++) {
+        try {
+          final offset = attempt == 1 ? 0 : await _arrived(url, auth);
+          final r = await http.post<Map<String, dynamic>>(
+            url,
+            data: SocialClient.body(request.path, offset),
+            options: Options(
+              headers: {
+                'Authorization': auth,
+                'file_offset': '$offset',
+                Headers.contentLengthHeader: bytes - offset,
+                Headers.contentTypeHeader: 'application/octet-stream',
+              },
+            ),
+            onSendProgress: (sent, _) => onProgress(bytes > 0 ? (offset + sent) / bytes : 0),
+          );
+          final handle = r.data?['h'];
+          if (handle is String && handle.isNotEmpty) return handle;
+          throw SocialException('Facebook upload: Meta did not say where the video went. Try again.');
+        } on DioException catch (e) {
+          if (attempt == uploadAttempts || !failedForNow(e)) rethrow;
+          await Future<void>.delayed((retryPause ?? const Duration(seconds: 3)) * attempt);
+        }
+      }
+    });
+  }
+
+  /// How many bytes of an upload session Meta has, so an interrupted upload goes on from there.
+  Future<int> _arrived(String url, String auth) async {
+    final r = await http.get<Map<String, dynamic>>(url, options: Options(headers: {'Authorization': auth}));
+    final offset = r.data?['file_offset'];
+    return offset is int ? offset : int.tryParse('$offset') ?? 0;
+  }
+
+  /// Whether an upload failed for a passing reason: the connection broke, or Meta refused for now.
+  static bool failedForNow(DioException e) => connectionFailed(e) || refusedForNow(e);
 
   /// Sends the video to Meta's upload host, trying again when the host refuses it for now.
   ///

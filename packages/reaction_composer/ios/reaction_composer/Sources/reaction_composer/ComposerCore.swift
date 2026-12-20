@@ -322,9 +322,12 @@ public struct ComposerExportRequest {
   public var audioClips: [ComposerAudioClip]
   /// When you talk (take clock) and how low the sounds marked `duck` go then.
   public var musicDuck: ComposerDuck?
+  public var whistleDuck: ComposerDuck?
   /// Your voice from this file instead of the camera's sound (for example after a clean-up);
   /// it runs on the camera's clock.
   public var micAudioURL: URL?
+  public var sourceAudioURLs: [URL]
+  public var sourceAudioGains: [Double]
   public var effects: [ComposerEffect]
   public var transition: ComposerTransition
   /// Seconds, centred on each cut.
@@ -338,7 +341,8 @@ public struct ComposerExportRequest {
     cameraZoom: [ComposerZoomKey] = [], overlays: [ComposerOverlay] = [],
     captions: ComposerCaptions? = nil, sourceAdjust: ComposerAdjust = .none,
     cameraAdjust: ComposerAdjust = .none, cameraCutout: Bool = false, duck: ComposerDuck? = nil,
-    audioClips: [ComposerAudioClip] = [], musicDuck: ComposerDuck? = nil, micAudioURL: URL? = nil,
+    audioClips: [ComposerAudioClip] = [], musicDuck: ComposerDuck? = nil, whistleDuck: ComposerDuck? = nil, micAudioURL: URL? = nil,
+    sourceAudioURLs: [URL] = [], sourceAudioGains: [Double] = [],
     effects: [ComposerEffect] = [], transition: ComposerTransition = .none, transitionDuration: Double = 0.3
   ) {
     self.sourceURL = sourceURL
@@ -364,7 +368,10 @@ public struct ComposerExportRequest {
     self.duck = duck
     self.audioClips = audioClips
     self.musicDuck = musicDuck
+    self.whistleDuck = whistleDuck
     self.micAudioURL = micAudioURL
+    self.sourceAudioURLs = sourceAudioURLs
+    self.sourceAudioGains = sourceAudioGains
     self.effects = effects
     self.transition = transition
     self.transitionDuration = transitionDuration
@@ -540,7 +547,7 @@ public final class ReactionComposer {
     let audioMix: AVMutableAudioMix
     let timeRange: CMTimeRange
     let live: ComposerLiveLook
-    let sourceAudio: AVMutableCompositionTrack?
+    let sourceAudio: [AVMutableCompositionTrack]
     let cameraAudio: AVMutableCompositionTrack?
     /// Where each kept clip landed: output start, take start, length (seconds).
     let clipMap: [ClipPlacement]
@@ -625,26 +632,29 @@ public final class ReactionComposer {
   }
 
   static func audioMix(
-    source: AVMutableCompositionTrack?, camera: AVMutableCompositionTrack?, sourceVolume: Float,
-    micVolume: Float, duck: ComposerDuck? = nil, clips: [ClipPlacement] = [],
-    lanes: [AudioLane] = [], musicDuck: ComposerDuck? = nil
+    source: [AVMutableCompositionTrack], camera: AVMutableCompositionTrack?, sourceVolume: Float,
+    micVolume: Float, sourceGains: [Double] = [], duck: ComposerDuck? = nil, clips: [ClipPlacement] = [],
+    lanes: [AudioLane] = [], musicDuck: ComposerDuck? = nil, whistleDuck: ComposerDuck? = nil
   ) -> AVMutableAudioMix {
     let mix = AVMutableAudioMix()
     var params: [AVMutableAudioMixInputParameters] = []
-    if let source {
-      let p = AVMutableAudioMixInputParameters(track: source)
-      let base = max(0, min(1, sourceVolume))
+    typealias Dips = [(start: Double, end: Double, low: Double)]
+    func dips(_ spec: ComposerDuck?) -> Dips {
+      guard let spec else { return [] }
+      let low = Double(max(0, min(1, spec.level)))
+      return duckRanges(spec.intervals, clips: clips).map { ($0.start, $0.end, low) }
+    }
+    let whistles = dips(whistleDuck)
+    let sourceDips = dips(duck) + whistles
+    let duration = clips.last.map { $0.outStart + $0.duration } ?? 0
+    for (i, track) in source.enumerated() {
+      let p = AVMutableAudioMixInputParameters(track: track)
+      let gain = sourceGains.indices.contains(i) ? Float(sourceGains[i]) : 1
+      let base = max(0, min(1, sourceVolume * gain))
       p.setVolume(base, at: .zero)
-      if let duck, base > 0 {
-        let low = base * max(0, min(1, duck.level))
-        for iv in duckRanges(duck.intervals, clips: clips) {
-          let downStart = max(0, iv.start - duckFall)
-          if iv.start - downStart > 0.001 {
-            p.setVolumeRamp(fromStartVolume: base, toEndVolume: low, timeRange: CMTimeRange(start: time(downStart), end: time(iv.start)))
-          }
-          p.setVolumeRamp(fromStartVolume: low, toEndVolume: low, timeRange: CMTimeRange(start: time(iv.start), end: time(iv.end)))
-          p.setVolumeRamp(fromStartVolume: low, toEndVolume: base, timeRange: CMTimeRange(start: time(iv.end), end: time(iv.end + duckRise)))
-        }
+      if !sourceDips.isEmpty, base > 0 {
+        let clip = ComposerAudioClip(path: "", at: 0, duration: duration, volume: base)
+        applyEnvelope(p, clip, dips: sourceDips)
       }
       params.append(p)
     }
@@ -653,18 +663,12 @@ public final class ReactionComposer {
       p.setVolume(max(0, min(1, micVolume)), at: .zero)
       params.append(p)
     }
-    let talking = musicDuck.map { duckRanges($0.intervals, clips: clips) } ?? []
-    let low = Double(max(0, min(1, musicDuck?.level ?? 1)))
+    let musicDips = dips(musicDuck) + whistles
     for lane in lanes {
       let p = AVMutableAudioMixInputParameters(track: lane.track)
       p.setVolume(0, at: .zero)
       for clip in lane.clips {
-        let points = envelope(clip, talking: clip.duck ? talking : [], low: low)
-        for (a, b) in zip(points, points.dropFirst()) where b.t - a.t > 0.0005 {
-          p.setVolumeRamp(
-            fromStartVolume: Float(a.v), toEndVolume: Float(b.v),
-            timeRange: CMTimeRange(start: time(a.t), end: time(b.t)))
-        }
+        applyEnvelope(p, clip, dips: clip.duck ? musicDips : [])
       }
       params.append(p)
     }
@@ -672,11 +676,11 @@ public final class ReactionComposer {
     return mix
   }
 
-  /// A sound's volume over its stretch, as points to ramp between: its level, faded in and out,
-  /// and lowered to `low` times that while you talk (`talking`: output clock, merged).
-  static func envelope(
-    _ clip: ComposerAudioClip, talking: [(start: Double, end: Double)], low: Double
-  ) -> [(t: Double, v: Double)] {
+  /// Combine fades and independent speech and whistle levels on the output clock.
+  static func applyEnvelope(
+    _ p: AVMutableAudioMixInputParameters, _ clip: ComposerAudioClip,
+    dips: [(start: Double, end: Double, low: Double)]
+  ) {
     let start = clip.at
     let end = clip.at + clip.duration
     let level = Double(max(0, min(1, clip.volume)))
@@ -689,23 +693,30 @@ public final class ReactionComposer {
       return max(0, g)
     }
     func duckGain(_ t: Double) -> Double {
-      for r in talking {
-        if t >= r.start && t <= r.end { return low }
+      var gain = 1.0
+      for r in dips {
+        if t >= r.start && t <= r.end { gain = min(gain, r.low) }
         if t >= r.start - duckFall && t < r.start {
-          return 1 + (low - 1) * (t - (r.start - duckFall)) / duckFall
+          gain = min(gain, 1 + (r.low - 1) * (t - (r.start - duckFall)) / duckFall)
         }
-        if t > r.end && t <= r.end + duckRise { return low + (1 - low) * (t - r.end) / duckRise }
+        if t > r.end && t <= r.end + duckRise {
+          gain = min(gain, r.low + (1 - r.low) * (t - r.end) / duckRise)
+        }
       }
-      return 1
+      return gain
     }
     var times: Set<Double> = [start, end, start + fadeIn, end - fadeOut]
-    for r in talking {
+    for r in dips {
       for t in [r.start - duckFall, r.start, r.end, r.end + duckRise] where t > start && t < end {
         times.insert(t)
       }
     }
-    return times.filter { $0 >= start && $0 <= end }.sorted().map { t in
+    let points = times.filter { $0 >= start && $0 <= end }.sorted().map { t in
       (t: t, v: level * fade(t) * duckGain(t))
+    }
+    for (a, b) in zip(points, points.dropFirst()) where b.t - a.t > 0.0005 {
+      p.setVolumeRamp(fromStartVolume: Float(a.v), toEndVolume: Float(b.v),
+                      timeRange: CMTimeRange(start: time(a.t), end: time(b.t)))
     }
   }
 
@@ -738,11 +749,31 @@ public final class ReactionComposer {
     }
 
     let sourceAsset = AVURLAsset(url: request.sourceURL)
-    let srcVideo = still == nil ? try await sourceAsset.loadTracks(withMediaType: .video).first : nil
-    if still == nil && srcVideo == nil {
+    // An imported clip occupies the main track only, even after cuts and shape changes.
+    let singleTrack = request.segments.isEmpty &&
+      request.cameraURL.standardizedFileURL == request.sourceURL.standardizedFileURL
+    let srcVideo = still == nil && !singleTrack ? try await sourceAsset.loadTracks(withMediaType: .video).first : nil
+    if still == nil && !singleTrack && srcVideo == nil {
       throw ComposerError.missingVideoTrack("source")
     }
-    let srcAudio = srcVideo == nil ? nil : try await sourceAsset.loadTracks(withMediaType: .audio).first
+    // Stem files follow every source split, pause, speed change and replay. Never
+    // silently substitute the original soundtrack if a requested stem is missing.
+    var sourceTracks: [(media: AVAssetTrack, range: CMTimeRange, target: AVMutableCompositionTrack)] = []
+    // AVAssetTrack does not retain its parent asset through insertion.
+    let assets = request.sourceAudioURLs.isEmpty ? [sourceAsset] : request.sourceAudioURLs.map { AVURLAsset(url: $0) }
+    defer { withExtendedLifetime(assets) {} }
+    if srcVideo != nil {
+      for asset in assets {
+        guard let media = try await asset.loadTracks(withMediaType: .audio).first else {
+          if request.sourceAudioURLs.isEmpty { continue }
+          throw ComposerError.invalidRequest("Missing separated audio. Switch back to the original in Audio.")
+        }
+        guard let target = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+        else { throw ComposerError.exportFailed("Couldn't create source audio track.") }
+        sourceTracks.append((media, try await media.load(.timeRange), target))
+      }
+    }
+    let compSrcAudio = sourceTracks.map { $0.target }
     let srcDuration = srcVideo == nil ? CMTime.zero : try await sourceAsset.load(.duration)
     let srcTransform = try await srcVideo?.load(.preferredTransform) ?? .identity
     let srcMinFrame = try await srcVideo?.load(.minFrameDuration) ?? .invalid
@@ -785,12 +816,6 @@ public final class ReactionComposer {
     let outDuration = trackEnd(compCamVideo)
     guard outDuration > .zero else { throw ComposerError.invalidRequest("nothing left to export") }
 
-    var compSrcAudio: AVMutableCompositionTrack?
-    if srcAudio != nil {
-      compSrcAudio = composition.addMutableTrack(
-        withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
-    }
-
     // Source: play ranges and freeze frames laid out along the output timeline.
     let segments =
       (srcVideo == nil ? [] : outputSegments(request.segments, clips: placements))
@@ -802,7 +827,7 @@ public final class ReactionComposer {
       let segEnd = CMTimeMinimum(time(seg.camEnd), outDuration)
       guard segEnd > segStart else { continue }
       try padTo(segStart, compSrcVideo)
-      if let compSrcAudio { try padTo(segStart, compSrcAudio) }
+      for track in compSrcAudio { try padTo(segStart, track) }
       // Insert at the track's real end so rounding never leaves overlaps.
       let at = CMTimeMaximum(trackEnd(compSrcVideo), segStart)
       let wanted = CMTimeSubtract(segEnd, at)
@@ -824,12 +849,16 @@ public final class ReactionComposer {
           if shown != length {
             compSrcVideo.scaleTimeRange(CMTimeRange(start: at, duration: length), toDuration: shown)
           }
-          if let srcAudio, let compSrcAudio {
-            try padTo(at, compSrcAudio)
-            let audioAt = CMTimeMaximum(at, trackEnd(compSrcAudio))
-            try compSrcAudio.insertTimeRange(range, of: srcAudio, at: audioAt)
+          for audio in sourceTracks {
+            let heard = CMTimeRangeGetIntersection(range, otherRange: audio.range)
+            guard heard.duration > .zero else { continue }
+            let delay = time(CMTimeSubtract(heard.start, start).seconds / speed)
+            let audioAt = CMTimeMaximum(CMTimeAdd(at, delay), trackEnd(audio.target))
+            try padTo(audioAt, audio.target)
+            try audio.target.insertTimeRange(heard, of: audio.media, at: audioAt)
             if shown != length {
-              compSrcAudio.scaleTimeRange(CMTimeRange(start: audioAt, duration: length), toDuration: shown)
+              audio.target.scaleTimeRange(CMTimeRange(start: audioAt, duration: heard.duration),
+                                          toDuration: time(heard.duration.seconds / speed))
             }
           }
         }
@@ -842,10 +871,7 @@ public final class ReactionComposer {
         try compSrcVideo.insertTimeRange(frameRange, of: srcVideo, at: at)
         compSrcVideo.scaleTimeRange(
           CMTimeRange(start: at, duration: srcFrameDuration), toDuration: wanted)
-        if let compSrcAudio {
-          try padTo(at, compSrcAudio)
-          compSrcAudio.insertEmptyTimeRange(CMTimeRange(start: trackEnd(compSrcAudio), end: CMTimeAdd(at, wanted)))
-        }
+        for track in compSrcAudio { try padTo(CMTimeAdd(at, wanted), track) }
       }
     }
 
@@ -914,7 +940,7 @@ public final class ReactionComposer {
     }
 
     if ProcessInfo.processInfo.environment["COMPOSER_DEBUG"] != nil {
-      for (name, track) in [("srcV", compSrcVideo), ("srcA", compSrcAudio), ("camV", Optional(compCamVideo)), ("camA", compCamAudio)] {
+      for (name, track) in [("srcV", compSrcVideo), ("srcA", compSrcAudio.first), ("camV", Optional(compCamVideo)), ("camA", compCamAudio)] {
         guard let track else { continue }
         print("[debug] \(name) id=\(track.trackID)")
         for s in track.segments {
@@ -953,8 +979,8 @@ public final class ReactionComposer {
       videoComposition: videoComposition,
       audioMix: audioMix(
         source: compSrcAudio, camera: compCamAudio, sourceVolume: request.sourceVolume,
-        micVolume: request.micVolume, duck: request.duck, clips: placements, lanes: lanes,
-        musicDuck: request.musicDuck),
+        micVolume: request.micVolume, sourceGains: request.sourceAudioGains, duck: request.duck, clips: placements, lanes: lanes,
+        musicDuck: request.musicDuck, whistleDuck: request.whistleDuck),
       timeRange: CMTimeRange(start: .zero, duration: outDuration),
       live: liveLook,
       sourceAudio: compSrcAudio,
@@ -1236,26 +1262,36 @@ enum ZoomMath {
     return clamped(last)
   }
 
-  /// Keeps the magnified region inside the picture.
+  /// Keeps the scale between 1 and `maxScale` and the centre on the picture. Where the centre may
+  /// go also depends on the window's shape: see `inWindow`.
   static func clamped(_ k: ComposerZoomKey) -> Value {
-    let scale = min(max(k.scale, 1), maxScale)
-    let half = 0.5 / scale
-    return Value(scale: scale, cx: min(max(k.cx, half), 1 - half), cy: min(max(k.cy, half), 1 - half))
+    Value(scale: min(max(k.scale, 1), maxScale), cx: min(max(k.cx, 0), 1), cy: min(max(k.cy, 0), 1))
   }
 
-  /// The magnified part of `image`, moved to the origin.
-  static func apply(_ value: Value?, to image: CIImage) -> CIImage {
-    guard let value, value.scale > 1.0001 else { return image }
-    let e = image.extent
-    let w = e.width / value.scale
-    let h = e.height / value.scale
-    // Normalized top-left centre -> Core Image bottom-left pixels.
-    let rect = CGRect(
-      x: e.minX + value.cx * e.width - w / 2,
-      y: e.minY + (1 - value.cy) * e.height - h / 2,
-      width: w, height: h)
-    return image.cropped(to: rect).transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
+  /// Share of the picture's width and height a window shows. At scale 1 a filled window shows
+  /// the part of the picture of its own shape, and a fitted one the whole picture plus the bands
+  /// beside it (more than 1 on one side). Zooming divides both by the scale.
+  static func visible(scale: Double, pictureAspect: Double, windowAspect: Double, fill: Bool) -> (Double, Double) {
+    let s = max(1, scale)
+    guard pictureAspect > 0, windowAspect > 0 else { return (1 / s, 1 / s) }
+    let w = windowAspect / pictureAspect
+    let h = pictureAspect / windowAspect
+    return fill ? (min(1, w) / s, min(1, h) / s) : (max(1, w) / s, max(1, h) / s)
   }
+
+  /// The zoom with its centre moved where the window stays sensible: when the picture overflows
+  /// the window on a side, no gap opens on that side; when it is smaller, it stays wholly inside.
+  static func inWindow(_ v: Value, pictureAspect: Double, windowAspect: Double, fill: Bool) -> Value {
+    let (vw, vh) = visible(scale: v.scale, pictureAspect: pictureAspect, windowAspect: windowAspect, fill: fill)
+    func keep(_ c: Double, _ span: Double) -> Double {
+      let half = span / 2
+      return min(max(c, min(half, 1 - half)), max(half, 1 - half))
+    }
+    return Value(scale: v.scale, cx: keep(v.cx, vw), cy: keep(v.cy, vh))
+  }
+
+  /// The same zoom on a picture flipped left to right.
+  static func mirrored(_ v: Value) -> Value { Value(scale: v.scale, cx: 1 - v.cx, cy: v.cy) }
 }
 
 final class ReactionInstruction: NSObject, AVVideoCompositionInstructionProtocol {
@@ -1441,7 +1477,7 @@ final class ReactionCompositor: NSObject, AVVideoCompositing {
     for (pane, rect) in placed {
       let isSource = pane.content == .source
       guard var image = isSource ? source : camera else { continue }
-      image = ZoomMath.apply(ZoomMath.value(isSource ? look.sourceZoom : look.cameraZoom, at: takeTime), to: image)
+      let zoom = ZoomMath.value(isSource ? look.sourceZoom : look.cameraZoom, at: takeTime)
       image = adjusted(image, isSource ? look.sourceAdjust : look.cameraAdjust)
       var cut = false
       if !isSource && look.cameraCutout, let person = cutout?(image) {
@@ -1451,7 +1487,7 @@ final class ReactionCompositor: NSObject, AVVideoCompositing {
       if pane.mirror { image = upright(image, .upMirrored) }
       let drawn = place(
         image, in: rect, fill: pane.fill, cornerRadius: CGFloat(pane.cornerRadius) * minSide,
-        blurBackdrop: bg.blur && !cut)
+        blurBackdrop: bg.blur && !cut, zoom: pane.mirror ? zoom.map { ZoomMath.mirrored($0) } : zoom)
       canvas = drawn.composited(over: canvas)
     }
 
@@ -1629,29 +1665,38 @@ final class ReactionCompositor: NSObject, AVVideoCompositing {
       .cropped(to: rect)
   }
 
+  /// Draws `image` in `rect`: filling it (cropped to its shape) or fitted inside it, then zoomed
+  /// by `zoom` (picture point cx, cy at the window's centre, magnified by its scale). Where a
+  /// fitted picture doesn't reach, a blurred copy of it shows, or nothing so the background does.
   static func place(
-    _ image: CIImage, in rect: CGRect, fill: Bool, cornerRadius: CGFloat, blurBackdrop: Bool = true
+    _ image: CIImage, in rect: CGRect, fill: Bool, cornerRadius: CGFloat, blurBackdrop: Bool = true,
+    zoom: ZoomMath.Value? = nil
   ) -> CIImage {
     let e = image.extent
-    guard e.width > 0, e.height > 0 else { return CIImage.empty() }
-    func scaled(_ s: CGFloat) -> CIImage {
-      image
-        .transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
-        .transformed(by: CGAffineTransform(scaleX: s, y: s))
-        .transformed(
-          by: CGAffineTransform(
-            translationX: rect.minX + (rect.width - e.width * s) / 2,
-            y: rect.minY + (rect.height - e.height * s) / 2))
-    }
-    let fillScale = max(rect.width / e.width, rect.height / e.height)
+    guard e.width > 0, e.height > 0, rect.width > 0, rect.height > 0 else { return CIImage.empty() }
+    let base = fill
+      ? max(rect.width / e.width, rect.height / e.height)
+      : min(rect.width / e.width, rect.height / e.height)
+    let z = ZoomMath.inWindow(
+      zoom ?? ZoomMath.Value(scale: 1, cx: 0.5, cy: 0.5), pictureAspect: Double(e.width / e.height),
+      windowAspect: Double(rect.width / rect.height), fill: fill)
+    let s = base * CGFloat(z.scale)
+    // The picture point (cx, cy), measured from the top left, lands on the window's centre.
+    let placed = image
+      .transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+      .transformed(by: CGAffineTransform(scaleX: s, y: s))
+      .transformed(
+        by: CGAffineTransform(
+          translationX: rect.midX - CGFloat(z.cx) * e.width * s,
+          y: rect.midY - CGFloat(1 - z.cy) * e.height * s))
+      .cropped(to: rect)
+    let covers = placed.extent.insetBy(dx: 0.5, dy: 0.5).contains(rect.insetBy(dx: 1, dy: 1))
     var result: CIImage
-    if fill {
-      result = scaled(fillScale).cropped(to: rect)
+    if covers || !blurBackdrop {
+      result = placed
     } else {
-      let fitScale = min(rect.width / e.width, rect.height / e.height)
-      let fitted = scaled(fitScale).cropped(to: rect)
-      // Over a blurred copy of itself, or over nothing so the background colour shows.
-      result = blurBackdrop ? fitted.composited(over: blurredFill(image, in: rect)).cropped(to: rect) : fitted
+      // Over a blurred copy of itself where it doesn't reach.
+      result = placed.composited(over: blurredFill(image, in: rect)).cropped(to: rect)
     }
     if cornerRadius > 0.5,
       let mask = CIFilter(

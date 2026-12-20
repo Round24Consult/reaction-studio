@@ -124,8 +124,14 @@ class LibraryNotifier extends AsyncNotifier<LibraryData> {
   Future<LibraryData> _current() async => state.value ?? await future;
 
   Future<void> _commit(LibraryData next) async {
+    final previous = state;
     state = AsyncData(next);
-    await _store.save(next);
+    try {
+      await _store.save(next);
+    } catch (_) {
+      if (identical(state.value, next)) state = previous;
+      rethrow;
+    }
   }
 
   Future<void> addSource(SourceItem item) async {
@@ -142,6 +148,14 @@ class LibraryNotifier extends AsyncNotifier<LibraryData> {
     if (item != null) {
       await _deleteQuietly(_paths.abs(item.file));
       if (item.thumbFile != null) await _deleteQuietly(_paths.abs(item.thumbFile!));
+    }
+    if (item != null && item.isPhoneRecording) {
+      // Only remove the empty folder created by VideoImport.
+      try {
+        await File(_paths.abs(item.file)).parent.delete();
+      } on FileSystemException {
+        // Already gone or still in use.
+      }
     }
     await _commit(cur.copyWith(sources: cur.sources.where((s) => s.id != id).toList()));
     return true;

@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
+import '../../core/models/audio_items.dart';
 import '../../core/models/layout_spec.dart';
 import '../../core/models/overlays.dart';
 import '../../core/models/reaction_project.dart';
 import '../../core/models/take_edit.dart';
+import '../../core/source_timing.dart';
 import '../common/format.dart';
 import '../common/layout_picker.dart';
 
@@ -94,12 +96,14 @@ class LayoutPanel extends StatelessWidget {
     super.key,
     required this.spec,
     required this.onChanged,
+    this.standalone = false,
     required this.cutout,
     required this.onCutout,
   });
 
   final LayoutSpec spec;
   final void Function(LayoutSpec spec, {String? group}) onChanged;
+  final bool standalone;
   final bool cutout;
   final ValueChanged<bool> onCutout;
 
@@ -108,7 +112,7 @@ class LayoutPanel extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        LayoutPicker(value: spec.type, onChanged: (t) => onChanged(spec.copyWith(type: t))),
+        if (!standalone) LayoutPicker(value: spec.type, onChanged: (t) => onChanged(spec.copyWith(type: t))),
         const SizedBox(height: 10),
         Wrap(
           spacing: 8,
@@ -121,12 +125,12 @@ class LayoutPanel extends StatelessWidget {
                 onSelected: (v) => onChanged(spec.copyWith(sourceFill: v)),
               ),
             FilterChip(
-              label: const Text('Fill camera'),
+              label: Text(standalone ? 'Fill video' : 'Fill camera'),
               selected: spec.cameraFill,
               onSelected: (v) => onChanged(spec.copyWith(cameraFill: v)),
             ),
             FilterChip(
-              label: const Text('Mirror camera'),
+              label: Text(standalone ? 'Mirror video' : 'Mirror camera'),
               selected: spec.mirrorCamera,
               onSelected: (v) => onChanged(spec.copyWith(mirrorCamera: v)),
             ),
@@ -142,7 +146,7 @@ class LayoutPanel extends StatelessWidget {
           value: spec.spacing,
           onChanged: (v) => onChanged(spec.copyWith(spacing: v), group: 'spacing'),
         ),
-        SwitchListTile(
+        if (!standalone) SwitchListTile(
           contentPadding: EdgeInsets.zero,
           dense: true,
           title: const Text('Cut out my background'),
@@ -153,7 +157,7 @@ class LayoutPanel extends StatelessWidget {
           value: cutout,
           onChanged: onCutout,
         ),
-        const Text(
+        if (!standalone) const Text(
           'Drag the divider or the bubble in the preview to resize the windows.',
           style: TextStyle(fontSize: 12, color: Colors.white54),
         ),
@@ -216,7 +220,7 @@ class ZoomPanel extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SegmentedButton<PaneKind>(
+        if (sourceShown) SegmentedButton<PaneKind>(
           segments: [
             ButtonSegment(
               value: PaneKind.source,
@@ -385,6 +389,9 @@ class AudioPanel extends StatelessWidget {
     required this.onDuck,
     required this.onDuckLevel,
     this.onCleanVoice,
+    this.onSeparate,
+    this.onImportStems,
+    this.onStems,
     this.hasElevenLabsKey = false,
   });
 
@@ -393,6 +400,9 @@ class AudioPanel extends StatelessWidget {
   /// Switches the cleaned-up voice (ElevenLabs) on or off.
   final ValueChanged<bool>? onCleanVoice;
   final bool hasElevenLabsKey;
+  final VoidCallback? onSeparate;
+  final VoidCallback? onImportStems;
+  final void Function(SourceStems, String?)? onStems;
   final ValueChanged<double> onSourceVolume;
   final ValueChanged<double> onMicVolume;
   final ValueChanged<double> onSync;
@@ -401,7 +411,9 @@ class AudioPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hasVideo = !project.sourceIsImage;
+    final hasVideo = project.hasSourceVideo;
+    final stems = project.edit.stems;
+    final canDuck = commentaryIntervals(project).isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -414,12 +426,56 @@ class AudioPanel extends StatelessWidget {
             onChanged: onSourceVolume,
           ),
         SliderRow(
-          icon: Icons.mic_none,
-          label: 'Your mic',
+          icon: project.standalone ? Icons.audiotrack : Icons.mic_none,
+          label: project.standalone ? 'Clip audio' : 'Your mic',
           value: project.micVolume,
           display: '${(project.micVolume * 100).round()}%',
           onChanged: onMicVolume,
         ),
+        if (hasVideo && stems == null && onSeparate != null)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            leading: const Icon(Icons.multitrack_audio),
+            title: const Text('Separate vocals and backing'),
+            subtitle: const Text('Demucs · Uses your fal.ai account'),
+            onTap: onSeparate,
+          ),
+        if (hasVideo && stems != null && onStems != null) ...[
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: const Text('Use separated tracks'),
+            subtitle: const Text('Switch off to hear the original video. Video volume controls both tracks.'),
+            value: stems.enabled,
+            onChanged: (v) => onStems!(stems.copyWith(enabled: v), null),
+          ),
+          if (stems.enabled) ...[
+            SliderRow(
+              icon: Icons.record_voice_over_outlined,
+              label: 'Vocals',
+              value: stems.vocals,
+              display: '${(stems.vocals * 100).round()}%',
+              onChanged: (v) => onStems!(stems.copyWith(vocals: v), 'vocals'),
+            ),
+            SliderRow(
+              icon: Icons.piano_outlined,
+              label: 'Backing',
+              value: stems.backing,
+              display: '${(stems.backing * 100).round()}%',
+              onChanged: (v) => onStems!(stems.copyWith(backing: v), 'backing'),
+            ),
+          ],
+        ],
+        if (hasVideo && onImportStems != null)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            leading: const Icon(Icons.folder_open),
+            title: const Text('Import vocals and backing'),
+            subtitle: const Text('Select two full-length audio files together.'),
+            onTap: onImportStems,
+          ),
         if (onCleanVoice != null)
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
@@ -428,11 +484,15 @@ class AudioPanel extends StatelessWidget {
                 ? null
                 : const Tooltip(message: 'Needs an ElevenLabs key', child: Icon(Icons.key_outlined, size: 18)),
             title: const Text('Clean up my voice'),
-            subtitle: const Text(
-              'Takes background noise and echo out of your mic with ElevenLabs.',
-              style: TextStyle(fontSize: 12),
+            subtitle: Text(
+              project.edit.whistles?.enhanced != null
+                  ? 'ElevenLabs cleanup replaces whistle effects while enabled.'
+                  : project.standalone
+                      ? 'Sends the clip audio to ElevenLabs for voice cleanup. Music may be removed.'
+                      : 'Takes background noise and echo out of your mic with ElevenLabs.',
+              style: const TextStyle(fontSize: 12),
             ),
-            value: project.edit.voiceFile != null,
+            value: project.edit.cleanVoice,
             onChanged: onCleanVoice,
           ),
         if (hasVideo) ...[
@@ -458,15 +518,15 @@ class AudioPanel extends StatelessWidget {
             dense: true,
             title: const Text('Lower the video while I talk'),
             subtitle: Text(
-              project.edit.captions.hasTranscript
-                  ? 'Uses the times you speak from your captions.'
-                  : 'Transcribe your voice in Captions first.',
+              canDuck
+                  ? 'Uses your caption timing and recorded voice-overs.'
+                  : 'Transcribe your mic or add a voice-over first.',
               style: const TextStyle(fontSize: 12),
             ),
-            value: project.edit.captions.duck && project.edit.captions.hasTranscript,
-            onChanged: project.edit.captions.hasTranscript ? onDuck : null,
+            value: project.edit.captions.duck && canDuck,
+            onChanged: canDuck ? onDuck : null,
           ),
-          if (project.edit.captions.duck && project.edit.captions.hasTranscript)
+          if (project.edit.captions.duck && canDuck)
             SliderRow(
               icon: Icons.volume_down_outlined,
               label: 'While I talk',
@@ -529,16 +589,17 @@ class SliderRow extends StatelessWidget {
 
 /// Export the current shape, and the exports made so far. Pops true to start exporting.
 class ExportSheet extends StatelessWidget {
-  const ExportSheet({super.key, required this.project, required this.onOpen});
+  const ExportSheet({super.key, required this.project, required this.onOpen, this.onReview});
 
   final ReactionProject project;
   final ValueChanged<ExportRecord> onOpen;
+  final VoidCallback? onReview;
 
   @override
   Widget build(BuildContext context) {
     final aspect = project.aspect;
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -558,6 +619,20 @@ class ExportSheet extends StatelessWidget {
                 style: const TextStyle(fontSize: 12, color: Colors.white54),
               ),
             ),
+            if (onReview != null)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.fact_check_outlined),
+                title: const Text('Review before export'),
+                subtitle: Text(
+                  project.micVolume == 0 ? 'Camera mic muted · Check your mix' : 'Check commentary, playback and music',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () {
+                  Navigator.pop(context, false);
+                  onReview!();
+                },
+              ),
             if (project.exports.isNotEmpty) ...[
               const SizedBox(height: 16),
               const Text('Exports', style: TextStyle(fontWeight: FontWeight.w600)),
@@ -966,7 +1041,7 @@ class AdjustPanel extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SegmentedButton<PaneKind>(
+        if (sourceShown) SegmentedButton<PaneKind>(
           segments: [
             ButtonSegment(
               value: PaneKind.source,
