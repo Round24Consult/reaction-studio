@@ -322,9 +322,12 @@ public struct ComposerExportRequest {
   public var audioClips: [ComposerAudioClip]
   /// When you talk (take clock) and how low the sounds marked `duck` go then.
   public var musicDuck: ComposerDuck?
+  public var whistleDuck: ComposerDuck?
   /// Your voice from this file instead of the camera's sound (for example after a clean-up);
   /// it runs on the camera's clock.
   public var micAudioURL: URL?
+  public var sourceAudioURLs: [URL]
+  public var sourceAudioGains: [Double]
   public var effects: [ComposerEffect]
   public var transition: ComposerTransition
   /// Seconds, centred on each cut.
@@ -338,7 +341,8 @@ public struct ComposerExportRequest {
     cameraZoom: [ComposerZoomKey] = [], overlays: [ComposerOverlay] = [],
     captions: ComposerCaptions? = nil, sourceAdjust: ComposerAdjust = .none,
     cameraAdjust: ComposerAdjust = .none, cameraCutout: Bool = false, duck: ComposerDuck? = nil,
-    audioClips: [ComposerAudioClip] = [], musicDuck: ComposerDuck? = nil, micAudioURL: URL? = nil,
+    audioClips: [ComposerAudioClip] = [], musicDuck: ComposerDuck? = nil, whistleDuck: ComposerDuck? = nil, micAudioURL: URL? = nil,
+    sourceAudioURLs: [URL] = [], sourceAudioGains: [Double] = [],
     effects: [ComposerEffect] = [], transition: ComposerTransition = .none, transitionDuration: Double = 0.3
   ) {
     self.sourceURL = sourceURL
@@ -364,7 +368,10 @@ public struct ComposerExportRequest {
     self.duck = duck
     self.audioClips = audioClips
     self.musicDuck = musicDuck
+    self.whistleDuck = whistleDuck
     self.micAudioURL = micAudioURL
+    self.sourceAudioURLs = sourceAudioURLs
+    self.sourceAudioGains = sourceAudioGains
     self.effects = effects
     self.transition = transition
     self.transitionDuration = transitionDuration
@@ -540,7 +547,7 @@ public final class ReactionComposer {
     let audioMix: AVMutableAudioMix
     let timeRange: CMTimeRange
     let live: ComposerLiveLook
-    let sourceAudio: AVMutableCompositionTrack?
+    let sourceAudio: [AVMutableCompositionTrack]
     let cameraAudio: AVMutableCompositionTrack?
     /// Where each kept clip landed: output start, take start, length (seconds).
     let clipMap: [ClipPlacement]
@@ -625,26 +632,29 @@ public final class ReactionComposer {
   }
 
   static func audioMix(
-    source: AVMutableCompositionTrack?, camera: AVMutableCompositionTrack?, sourceVolume: Float,
-    micVolume: Float, duck: ComposerDuck? = nil, clips: [ClipPlacement] = [],
-    lanes: [AudioLane] = [], musicDuck: ComposerDuck? = nil
+    source: [AVMutableCompositionTrack], camera: AVMutableCompositionTrack?, sourceVolume: Float,
+    micVolume: Float, sourceGains: [Double] = [], duck: ComposerDuck? = nil, clips: [ClipPlacement] = [],
+    lanes: [AudioLane] = [], musicDuck: ComposerDuck? = nil, whistleDuck: ComposerDuck? = nil
   ) -> AVMutableAudioMix {
     let mix = AVMutableAudioMix()
     var params: [AVMutableAudioMixInputParameters] = []
-    if let source {
-      let p = AVMutableAudioMixInputParameters(track: source)
-      let base = max(0, min(1, sourceVolume))
+    typealias Dips = [(start: Double, end: Double, low: Double)]
+    func dips(_ spec: ComposerDuck?) -> Dips {
+      guard let spec else { return [] }
+      let low = Double(max(0, min(1, spec.level)))
+      return duckRanges(spec.intervals, clips: clips).map { ($0.start, $0.end, low) }
+    }
+    let whistles = dips(whistleDuck)
+    let sourceDips = dips(duck) + whistles
+    let duration = clips.last.map { $0.outStart + $0.duration } ?? 0
+    for (i, track) in source.enumerated() {
+      let p = AVMutableAudioMixInputParameters(track: track)
+      let gain = sourceGains.indices.contains(i) ? Float(sourceGains[i]) : 1
+      let base = max(0, min(1, sourceVolume * gain))
       p.setVolume(base, at: .zero)
-      if let duck, base > 0 {
-        let low = base * max(0, min(1, duck.level))
-        for iv in duckRanges(duck.intervals, clips: clips) {
-          let downStart = max(0, iv.start - duckFall)
-          if iv.start - downStart > 0.001 {
-            p.setVolumeRamp(fromStartVolume: base, toEndVolume: low, timeRange: CMTimeRange(start: time(downStart), end: time(iv.start)))
-          }
-          p.setVolumeRamp(fromStartVolume: low, toEndVolume: low, timeRange: CMTimeRange(start: time(iv.start), end: time(iv.end)))
-          p.setVolumeRamp(fromStartVolume: low, toEndVolume: base, timeRange: CMTimeRange(start: time(iv.end), end: time(iv.end + duckRise)))
-        }
+      if !sourceDips.isEmpty, base > 0 {
+        let clip = ComposerAudioClip(path: "", at: 0, duration: duration, volume: base)
+        applyEnvelope(p, clip, dips: sourceDips)
       }
       params.append(p)
     }
@@ -653,18 +663,12 @@ public final class ReactionComposer {
       p.setVolume(max(0, min(1, micVolume)), at: .zero)
       params.append(p)
     }
-    let talking = musicDuck.map { duckRanges($0.intervals, clips: clips) } ?? []
-    let low = Double(max(0, min(1, musicDuck?.level ?? 1)))
+    let musicDips = dips(musicDuck) + whistles
     for lane in lanes {
       let p = AVMutableAudioMixInputParameters(track: lane.track)
       p.setVolume(0, at: .zero)
       for clip in lane.clips {
-        let points = envelope(clip, talking: clip.duck ? talking : [], low: low)
-        for (a, b) in zip(points, points.dropFirst()) where b.t - a.t > 0.0005 {
-          p.setVolumeRamp(
-            fromStartVolume: Float(a.v), toEndVolume: Float(b.v),
-            timeRange: CMTimeRange(start: time(a.t), end: time(b.t)))
-        }
+        applyEnvelope(p, clip, dips: clip.duck ? musicDips : [])
       }
       params.append(p)
     }
@@ -672,11 +676,11 @@ public final class ReactionComposer {
     return mix
   }
 
-  /// A sound's volume over its stretch, as points to ramp between: its level, faded in and out,
-  /// and lowered to `low` times that while you talk (`talking`: output clock, merged).
-  static func envelope(
-    _ clip: ComposerAudioClip, talking: [(start: Double, end: Double)], low: Double
-  ) -> [(t: Double, v: Double)] {
+  /// Combine fades and independent speech and whistle levels on the output clock.
+  static func applyEnvelope(
+    _ p: AVMutableAudioMixInputParameters, _ clip: ComposerAudioClip,
+    dips: [(start: Double, end: Double, low: Double)]
+  ) {
     let start = clip.at
     let end = clip.at + clip.duration
     let level = Double(max(0, min(1, clip.volume)))
@@ -689,23 +693,30 @@ public final class ReactionComposer {
       return max(0, g)
     }
     func duckGain(_ t: Double) -> Double {
-      for r in talking {
-        if t >= r.start && t <= r.end { return low }
+      var gain = 1.0
+      for r in dips {
+        if t >= r.start && t <= r.end { gain = min(gain, r.low) }
         if t >= r.start - duckFall && t < r.start {
-          return 1 + (low - 1) * (t - (r.start - duckFall)) / duckFall
+          gain = min(gain, 1 + (r.low - 1) * (t - (r.start - duckFall)) / duckFall)
         }
-        if t > r.end && t <= r.end + duckRise { return low + (1 - low) * (t - r.end) / duckRise }
+        if t > r.end && t <= r.end + duckRise {
+          gain = min(gain, r.low + (1 - r.low) * (t - r.end) / duckRise)
+        }
       }
-      return 1
+      return gain
     }
     var times: Set<Double> = [start, end, start + fadeIn, end - fadeOut]
-    for r in talking {
+    for r in dips {
       for t in [r.start - duckFall, r.start, r.end, r.end + duckRise] where t > start && t < end {
         times.insert(t)
       }
     }
-    return times.filter { $0 >= start && $0 <= end }.sorted().map { t in
+    let points = times.filter { $0 >= start && $0 <= end }.sorted().map { t in
       (t: t, v: level * fade(t) * duckGain(t))
+    }
+    for (a, b) in zip(points, points.dropFirst()) where b.t - a.t > 0.0005 {
+      p.setVolumeRamp(fromStartVolume: Float(a.v), toEndVolume: Float(b.v),
+                      timeRange: CMTimeRange(start: time(a.t), end: time(b.t)))
     }
   }
 
@@ -738,11 +749,31 @@ public final class ReactionComposer {
     }
 
     let sourceAsset = AVURLAsset(url: request.sourceURL)
-    let srcVideo = still == nil ? try await sourceAsset.loadTracks(withMediaType: .video).first : nil
-    if still == nil && srcVideo == nil {
+    // An imported clip occupies the main track only, even after cuts and shape changes.
+    let singleTrack = request.segments.isEmpty &&
+      request.cameraURL.standardizedFileURL == request.sourceURL.standardizedFileURL
+    let srcVideo = still == nil && !singleTrack ? try await sourceAsset.loadTracks(withMediaType: .video).first : nil
+    if still == nil && !singleTrack && srcVideo == nil {
       throw ComposerError.missingVideoTrack("source")
     }
-    let srcAudio = srcVideo == nil ? nil : try await sourceAsset.loadTracks(withMediaType: .audio).first
+    // Stem files follow every source split, pause, speed change and replay. Never
+    // silently substitute the original soundtrack if a requested stem is missing.
+    var sourceTracks: [(media: AVAssetTrack, range: CMTimeRange, target: AVMutableCompositionTrack)] = []
+    // AVAssetTrack does not retain its parent asset through insertion.
+    let assets = request.sourceAudioURLs.isEmpty ? [sourceAsset] : request.sourceAudioURLs.map { AVURLAsset(url: $0) }
+    defer { withExtendedLifetime(assets) {} }
+    if srcVideo != nil {
+      for asset in assets {
+        guard let media = try await asset.loadTracks(withMediaType: .audio).first else {
+          if request.sourceAudioURLs.isEmpty { continue }
+          throw ComposerError.invalidRequest("Missing separated audio. Switch back to the original in Audio.")
+        }
+        guard let target = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+        else { throw ComposerError.exportFailed("Couldn't create source audio track.") }
+        sourceTracks.append((media, try await media.load(.timeRange), target))
+      }
+    }
+    let compSrcAudio = sourceTracks.map { $0.target }
     let srcDuration = srcVideo == nil ? CMTime.zero : try await sourceAsset.load(.duration)
     let srcTransform = try await srcVideo?.load(.preferredTransform) ?? .identity
     let srcMinFrame = try await srcVideo?.load(.minFrameDuration) ?? .invalid
@@ -785,12 +816,6 @@ public final class ReactionComposer {
     let outDuration = trackEnd(compCamVideo)
     guard outDuration > .zero else { throw ComposerError.invalidRequest("nothing left to export") }
 
-    var compSrcAudio: AVMutableCompositionTrack?
-    if srcAudio != nil {
-      compSrcAudio = composition.addMutableTrack(
-        withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
-    }
-
     // Source: play ranges and freeze frames laid out along the output timeline.
     let segments =
       (srcVideo == nil ? [] : outputSegments(request.segments, clips: placements))
@@ -802,7 +827,7 @@ public final class ReactionComposer {
       let segEnd = CMTimeMinimum(time(seg.camEnd), outDuration)
       guard segEnd > segStart else { continue }
       try padTo(segStart, compSrcVideo)
-      if let compSrcAudio { try padTo(segStart, compSrcAudio) }
+      for track in compSrcAudio { try padTo(segStart, track) }
       // Insert at the track's real end so rounding never leaves overlaps.
       let at = CMTimeMaximum(trackEnd(compSrcVideo), segStart)
       let wanted = CMTimeSubtract(segEnd, at)
@@ -824,12 +849,16 @@ public final class ReactionComposer {
           if shown != length {
             compSrcVideo.scaleTimeRange(CMTimeRange(start: at, duration: length), toDuration: shown)
           }
-          if let srcAudio, let compSrcAudio {
-            try padTo(at, compSrcAudio)
-            let audioAt = CMTimeMaximum(at, trackEnd(compSrcAudio))
-            try compSrcAudio.insertTimeRange(range, of: srcAudio, at: audioAt)
+          for audio in sourceTracks {
+            let heard = CMTimeRangeGetIntersection(range, otherRange: audio.range)
+            guard heard.duration > .zero else { continue }
+            let delay = time(CMTimeSubtract(heard.start, start).seconds / speed)
+            let audioAt = CMTimeMaximum(CMTimeAdd(at, delay), trackEnd(audio.target))
+            try padTo(audioAt, audio.target)
+            try audio.target.insertTimeRange(heard, of: audio.media, at: audioAt)
             if shown != length {
-              compSrcAudio.scaleTimeRange(CMTimeRange(start: audioAt, duration: length), toDuration: shown)
+              audio.target.scaleTimeRange(CMTimeRange(start: audioAt, duration: heard.duration),
+                                          toDuration: time(heard.duration.seconds / speed))
             }
           }
         }
@@ -842,10 +871,7 @@ public final class ReactionComposer {
         try compSrcVideo.insertTimeRange(frameRange, of: srcVideo, at: at)
         compSrcVideo.scaleTimeRange(
           CMTimeRange(start: at, duration: srcFrameDuration), toDuration: wanted)
-        if let compSrcAudio {
-          try padTo(at, compSrcAudio)
-          compSrcAudio.insertEmptyTimeRange(CMTimeRange(start: trackEnd(compSrcAudio), end: CMTimeAdd(at, wanted)))
-        }
+        for track in compSrcAudio { try padTo(CMTimeAdd(at, wanted), track) }
       }
     }
 
@@ -914,7 +940,7 @@ public final class ReactionComposer {
     }
 
     if ProcessInfo.processInfo.environment["COMPOSER_DEBUG"] != nil {
-      for (name, track) in [("srcV", compSrcVideo), ("srcA", compSrcAudio), ("camV", Optional(compCamVideo)), ("camA", compCamAudio)] {
+      for (name, track) in [("srcV", compSrcVideo), ("srcA", compSrcAudio.first), ("camV", Optional(compCamVideo)), ("camA", compCamAudio)] {
         guard let track else { continue }
         print("[debug] \(name) id=\(track.trackID)")
         for s in track.segments {
@@ -953,8 +979,8 @@ public final class ReactionComposer {
       videoComposition: videoComposition,
       audioMix: audioMix(
         source: compSrcAudio, camera: compCamAudio, sourceVolume: request.sourceVolume,
-        micVolume: request.micVolume, duck: request.duck, clips: placements, lanes: lanes,
-        musicDuck: request.musicDuck),
+        micVolume: request.micVolume, sourceGains: request.sourceAudioGains, duck: request.duck, clips: placements, lanes: lanes,
+        musicDuck: request.musicDuck, whistleDuck: request.whistleDuck),
       timeRange: CMTimeRange(start: .zero, duration: outDuration),
       live: liveLook,
       sourceAudio: compSrcAudio,

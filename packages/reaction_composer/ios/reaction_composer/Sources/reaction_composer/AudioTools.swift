@@ -21,7 +21,17 @@ public enum AudioTools {
   public static func extractAudio(
     from url: URL, to outputURL: URL, start: Double? = nil, duration: Double? = nil
   ) async throws -> Double {
-    let asset = AVURLAsset(url: url)
+    return try await write(AVURLAsset(url: url), to: outputURL, start: start, duration: duration)
+  }
+
+  public static func renderAudio(_ request: ComposerExportRequest, to outputURL: URL) async throws -> Double {
+    let built = try await ReactionComposer.build(request)
+    return try await write(built.composition, to: outputURL, start: 0, duration: built.timeRange.duration.seconds,
+                           mix: built.audioMix)
+  }
+
+  private static func write(_ asset: AVAsset, to outputURL: URL, start: Double?, duration: Double?,
+                            mix: AVAudioMix? = nil) async throws -> Double {
     guard try await !asset.loadTracks(withMediaType: .audio).isEmpty else { throw AudioToolError.noSound }
     guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
       throw AudioToolError.failed("Couldn't read the sound.")
@@ -29,6 +39,10 @@ public enum AudioTools {
     try? FileManager.default.removeItem(at: outputURL)
     try FileManager.default.createDirectory(
       at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    if let mix {
+      session.audioMix = mix
+      session.audioTimePitchAlgorithm = .spectral
+    }
     if let start, let duration {
       session.timeRange = CMTimeRange(
         start: CMTime(seconds: max(0, start), preferredTimescale: 600),

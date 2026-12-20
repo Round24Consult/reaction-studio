@@ -102,6 +102,10 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
         final found = library.source(widget.sourceId);
         if (found == null) throw StateError('That video or photo is no longer in your library.');
         source = found;
+        if (source.isPhoneRecording) {
+          _aspect = AspectPreset.closest(source.aspect);
+          _spec = const LayoutSpec(type: LayoutType.pip, swap: true, pipX: 0.68, pipWidth: 0.28);
+        }
       }
       final paths = ref.read(appPathsProvider);
       // A photo or a screen needs no player.
@@ -456,6 +460,7 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
         layouts: {_aspect: _spec},
         thumbFile: thumb,
         sourceIsImage: source.isImage,
+        sourceVolume: source.isLyrics ? 0 : 0.8,
         edit: TakeEdit(
           sourceZoom: _takeZoom.track(
             shift: (info.durationSec - result.stopwatchSec).clamp(-1.0, 1.0).toDouble(),
@@ -618,7 +623,7 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
         if (player != null)
           _SourceScrubber(player: player, onSeek: rec.seekSource, onToggle: rec.toggleSource),
         if (_screenMode) _ScreenStatusLine(status: _mirrorStatus),
-        if (!_headphones && !recording && player != null)
+        if (!_headphones && !recording && player != null && !source.isLyrics)
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 2, 16, 4),
             child: Row(
@@ -681,7 +686,7 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (player != null)
+            if (player != null && _source?.isLyrics != true)
               button(
                 _monitorMuted ? Icons.volume_off : Icons.volume_up,
                 _monitorMuted ? 'Unmute video' : 'Mute video while recording',
@@ -764,7 +769,9 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
                 icon: rec.player!.value.isPlaying
                     ? Icons.pause_circle_outline
                     : Icons.play_circle_outline,
-                label: rec.player!.value.isPlaying ? 'Pause video' : 'Play video',
+                label: _source?.isLyrics == true
+                    ? (rec.player!.value.isPlaying ? 'Pause lyrics' : 'Play lyrics')
+                    : (rec.player!.value.isPlaying ? 'Pause video' : 'Play video'),
                 onTap: paused ? null : rec.toggleSource,
               ),
             ],

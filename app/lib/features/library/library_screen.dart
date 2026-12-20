@@ -19,7 +19,9 @@ class LibraryScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final library = ref.watch(libraryProvider);
     final paths = ref.watch(appPathsProvider);
-    final canDownload = ref.watch(featureFlagsProvider).on(AppFeature.sourceDownload);
+    final flags = ref.watch(featureFlagsProvider);
+    final canDownload = flags.on(AppFeature.sourceDownload);
+    final tutorial = flags.on(AppFeature.sourceScreen);
     return Scaffold(
       appBar: AppBar(
         title: const Text('Reaction Studio'),
@@ -63,9 +65,37 @@ class LibraryScreen extends ConsumerWidget {
                 ),
               ),
             ),
-            _header('Your reactions', data.projects.isEmpty ? null : '${data.projects.length}'),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              sliver: SliverToBoxAdapter(
+                child: Row(
+                  children: [
+                    if (flags.on(AppFeature.sourcePhotos) || flags.on(AppFeature.sourceFiles) ||
+                        data.sources.any((s) => !s.isImage))
+                      Expanded(
+                        child: _BigAction(
+                          icon: Icons.video_file_outlined,
+                          label: 'Edit video',
+                          onTap: () => context.push('/edit-video'),
+                        ),
+                      ),
+                    if (tutorial) ...[
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _BigAction(
+                          icon: Icons.screen_share_outlined,
+                          label: 'Phone tutorial',
+                          onTap: () => context.push('/tutorial'),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            _header('Your projects', data.projects.isEmpty ? null : '${data.projects.length}'),
             if (data.projects.isEmpty)
-              const _Empty(text: 'Record a reaction and it shows up here.')
+              const _Empty(text: 'Your recordings and video edits will appear here.')
             else
               SliverList.builder(
                 itemCount: data.projects.length,
@@ -187,6 +217,7 @@ class _ProjectTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final exports = project.exports.length;
+    final thumbnail = project.edit.cover?.previewFile ?? project.thumbFile;
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       leading: SizedBox(
@@ -195,13 +226,14 @@ class _ProjectTile extends ConsumerWidget {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(8),
           child: _Thumb(
-            path: project.thumbFile == null ? null : paths.abs(project.thumbFile!),
-            icon: Icons.face_outlined,
+            path: thumbnail == null ? null : paths.abs(thumbnail),
+            icon: project.standalone ? Icons.movie_outlined : Icons.face_outlined,
           ),
         ),
       ),
       title: Text(project.sourceTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
+        "${project.standalone ? 'Video  ·  ' : ''}"
         '${formatDuration(project.cameraDuration)}  ·  ${formatDate(project.createdAt)}'
         '${exports > 0 ? '  ·  $exports export${exports == 1 ? '' : 's'}' : ''}',
       ),
@@ -210,7 +242,7 @@ class _ProjectTile extends ConsumerWidget {
       onLongPress: () async {
         final ok = await _confirm(
           context,
-          'Delete this reaction?',
+          project.standalone ? 'Delete this video project?' : 'Delete this reaction?',
           'The take and its exports are removed from the app. Videos already saved to Photos stay there.',
         );
         if (ok) await ref.read(libraryProvider.notifier).removeProject(project.id);
@@ -264,7 +296,9 @@ class _SourceTile extends ConsumerWidget {
                   right: 6,
                   bottom: 6,
                   child: _Badge(
-                    source.isTextStatus
+                    source.isLyrics
+                        ? 'Lyrics · ${formatDuration(source.duration)}'
+                        : source.isTextStatus
                         ? 'Text'
                         : source.isImage
                         ? 'Photo'

@@ -13,7 +13,7 @@ enum AiService {
   ),
   fal(
     title: 'fal.ai',
-    uses: 'AI pictures and short videos from a description, editing a picture with words, expanding it and sharper upscaling.',
+    uses: 'Create and edit pictures and videos, or separate source vocals from backing instruments.',
     keyUrl: 'https://fal.ai/dashboard/keys',
     hint: 'key-id:key-secret',
   ),
@@ -31,7 +31,7 @@ enum AiService {
   ),
   acrCloud(
     title: 'ACRCloud',
-    uses: 'Checks your video for copyrighted music before you post.',
+    uses: 'Identify recordings and show possible melodies when your ACRCloud project returns humming matches.',
     keyUrl: 'https://console.acrcloud.com/',
     hint: 'Host, access key and secret of an audio recognition project',
   );

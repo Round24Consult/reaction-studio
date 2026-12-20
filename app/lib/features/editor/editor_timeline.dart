@@ -56,7 +56,9 @@ class EditorTimeline extends StatefulWidget {
     required this.playing,
     required this.thumbs,
     required this.cameraAspect,
+    this.standalone = false,
     required this.sourceIsImage,
+    this.whistleMarkers = const [],
     required this.sourceKeys,
     required this.cameraKeys,
     required this.selectedClip,
@@ -78,7 +80,12 @@ class EditorTimeline extends StatefulWidget {
     this.selectedEffect,
     this.onSelectEffect,
     this.cuts = const [],
+    this.onCover,
+    this.coverPath,
   });
+
+  final VoidCallback? onCover;
+  final String? coverPath;
 
   /// Effects, on the output clock.
   final List<TimelineEffect> effects;
@@ -105,9 +112,11 @@ class EditorTimeline extends StatefulWidget {
   final bool playing;
   final List<TimelineThumb> thumbs;
   final double cameraAspect;
+  final bool standalone;
   final bool sourceIsImage;
 
   /// Zoom keyframe times on the take clock.
+  final List<(double,double)> whistleMarkers;
   final List<double> sourceKeys;
   final List<double> cameraKeys;
   final int? selectedClip;
@@ -139,7 +148,7 @@ class EditorTimeline extends StatefulWidget {
 
 class _EditorTimelineState extends State<EditorTimeline> {
   static const double _rulerH = 20;
-  static const double _videoH = 26;
+  double get _videoH => widget.standalone ? 0 : 26;
   static const double _cameraH = 54;
   static const double _zoomH = 16;
   static const double _captionH = 16;
@@ -331,124 +340,138 @@ class _EditorTimelineState extends State<EditorTimeline> {
                         : const ClampingScrollPhysics(),
                     // The content has a margin for the outer trim handles; the padding shrinks
                     // by the same amount so scroll offset = time x pixels per second.
-                    padding: EdgeInsets.symmetric(horizontal: half - _margin),
-                    child: SizedBox(
-                      width: contentW + 2 * _margin,
-                      height: height,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTapUp: (d) {
-                          final y = d.localPosition.dy;
-                          final x = d.localPosition.dx - _margin;
-                          if (y >= _rulerH && y < _rulerH + _videoH && widget.onSelectVideo != null) {
-                            widget.onSelectVideo!((x / _pps).clamp(0.0, _duration));
-                            return;
-                          }
-                          if (y >= _overlaysTop && y < _overlaysTop + _rowCount * _rowH) {
-                            final row = ((y - _overlaysTop) / _rowH).floor();
-                            final hit = _overlayAt(x, row);
-                            widget.onSelectOverlay?.call(hit == widget.selectedOverlay ? null : hit);
-                            return;
-                          }
-                          if (y >= _soundsTop && y < _soundsTop + _soundRowCount * _rowH) {
-                            final row = ((y - _soundsTop) / _rowH).floor();
-                            final hit = _soundAt(x, row);
-                            widget.onSelectSound?.call(hit == widget.selectedSound ? null : hit);
-                            return;
-                          }
-                          if (y >= _effectsTop && y < _effectsTop + _effectRowCount * _rowH) {
-                            final row = ((y - _effectsTop) / _rowH).floor();
-                            final hit = _effectAt(x, row);
-                            widget.onSelectEffect?.call(hit == widget.selectedEffect ? null : hit);
-                            return;
-                          }
-                          const top = _rulerH + _videoH + _gap;
-                          final onCamera = y >= top && y <= top + _cameraH;
-                          final i = onCamera ? _clipAtX(x) : null;
-                          widget.onSelectClip(i == widget.selectedClip ? null : i);
-                        },
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            Positioned(
-                              left: _margin,
-                              width: contentW,
-                              top: 0,
-                              bottom: 0,
-                              child: CustomPaint(
-                                painter: _LanesPainter(
-                                  duration: _duration,
-                                  pps: _pps,
-                                  pieces: widget.pieces,
-                                  sourceIsImage: widget.sourceIsImage,
-                                  sourceKeys: [
-                                    for (final t in widget.sourceKeys) takeToOutput(widget.clips, t),
-                                  ],
-                                  cameraKeys: [
-                                    for (final t in widget.cameraKeys) takeToOutput(widget.clips, t),
-                                  ],
-                                  rulerH: _rulerH,
-                                  videoH: _videoH,
-                                  gap: _gap,
-                                  cameraH: _cameraH,
-                                  zoomH: _zoomH,
-                                  zoomTop: _zoomTop,
-                                  cues: [
-                                    for (final c in widget.cues)
-                                      (takeToOutput(widget.clips, c.start), takeToOutput(widget.clips, c.end), c.text),
-                                  ],
-                                  captionsTop: _captionsTop,
-                                  captionH: _captionH,
-                                  bars: [
-                                    for (var i = 0; i < widget.overlays.length; i++)
-                                      _Bar(
-                                        takeToOutput(widget.clips, widget.overlays[i].start),
-                                        takeToOutput(widget.clips, widget.overlays[i].end),
-                                        _rows[i],
-                                        widget.overlays[i],
-                                        widget.overlays[i].id == widget.selectedOverlay,
-                                      ),
-                                  ],
-                                  overlaysTop: _overlaysTop,
-                                  rowH: _rowH,
-                                  highlights: widget.videoHighlights,
-                                  sounds: [
-                                    for (var i = 0; i < widget.sounds.length; i++)
-                                      (widget.sounds[i], _soundRows[i], widget.sounds[i].id == widget.selectedSound),
-                                  ],
-                                  soundsTop: _soundsTop,
-                                  effects: [
-                                    for (var i = 0; i < widget.effects.length; i++)
-                                      (widget.effects[i], _effectRows[i], widget.effects[i].id == widget.selectedEffect),
-                                  ],
-                                  effectsTop: _effectsTop,
-                                  cuts: widget.cuts,
-                                ),
-                              ),
-                            ),
-                            for (var i = 0; i < widget.clips.length; i++) _clip(i),
-                            if (widget.selectedClip != null &&
-                                widget.selectedClip! < widget.clips.length) ...[
-                              _handle(widget.selectedClip!, TrimEdge.start),
-                              _handle(widget.selectedClip!, TrimEdge.end),
-                            ],
-                          ],
+                    padding: EdgeInsets.only(right: half - _margin),
+                    child: Row(children: [
+                      SizedBox(
+                        width: half - _margin,
+                        height: height,
+                        child: widget.onCover == null ? null : Align(
+                          alignment: Alignment.topRight,
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: _rulerH + 6, right: 4),
+                            child: _CoverTile(path: widget.coverPath, onTap: widget.onCover!),
+                          ),
                         ),
                       ),
-                    ),
+                      SizedBox(
+                        width: contentW + 2 * _margin,
+                        height: height,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTapUp: (d) {
+                            final y = d.localPosition.dy;
+                            final x = d.localPosition.dx - _margin;
+                            if (y >= _rulerH && y < _rulerH + _videoH && widget.onSelectVideo != null) {
+                              widget.onSelectVideo!((x / _pps).clamp(0.0, _duration));
+                              return;
+                            }
+                            if (y >= _overlaysTop && y < _overlaysTop + _rowCount * _rowH) {
+                              final row = ((y - _overlaysTop) / _rowH).floor();
+                              final hit = _overlayAt(x, row);
+                              widget.onSelectOverlay?.call(hit == widget.selectedOverlay ? null : hit);
+                              return;
+                            }
+                            if (y >= _soundsTop && y < _soundsTop + _soundRowCount * _rowH) {
+                              final row = ((y - _soundsTop) / _rowH).floor();
+                              final hit = _soundAt(x, row);
+                              widget.onSelectSound?.call(hit == widget.selectedSound ? null : hit);
+                              return;
+                            }
+                            if (y >= _effectsTop && y < _effectsTop + _effectRowCount * _rowH) {
+                              final row = ((y - _effectsTop) / _rowH).floor();
+                              final hit = _effectAt(x, row);
+                              widget.onSelectEffect?.call(hit == widget.selectedEffect ? null : hit);
+                              return;
+                            }
+                            final top = _rulerH + _videoH + _gap;
+                            final onCamera = y >= top && y <= top + _cameraH;
+                            final i = onCamera ? _clipAtX(x) : null;
+                            widget.onSelectClip(i == widget.selectedClip ? null : i);
+                          },
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Positioned(
+                                left: _margin,
+                                width: contentW,
+                                top: 0,
+                                bottom: 0,
+                                child: CustomPaint(
+                                  painter: _LanesPainter(
+                                    duration: _duration,
+                                    pps: _pps,
+                                    pieces: widget.pieces,
+                                    sourceIsImage: widget.sourceIsImage,
+                                    whistleMarkers: widget.whistleMarkers,
+                                    sourceKeys: [
+                                      for (final t in widget.sourceKeys) takeToOutput(widget.clips, t),
+                                    ],
+                                    cameraKeys: [
+                                      for (final t in widget.cameraKeys) takeToOutput(widget.clips, t),
+                                    ],
+                                    rulerH: _rulerH,
+                                    videoH: _videoH,
+                                    gap: _gap,
+                                    cameraH: _cameraH,
+                                    zoomH: _zoomH,
+                                    zoomTop: _zoomTop,
+                                    cues: [
+                                      for (final c in widget.cues)
+                                        (takeToOutput(widget.clips, c.start), takeToOutput(widget.clips, c.end), c.text),
+                                    ],
+                                    captionsTop: _captionsTop,
+                                    captionH: _captionH,
+                                    bars: [
+                                      for (var i = 0; i < widget.overlays.length; i++)
+                                        _Bar(
+                                          takeToOutput(widget.clips, widget.overlays[i].start),
+                                          takeToOutput(widget.clips, widget.overlays[i].end),
+                                          _rows[i],
+                                          widget.overlays[i],
+                                          widget.overlays[i].id == widget.selectedOverlay,
+                                        ),
+                                    ],
+                                    overlaysTop: _overlaysTop,
+                                    rowH: _rowH,
+                                    highlights: widget.videoHighlights,
+                                    sounds: [
+                                      for (var i = 0; i < widget.sounds.length; i++)
+                                        (widget.sounds[i], _soundRows[i], widget.sounds[i].id == widget.selectedSound),
+                                    ],
+                                    soundsTop: _soundsTop,
+                                    effects: [
+                                      for (var i = 0; i < widget.effects.length; i++)
+                                        (widget.effects[i], _effectRows[i], widget.effects[i].id == widget.selectedEffect),
+                                    ],
+                                    effectsTop: _effectsTop,
+                                    cuts: widget.cuts,
+                                  ),
+                                ),
+                              ),
+                              for (var i = 0; i < widget.clips.length; i++) _clip(i),
+                              if (widget.selectedClip != null &&
+                                  widget.selectedClip! < widget.clips.length) ...[
+                                _handle(widget.selectedClip!, TrimEdge.start),
+                                _handle(widget.selectedClip!, TrimEdge.end),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ]),
                   ),
                 ),
               ),
               // Lane icons on the left and the playhead in the middle.
-              const Positioned(
+              if (!widget.standalone) const Positioned(
                 left: 8,
                 top: _rulerH + 5,
                 child: Icon(Icons.movie_outlined, size: 16, color: Colors.white38),
               ),
-              const Positioned(
+              Positioned(
                 left: 8,
                 top: _rulerH + _videoH + _gap + _cameraH / 2 - 8,
-                child: Icon(Icons.person_outline, size: 16, color: Colors.white38),
+                child: Icon(widget.standalone ? Icons.movie_outlined : Icons.person_outline, size: 16, color: Colors.white38),
               ),
               if (widget.cues.isNotEmpty)
                 Positioned(
@@ -661,6 +684,7 @@ class _LanesPainter extends CustomPainter {
     required this.pps,
     required this.pieces,
     required this.sourceIsImage,
+    required this.whistleMarkers,
     required this.sourceKeys,
     required this.cameraKeys,
     required this.rulerH,
@@ -707,6 +731,7 @@ class _LanesPainter extends CustomPainter {
   final double pps;
   final List<OutputPiece> pieces;
   final bool sourceIsImage;
+  final List<(double,double)> whistleMarkers;
   final List<double> sourceKeys;
   final List<double> cameraKeys;
   final double rulerH;
@@ -727,7 +752,7 @@ class _LanesPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     _ruler(canvas);
-    _video(canvas);
+    if (videoH > 0) _video(canvas);
     _captions(canvas);
     _overlays(canvas);
     _sounds(canvas);
@@ -885,6 +910,10 @@ class _LanesPainter extends CustomPainter {
   }
 
   void _ruler(Canvas canvas) {
+    final marker = Paint()..color = Colors.amberAccent;
+    for (final (a,b) in whistleMarkers) {
+      if (b > a) canvas.drawRect(Rect.fromLTRB(a*pps,rulerH-3,b*pps,rulerH),marker);
+    }
     const steps = [0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0];
     final step = steps.firstWhere((s) => s * pps >= 64, orElse: () => 600);
     final tick = Paint()..color = Colors.white24;
@@ -987,4 +1016,68 @@ class _Bar {
   final int row;
   final OverlayItem item;
   final bool selected;
+}
+
+class _CoverTile extends StatelessWidget {
+  const _CoverTile({required this.path, required this.onTap});
+
+  final String? path;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final image = path;
+    return Semantics(
+      label: 'Edit video cover',
+      button: true,
+      excludeSemantics: true,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: SizedBox(
+          width: 60,
+          height: 72,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              const ColoredBox(color: Color(0xff29292e)),
+              if (image != null)
+                Image.file(
+                  File(image),
+                  fit: BoxFit.cover,
+                  cacheWidth: 180,
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                ),
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Colors.black26, Colors.black87],
+                  ),
+                ),
+              ),
+              Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  key: const Key('timeline-cover'),
+                  onTap: onTap,
+                  child: const Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.edit_outlined, size: 21, color: Colors.white),
+                      SizedBox(height: 4),
+                      Text(
+                        'Cover',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.white),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

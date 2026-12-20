@@ -76,31 +76,66 @@ enum CutTransition {
   final String label;
 }
 
-/// The video's cover: a frame (take clock) and an optional title drawn on it.
+/// A frame on the take clock or a project-relative photo, with an optional title.
 class CoverSettings {
-  const CoverSettings({required this.time, this.title = '', this.boxed = false, this.color = 0xFFFFFF, this.cy = 0.22});
+  const CoverSettings({
+    required this.time,
+    this.title = '',
+    this.boxed = false,
+    this.color = 0xFFFFFF,
+    this.cy = 0.22,
+    this.size = 0.1,
+    this.photoFile,
+    this.fill = true,
+    this.previewFile,
+  });
 
   final double time;
   final String title;
-
-  /// A box behind the title instead of an outline.
   final bool boxed;
-
-  /// 0xRRGGBB: the text colour, or the box colour when [boxed].
   final int color;
-
-  /// Title centre, normalized from the top.
   final double cy;
+  final double size;
+  final String? photoFile;
+  final bool fill;
 
-  CoverSettings copyWith({double? time, String? title, bool? boxed, int? color, double? cy}) => CoverSettings(
+  /// A saved thumbnail for the timeline and library. Exports render at full size.
+  final String? previewFile;
+
+  CoverSettings copyWith({
+    double? time,
+    String? title,
+    bool? boxed,
+    int? color,
+    double? cy,
+    double? size,
+    String? photoFile,
+    bool useVideo = false,
+    bool? fill,
+    String? previewFile,
+  }) => CoverSettings(
     time: time ?? this.time,
     title: title ?? this.title,
     boxed: boxed ?? this.boxed,
     color: color ?? this.color,
     cy: cy ?? this.cy,
+    size: size ?? this.size,
+    photoFile: useVideo ? null : photoFile ?? this.photoFile,
+    fill: fill ?? this.fill,
+    previewFile: previewFile ?? this.previewFile,
   );
 
-  Map<String, dynamic> toJson() => {'time': time, 'title': title, 'boxed': boxed, 'color': color, 'cy': cy};
+  Map<String, dynamic> toJson() => {
+    'time': time,
+    'title': title,
+    'boxed': boxed,
+    'color': color,
+    'cy': cy,
+    'size': size,
+    if (photoFile != null) 'photoFile': photoFile,
+    if (!fill) 'fill': false,
+    if (previewFile != null) 'previewFile': previewFile,
+  };
 
   factory CoverSettings.fromJson(Map<String, dynamic> j) => CoverSettings(
     time: (j['time'] as num).toDouble(),
@@ -108,6 +143,10 @@ class CoverSettings {
     boxed: j['boxed'] as bool? ?? false,
     color: (j['color'] as num?)?.toInt() ?? 0xFFFFFF,
     cy: (j['cy'] as num?)?.toDouble() ?? 0.22,
+    size: (j['size'] as num?)?.toDouble() ?? 0.1,
+    photoFile: j['photoFile'] as String?,
+    fill: j['fill'] as bool? ?? true,
+    previewFile: j['previewFile'] as String?,
   );
 
   @override
@@ -117,8 +156,22 @@ class CoverSettings {
       other.title == title &&
       other.boxed == boxed &&
       other.color == color &&
-      other.cy == cy;
+      other.cy == cy &&
+      other.size == size &&
+      other.photoFile == photoFile &&
+      other.fill == fill &&
+      other.previewFile == previewFile;
 
   @override
-  int get hashCode => Object.hash(time, title, boxed, color, cy);
+  int get hashCode => Object.hash(
+    time,
+    title,
+    boxed,
+    color,
+    cy,
+    size,
+    photoFile,
+    fill,
+    previewFile,
+  );
 }

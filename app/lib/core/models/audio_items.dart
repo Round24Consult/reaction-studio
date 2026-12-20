@@ -296,3 +296,48 @@ List<int> packRows(List<(double, double)> spans) {
   }
   return rows;
 }
+
+/// Full-length source tracks, with vocals first. File paths are relative to Documents.
+class SourceStems {
+  const SourceStems(this.files, {this.enabled = true, this.vocals = 1, this.backing = 0});
+
+  final List<String> files;
+  final bool enabled;
+  final double vocals;
+  final double backing;
+
+  List<double> get gains => [vocals, for (final _ in files.skip(1)) backing];
+
+  SourceStems copyWith({bool? enabled, double? vocals, double? backing}) => SourceStems(
+    files,
+    enabled: enabled ?? this.enabled,
+    vocals: vocals ?? this.vocals,
+    backing: backing ?? this.backing,
+  );
+
+  Map<String, dynamic> toJson() => {'files': files, 'enabled': enabled, 'vocals': vocals, 'backing': backing};
+
+  static SourceStems? fromJson(Object? data) {
+    if (data is! Map || data['files'] is! List) return null;
+    final files = (data['files'] as List).whereType<String>().toList();
+    if (files.length < 2 || files.any((s) => s.isEmpty)) return null;
+    return SourceStems(
+      files,
+      enabled: data['enabled'] == true,
+      vocals: (data['vocals'] as num? ?? 1).clamp(0, 1).toDouble(),
+      backing: (data['backing'] as num? ?? 0).clamp(0, 1).toDouble(),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is SourceStems &&
+      enabled == other.enabled &&
+      vocals == other.vocals &&
+      backing == other.backing &&
+      files.length == other.files.length &&
+      files.asMap().entries.every((e) => other.files[e.key] == e.value);
+
+  @override
+  int get hashCode => Object.hash(Object.hashAll(files), enabled, vocals, backing);
+}

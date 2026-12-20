@@ -84,7 +84,7 @@ class _SourcePickerSheet extends ConsumerWidget {
               ListTile(
                 leading: const Icon(Icons.text_fields),
                 title: const Text('Write something'),
-                subtitle: const Text('Type a status, then react to it'),
+                subtitle: const Text('Type a status or scroll lyrics'),
                 onTap: () => Navigator.pop(context, 'text'),
               ),
             if (features.on(AppFeature.sourcePhotos))
@@ -130,6 +130,7 @@ class _SourcePickerSheet extends ConsumerWidget {
                   subtitle: Text(
                     [
                       if (s.platform != null) s.platform!,
+                      if (s.isLyrics) 'Lyrics',
                       if (s.isScreenRecording) 'Screen',
                       s.isTextStatus
                           ? 'Text'

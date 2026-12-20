@@ -1,0 +1,25 @@
+#!/bin/bash
+# Create the two files for Audio → Import vocals and backing, entirely locally.
+set -euo pipefail
+if [[ $# != 2 || ! -f "$1" ]]; then
+  echo 'Usage: tools/separate-source SOURCE_VIDEO NEW_OUTPUT_DIRECTORY' >&2
+  exit 2
+fi
+for program in uv ffmpeg ffprobe; do
+  command -v "$program" >/dev/null || { echo "Install $program first." >&2; exit 1; }
+done
+if [[ -e "$2" ]]; then
+  echo "Choose a new output folder to avoid overwriting existing tracks." >&2
+  exit 1
+fi
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Normalize the name and explicitly choose the first audio track, as the editor does.
+ffmpeg -nostdin -v error -i "$1" -map 0:a:0 -ar 44100 -ac 2 "$work/source.wav"
+uv run --no-project --python 3.13 --with demucs==4.0.1 --with torch==2.8.0 \
+  --with torchaudio==2.8.0 --with soundfile==0.14.0 \
+  python -m demucs.separate -n htdemucs --two-stems vocals --device cpu --out "$work" "$work/source.wav"
+mkdir "$2"
+mv "$work/htdemucs/source/vocals.wav" "$2/vocals.wav"
+mv "$work/htdemucs/source/no_vocals.wav" "$2/backing.wav"
+echo "In Audio → Import vocals and backing, select both WAV files in $2 and choose vocals.wav as the voice."

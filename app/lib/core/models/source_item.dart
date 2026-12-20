@@ -31,7 +31,7 @@ class SourceItem {
   final int height;
   final double fps;
 
-  /// 'download', 'photos', 'files', 'screen' (a recorded Mac screen) or 'text' (a typed
+  /// 'download', 'photos', 'files', 'screen' (a recorded Mac screen) 'lyrics' (a silent scroll) or 'text' (a typed
   /// status, stored as a picture).
   final String origin;
   final String? url;
@@ -43,14 +43,16 @@ class SourceItem {
 
   bool get isImage => kind == 'image';
 
-  /// A Mac screen recorded during a take.
-  bool get isScreenRecording => origin == 'screen';
+  bool get isPhoneRecording => origin == 'phoneScreen';
+  bool get isScreenRecording => origin == 'screen' || isPhoneRecording;
+
+  bool get isLyrics => origin == 'lyrics';
 
   /// A typed status, stored as a picture.
   bool get isTextStatus => origin == 'text';
 
   /// What to call it in messages.
-  String get kindName => isTextStatus ? 'status' : (isImage ? 'photo' : 'video');
+  String get kindName => isLyrics ? 'scrolling lyrics' : isTextStatus ? 'status' : (isImage ? 'photo' : 'video');
 
   double get aspect => (width > 0 && height > 0) ? width / height : 16 / 9;
 

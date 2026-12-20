@@ -222,7 +222,10 @@ class ExportRequest {
     this.duck,
     this.audioClips,
     this.musicDuck,
+    this.whistleDuck,
     this.micAudioPath,
+    this.sourceAudioPaths,
+    this.sourceAudioGains,
     this.effects,
     this.transition,
     this.transitionDuration,
@@ -266,9 +269,14 @@ class ExportRequest {
 
   /// When you talk (take clock) and how low the sounds marked duck go then.
   DuckSpec? musicDuck;
+  DuckSpec? whistleDuck;
 
   /// Your voice from this file (on the camera's clock) instead of the camera's own sound.
   String? micAudioPath;
+
+  /// Optional separated tracks, on the source clock. First vocals, then backing.
+  List<String>? sourceAudioPaths;
+  List<double>? sourceAudioGains;
   List<EffectSpec>? effects;
 
   /// Null: none.
@@ -350,9 +358,17 @@ class MomentSpec {
   double confidence;
 }
 
+/// An estimated microphone phrase with one pitch sample per 40 ms (0 for gaps).
+class WhistleSpec {
+  WhistleSpec({required this.start,required this.end,required this.hz});
+  double start;
+  double end;
+  List<double> hz;
+}
+
 /// How a take sounds over time.
 class TakeAnalysisSpec {
-  TakeAnalysisSpec({required this.step, required this.loudness, required this.moments});
+  TakeAnalysisSpec({required this.step, required this.loudness, required this.moments, this.correlation, this.classified});
 
   /// Seconds between loudness values.
   double step;
@@ -360,6 +376,8 @@ class TakeAnalysisSpec {
   /// 0..1 every [step] seconds from the start.
   List<double> loudness;
   List<MomentSpec> moments;
+  double? correlation;
+  bool? classified;
 }
 
 class MediaInfo {
@@ -428,6 +446,10 @@ abstract class ComposerHostApi {
   @async
   MediaInfo importImage(String path, String outputPath, int maxSide);
 
+  /// Turn text tiles and a fixed reading guide into a silent source movie.
+  @async
+  void scrollText(List<String> tiles, String guide, String outputPath, double startY, double endY, double seconds);
+
   /// playAndRecord + defaultToSpeaker + allowBluetoothA2DP + mixWithOthers.
   void configureRecordingAudioSession();
 
@@ -486,6 +508,20 @@ abstract class ComposerHostApi {
   /// Listens to the take at [path]: loudness over time, and where it hears laughing or excitement.
   @async
   TakeAnalysisSpec analyzeTake(String path);
+
+  /// Renders the actual edit's mix without encoding any video.
+  @async
+  double renderAudio(ExportRequest request, String outputPath);
+
+  @async
+  List<WhistleSpec> scanWhistles(String path);
+
+  @async
+  void enhanceWhistles(String path, String outputPath, List<WhistleSpec> phrases, String preset);
+
+  /// Analyze rendered audio, optionally comparing a time-aligned reference.
+  @async
+  TakeAnalysisSpec inspectAudio(String path, String? referencePath);
 
   /// [texts] translated on the device into [to] (a language code such as "es"), from [from]
   /// (null: detect it). Errors: needs_download, unsupported, unavailable, failed.

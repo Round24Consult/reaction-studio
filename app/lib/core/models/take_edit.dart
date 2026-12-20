@@ -4,6 +4,7 @@ import 'audio_items.dart';
 import 'effects.dart';
 import 'overlays.dart';
 import 'segment.dart';
+import 'whistles.dart';
 
 /// A stretch of the take kept in the video, in camera-clock seconds.
 class TakeClip {
@@ -232,6 +233,8 @@ class TakeEdit {
     this.cameraCutout = false,
     this.sourceTiming,
     this.audio = const [],
+    this.stems,
+    this.whistles,
     this.cleanVoiceFile,
     this.cleanVoice = false,
     this.effects = const [],
@@ -256,11 +259,15 @@ class TakeEdit {
   /// Your voice with the background noise taken out (relative path), once made.
   final String? cleanVoiceFile;
 
+  /// Separated source audio. The original video is always preserved.
+  final SourceStems? stems;
+  final WhistleTrack? whistles;
+
   /// Use [cleanVoiceFile] instead of the camera's own sound.
   final bool cleanVoice;
 
   /// The camera sound to use: the cleaned-up voice when it's on and made.
-  String? get voiceFile => cleanVoice ? cleanVoiceFile : null;
+  String? get voiceFile => cleanVoice ? cleanVoiceFile : whistles?.enhanced;
 
   /// When the video plays and holds, if you changed it (take clock, before the sync offset).
   /// Null: as recorded.
@@ -292,6 +299,9 @@ class TakeEdit {
     Adjust? cameraAdjust,
     bool? cameraCutout,
     List<AudioItem>? audio,
+    SourceStems? stems,
+    WhistleTrack? whistles,
+    bool clearStems = false,
     bool? cleanVoice,
     List<EffectItem>? effects,
     CutTransition? transition,
@@ -308,6 +318,8 @@ class TakeEdit {
     cameraCutout: cameraCutout ?? this.cameraCutout,
     sourceTiming: sourceTiming,
     audio: audio ?? this.audio,
+    stems: clearStems ? null : stems ?? this.stems,
+    whistles: whistles ?? this.whistles,
     cleanVoiceFile: cleanVoiceFile,
     cleanVoice: cleanVoice ?? this.cleanVoice,
     effects: effects ?? this.effects,
@@ -344,6 +356,8 @@ class TakeEdit {
         cameraCutout: cameraCutout,
         sourceTiming: sourceTiming == null ? this.sourceTiming : sourceTiming(),
         audio: audio,
+        stems: stems,
+        whistles: whistles,
         cleanVoiceFile: cleanVoiceFile == null ? this.cleanVoiceFile : cleanVoiceFile(),
         cleanVoice: cleanVoice ?? this.cleanVoice,
         effects: effects,
@@ -398,6 +412,8 @@ class TakeEdit {
     'cameraCutout': cameraCutout,
     if (sourceTiming != null) 'sourceTiming': [for (final s in sourceTiming!) s.toJson()],
     if (audio.isNotEmpty) 'audio': [for (final a in audio) a.toJson()],
+    if (stems != null) 'stems': stems!.toJson(),
+    if (whistles != null) 'whistles': whistles!.toJson(),
     if (cleanVoiceFile != null) 'cleanVoiceFile': cleanVoiceFile,
     if (cleanVoice) 'cleanVoice': cleanVoice,
     if (effects.isNotEmpty) 'effects': [for (final e in effects) e.toJson()],
@@ -424,6 +440,8 @@ class TakeEdit {
               ?.map((s) => Segment.fromJson(s as Map<String, dynamic>))
               .toList(),
           audio: [for (final a in j['audio'] as List? ?? const []) AudioItem.fromJson(a as Map<String, dynamic>)],
+          stems: SourceStems.fromJson(j['stems']),
+          whistles: WhistleTrack.fromJson(j['whistles']),
           cleanVoiceFile: j['cleanVoiceFile'] as String?,
           cleanVoice: j['cleanVoice'] as bool? ?? false,
           effects: [for (final e in j['effects'] as List? ?? const []) EffectItem.fromJson(e as Map<String, dynamic>)],
@@ -442,6 +460,8 @@ class TakeEdit {
         other.sourceAdjust != sourceAdjust ||
         other.cameraAdjust != cameraAdjust ||
         other.cameraCutout != cameraCutout ||
+        other.stems != stems ||
+        other.whistles != whistles ||
         other.cleanVoiceFile != cleanVoiceFile ||
         other.cleanVoice != cleanVoice ||
         other.transition != transition ||
@@ -482,6 +502,8 @@ class TakeEdit {
     cameraCutout,
     sourceTiming == null ? null : Object.hashAll(sourceTiming!),
     Object.hashAll(audio),
+    stems,
+    whistles,
     cleanVoiceFile,
     cleanVoice,
     Object.hashAll(effects),

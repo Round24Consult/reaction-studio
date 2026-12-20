@@ -4,6 +4,7 @@ import '../features/downloader/downloader_screen.dart';
 import '../features/editor/editor_screen.dart';
 import '../features/export/result_screen.dart';
 import '../features/library/library_screen.dart';
+import '../features/library/video_workflow.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/studio/status_composer.dart';
 import '../features/studio/studio_screen.dart';
@@ -31,6 +32,8 @@ GoRouter buildRouter() => GoRouter(
           path: 'download',
           builder: (context, state) => DownloaderScreen(initialUrl: state.uri.queryParameters['url']),
         ),
+        GoRoute(path: 'edit-video', builder: (_, _) => const VideoWorkflow()),
+        GoRoute(path: 'tutorial', builder: (_, _) => const VideoWorkflow(tutorial: true)),
         GoRoute(path: 'settings', builder: (context, state) => const SettingsScreen()),
         GoRoute(path: 'status', builder: (context, state) => const StatusComposerScreen()),
         GoRoute(

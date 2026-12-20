@@ -17,6 +17,10 @@ enum AspectPreset {
 
   String get sizeLabel => '$width x $height';
 
+  static AspectPreset closest(double ratio) => values.reduce(
+    (a, b) => (ratio - a.ratio).abs() <= (ratio - b.ratio).abs() ? a : b,
+  );
+
   static AspectPreset fromName(String? name) => AspectPreset.values.firstWhere(
     (a) => a.name == name,
     orElse: () => AspectPreset.portrait916,

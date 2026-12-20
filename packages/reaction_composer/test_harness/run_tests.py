@@ -171,7 +171,7 @@ def pane(content, x, y, w, h, fill=True, radius=0.0, mirror=False):
 
 def main():
     os.makedirs(os.path.dirname(BIN), exist_ok=True)  # build/ is git-ignored, so absent in CI
-    build = subprocess.run(["swiftc", "-O", CORE, TRANSCRIBER, TEXT, AUDIO, EFFECTS, RETOUCH, ANALYSIS, os.path.join(HERE, "main.swift"), "-o", BIN],
+    build = subprocess.run(["swiftc", "-O", CORE, TRANSCRIBER, TEXT, AUDIO, EFFECTS, RETOUCH, ANALYSIS, os.path.join(os.path.dirname(ANALYSIS), "WhistleStudio.swift"), os.path.join(HERE, "main.swift"), "-o", BIN],
                            capture_output=True, text=True)
     if build.returncode != 0:
         sys.exit(f"swiftc failed:\n{build.stderr}")
@@ -485,6 +485,24 @@ def main():
         check("about 12 dB lower while ducked", 9 < loud - ducked < 15, f"{loud} -> {ducked}")
         check("back up afterwards", abs(after - loud) < 2, f"{loud} vs {after}")
 
+        print("whistle detection, rendering and overlapping levels")
+        tone = os.path.join(d, "whistle.m4a")
+        enhanced = os.path.join(d, "enhanced.caf")
+        ffmpeg("-f", "lavfi", "-i", "sine=frequency=1300:duration=4", "-af",
+               "volume='if(between(t,1,3),1,0)':eval=frame", "-c:a", "aac", tone)
+        label, a, b, hz = run([BIN, "whistle", tone, enhanced]).stdout.split()
+        check("pitch and boundaries", label == "WHISTLE" and abs(float(hz)-1300)<8 and
+              abs(float(a)-1)<0.1 and abs(float(b)-3)<0.1)
+        check("whistle is clearer", mean_volume(enhanced, 1.4, 2.6) > mean_volume(tone, 1.4, 2.6)+2)
+        ffmpeg("-f", "lavfi", "-i", "sine=frequency=240:duration=2", "-c:a", "aac", tone)
+        check("low tone ignored", not run([BIN, "whistle", tone, enhanced]).stdout.strip())
+        out = export(d, "whistleduck", sourcePath=src, cameraPath=cam, width=360, height=640, micVolume=0.0,
+                     panes=[pane("source", 0, 0, 1, 1)], segments=whole,
+                     duck={"intervals": [[1, 3]], "level": 0.5},
+                     whistleDuck={"intervals": [[2, 4]], "level": 0.0})
+        check("whistle solo wins overlap", mean_volume(out, 2.4, 3.7) < -60)
+        check("independent speech level", 4 < mean_volume(out, 4.6, 5.6)-mean_volume(out, 1.2, 1.7) < 8)
+
         print("effects: a flash, black and white, and a zoom punch, on the take clock")
         full = [pane("source", 0, 0, 1, 1)]
         out = export(d, "effects", sourcePath=src, cameraPath=cam, width=360, height=640, panes=full, segments=whole,
@@ -603,6 +621,26 @@ def main():
         out = export(d, "mic_replaced", sourcePath=src, cameraPath=cam, width=360, height=640, sourceVolume=0.0,
                      panes=[pane("camera", 0, 0, 1, 1)], segments=whole, micAudioPath=hush)
         check("the camera's tone is gone", mean_volume(out, 0.5, 5.5) < -60, str(mean_volume(out, 0.5, 5.5)))
+
+        print("review mix: separated vocals follow freezes, backing muted")
+        parts = dict(sourcePath=src, cameraPath=cam, width=360, height=640, micVolume=0, panes=full,
+                     sourceAudioPaths=[tone, hush], sourceAudioGains=[1.0, 0.0],
+                     segments=[{"camStart": 0, "camEnd": 1, "sourceStart": 0, "freeze": False},
+                               {"camStart": 1, "camEnd": 3, "sourceStart": 1, "freeze": True},
+                               {"camStart": 3, "camEnd": 6, "sourceStart": 1, "freeze": False}])
+        out = export(d, "separated", **parts)
+        check("vocal after freeze", mean_volume(out, 3.5, 5.5) > -30)
+        check("vocal silent during freeze", mean_volume(out, 1.3, 2.7) < -50)
+        mix = os.path.join(d, "review.m4a")
+        jp = os.path.join(d, "separated.json")
+        run([BIN, jp], env=dict(os.environ, AUDIO_OUT=mix))
+        check("review renders current mix", mean_volume(mix, 3.5, 5.5) > -30 and mean_volume(mix, 1.3, 2.7) < -50)
+        report = run([BIN, "review", mix, mix]).stdout
+        check("correlation of identical signals", "Optional(1.0)" in report, report)
+        parts["sourceAudioGains"] = [0.0, 1.0]
+        out = export(d, "backing", **parts)
+        check("no original audio or vocals with silent backing", mean_volume(out, 3.5, 5.5) < -60)
+        check("no spurious correlation against silence", "correlation=nil" in run([BIN, "review", mix, hush]).stdout)
 
         print("listening to a take: quiet, then loud, then quiet")
         loudtake = os.path.join(d, "loudtake.mp4")
