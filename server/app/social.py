@@ -8,6 +8,7 @@ tokens. It also bounces the platforms' https login redirect back into the app (r
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -35,6 +36,8 @@ class SocialSettings:
     tiktok_client_secret: str = ""
     x_client_id: str = ""
     google_ios_client_id: str = ""
+    google_desktop_client_id: str = ""
+    google_desktop_client_secret: str = ""
     # TikTok checks URL ownership with a file at /tiktok<code>.txt; the codes, comma-separated.
     tiktok_site_codes: tuple[str, ...] = ()
 
@@ -54,6 +57,8 @@ class SocialSettings:
             "x": bool(self.x_client_id and self.redirect_uri),
             "google_ios_client_id": self.google_ios_client_id or None,
             "youtube": bool(self.google_ios_client_id),
+            "google_desktop_client_id": self.google_desktop_client_id or None,
+            "youtube_desktop": bool(self.google_desktop_client_id and self.google_desktop_client_secret),
         }
 
 
@@ -71,6 +76,8 @@ def load_social(env: dict[str, str]) -> SocialSettings:
         tiktok_client_secret=get("RS_TIKTOK_CLIENT_SECRET"),
         x_client_id=get("RS_X_CLIENT_ID"),
         google_ios_client_id=get("RS_GOOGLE_IOS_CLIENT_ID"),
+        google_desktop_client_id=get("RS_GOOGLE_DESKTOP_CLIENT_ID"),
+        google_desktop_client_secret=get("RS_GOOGLE_DESKTOP_CLIENT_SECRET"),
         tiktok_site_codes=tuple(c.strip() for c in get("RS_TIKTOK_SITE_VERIFICATION").split(",") if c.strip()),
     )
 
@@ -143,3 +150,33 @@ def _tiktok(social: SocialSettings, form: dict[str, str]) -> dict:
         raise SocialError(_platform_message(reply) or "TikTok did not return a token.")
     keep = ("access_token", "refresh_token", "open_id", "expires_in", "refresh_expires_in", "scope")
     return {k: reply.get(k) for k in keep}
+
+
+def google_desktop_token(social: SocialSettings, code: str, redirect_uri: str, verifier: str | None) -> dict:
+    try:
+        uri = urllib.parse.urlparse(redirect_uri)
+        valid_callback = (
+            uri.scheme == "http" and uri.hostname == "127.0.0.1"
+            and not uri.username and not uri.password
+            and uri.path == "/oauth2redirect" and not uri.query and not uri.fragment
+            and uri.port is not None and 1 <= uri.port <= 65535
+        )
+    except ValueError:
+        valid_callback = False
+    if not valid_callback:
+        raise SocialError("Invalid desktop callback.")
+    if not verifier or not re.fullmatch(r"[A-Za-z0-9._~-]{43,128}", verifier):
+        raise SocialError("Missing or invalid PKCE verifier.")
+    return _google_desktop(social, {"code": code, "redirect_uri": redirect_uri, "code_verifier": verifier, "grant_type": "authorization_code"})
+
+
+def google_desktop_refresh(social: SocialSettings, refresh_token: str) -> dict:
+    return _google_desktop(social, {"refresh_token": refresh_token, "grant_type": "refresh_token"})
+
+
+def _google_desktop(social: SocialSettings, values: dict) -> dict:
+    if not social.google_desktop_client_id or not social.google_desktop_client_secret:
+        raise SocialError("Configure RS_GOOGLE_DESKTOP_CLIENT_ID and RS_GOOGLE_DESKTOP_CLIENT_SECRET on the backend.")
+    return http_json("POST", "https://oauth2.googleapis.com/token", {
+        **values, "client_id": social.google_desktop_client_id, "client_secret": social.google_desktop_client_secret,
+    })

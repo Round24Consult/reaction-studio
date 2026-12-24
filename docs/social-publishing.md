@@ -33,6 +33,8 @@ When you are done, the server needs these settings. On Render: **Environment** o
 | `RS_META_APP_SECRET` | Meta app secret | **yes** |
 | `RS_META_CONFIG_ID` | Facebook Login for Business configuration ID | no |
 | `RS_GOOGLE_IOS_CLIENT_ID` | Google iOS OAuth client ID | no |
+| `RS_GOOGLE_DESKTOP_CLIENT_ID` | Google Desktop app OAuth client ID (Mac) | no |
+| `RS_GOOGLE_DESKTOP_CLIENT_SECRET` | Google Desktop app OAuth client secret | **yes** |
 | `RS_X_CLIENT_ID` | X OAuth 2.0 client ID | no |
 | `RS_TIKTOK_CLIENT_KEY` | TikTok client key | no |
 | `RS_TIKTOK_CLIENT_SECRET` | TikTok client secret | **yes** |
@@ -71,6 +73,15 @@ Platforms you don't set up simply stay off in the app.
 4. Google has restricted uploads from unaudited API projects to private videos. If your first
    upload comes out private and can't be made public, request an audit through the
    [YouTube API audit form](https://support.google.com/youtube/contact/yt_api_form).
+
+For the Mac app, add a **Desktop app** OAuth client in the same Google Cloud project.
+Set its ID and secret in the backend environment using the desktop variables above,
+then deploy this backend update. Keep the iOS client configuration in place.
+The Mac uses a temporary `http://127.0.0.1:<port>/oauth2redirect` callback and PKCE.
+The authenticated `/v1/social/config` response exposes the desktop client ID and
+`youtube_desktop` readiness flag, never the client secret. Token exchange and refresh
+use the authenticated `/v1/social/google-desktop/token` and `/refresh` routes.
+Do not commit OAuth credential JSON files or environment values to GitHub.
 
 ### X
 
