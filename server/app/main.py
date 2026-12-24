@@ -24,7 +24,10 @@ from .config import Settings, ensure_tool_path, load_settings
 from .jobs import DownloadFn, JobManager
 from .legal import HOME, PRIVACY, TERMS
 from .media import have_ffmpeg
-from .social import SocialError, app_redirect, meta_token, tiktok_refresh, tiktok_token
+from .social import (
+    SocialError, app_redirect, google_desktop_refresh, google_desktop_token,
+    meta_token, tiktok_refresh, tiktok_token,
+)
 from .store import Store, StoreError, site_of
 from .ytdlp_service import BadURLError, ResolveError, Resolver, download_video, validate_url
 
@@ -230,6 +233,14 @@ def create_app(settings: Settings | None = None, *, resolver: Resolver | None = 
     @private.get("/social/config")
     def social_config() -> dict:
         return social.public_config()
+
+    @private.post("/social/google-desktop/token")
+    def google_desktop_login(body: CodeRequest) -> dict:
+        return social_call(google_desktop_token, body.code, body.redirect_uri, body.code_verifier, counted="youtube")
+
+    @private.post("/social/google-desktop/refresh")
+    def google_desktop_renew(body: RefreshRequest) -> dict:
+        return social_call(google_desktop_refresh, body.refresh_token)
 
     @private.post("/social/meta/token")
     def meta_login(body: CodeRequest) -> dict:
