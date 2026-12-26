@@ -21,6 +21,12 @@ import UIKit
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "DeviceEngine") {
       DeviceEngine.shared.register(with: registrar.messenger())
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PrompterVoice") {
+      PrompterVoice.shared.register(with: registrar.messenger())
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "FloatingPrompter") {
+      FloatingPrompter.register(with: registrar.messenger())
+    }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "WebAuth") {
       WebAuth.shared.register(with: registrar.messenger())
     }

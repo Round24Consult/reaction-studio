@@ -8,6 +8,8 @@ import 'package:go_router/go_router.dart';
 import '../../core/features.dart';
 import '../../core/models/source_item.dart';
 import '../../core/providers.dart';
+import '../studio/floating_prompter.dart';
+import '../studio/teleprompter_settings.dart';
 import 'format.dart';
 
 /// Asks where the video, photo or typed status to react to comes from, then opens the studio.
@@ -27,6 +29,18 @@ Future<void> showSourcePicker(BuildContext context, WidgetRef ref) async {
   }
   if (choice == 'download') {
     context.push('/download');
+    return;
+  }
+  if (choice == kCameraSourceId) {
+    context.push('/studio/$kCameraSourceId');
+    return;
+  }
+  if (choice == 'floating') {
+    final prefs = ref.read(prefsProvider);
+    final settings = await editTeleprompter(context, TeleprompterSettings.read(prefs), floating: true);
+    if (settings == null) return;
+    await settings.write(prefs);
+    if (context.mounted) await showFloatingPrompter(context, settings);
     return;
   }
   if (choice == 'screen') {
@@ -73,6 +87,20 @@ class _SourcePickerSheet extends ConsumerWidget {
               padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: Text('What are you reacting to?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
             ),
+            if (!Platform.isMacOS && features.on(AppFeature.teleprompter))
+              ListTile(
+                leading: const Icon(Icons.account_circle_outlined),
+                title: const Text('Camera only'),
+                subtitle: const Text('Record yourself with an optional teleprompter'),
+                onTap: () => Navigator.pop(context, kCameraSourceId),
+              ),
+            if (Platform.isIOS && features.on(AppFeature.teleprompter))
+              ListTile(
+                leading: const Icon(Icons.picture_in_picture_alt),
+                title: const Text('Floating script'),
+                subtitle: const Text('Read over iPhone Camera or another app'),
+                onTap: () => Navigator.pop(context, 'floating'),
+              ),
             if (features.on(AppFeature.sourceDownload))
               ListTile(
                 leading: const Icon(Icons.link),

@@ -34,7 +34,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Reaction Studio records your voice for reactions, voice-overs and narrated screen tutorials.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Reaction Studio turns what you say into captions using only the recognition built into this iPhone; your voice isn't sent anywhere.</string>
+	<string>Reaction Studio uses speech recognition on this iPhone to follow your voice in the teleprompter and create captions. Your voice stays on this device during recognition.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Pick a video to edit or a photo or video to react to.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

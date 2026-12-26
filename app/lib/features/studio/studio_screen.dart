@@ -15,7 +15,6 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../../core/features.dart';
 import '../../core/models/export_preset.dart';
 import '../../core/models/layout_spec.dart';
-import '../../core/models/reaction_project.dart';
 import '../../core/models/source_item.dart';
 import '../../core/models/take_edit.dart';
 import '../../core/providers.dart';
@@ -26,7 +25,10 @@ import '../common/aspect_selector.dart';
 import '../common/fit_fill_view.dart';
 import '../common/format.dart';
 import '../common/layout_picker.dart';
+import 'floating_prompter.dart';
+import 'lyric_prompt.dart';
 import 'recording_controller.dart';
+import 'studio_take.dart';
 import 'teleprompter.dart';
 import 'widgets/reaction_canvas.dart';
 import 'zoom_recorder.dart';
@@ -66,6 +68,12 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
 
   // Screen mode: the source is a Mac screen sent by rv24-mirror.
   bool get _screenMode => widget.sourceId == kLiveScreenSourceId;
+  bool get _solo => widget.sourceId == kCameraSourceId;
+  bool get _cameraOnly => _spec.type == LayoutType.cameraOnly;
+  bool get _useLyrics => _source?.isLyrics == true && _prompter.useLyrics;
+  bool get _hasPrompt => _useLyrics ? _cameraOnly && _prompter.show : _prompter.active;
+  bool _promptHidden = false;
+  bool _editingScript = false;
   ScreenMirror? _mirror;
   int? _textureId;
   MirrorStatus _mirrorStatus = MirrorStatus(state: MirrorState.stopped);
@@ -73,11 +81,64 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
   bool _askingToAllow = false;
   late TeleprompterSettings _prompter = TeleprompterSettings.read(ref.read(prefsProvider));
 
-  Future<void> _editScript() async {
-    final next = await editTeleprompter(context, _prompter);
-    if (next == null || !mounted) return;
-    setState(() => _prompter = next);
-    await next.write(ref.read(prefsProvider));
+  void _savePanel(TeleprompterSettings settings) {
+    setState(() => _prompter = settings);
+    unawaited(settings.writePanel(ref.read(prefsProvider)));
+  }
+
+  Future<void> _floatScript() async {
+    final rec = _rec;
+    final camera = _camera;
+    if (!_solo || _flipping || _editingScript || rec?.state != RecState.idle || camera == null) return;
+    // Pausing a preview leaves both capture devices in use. Fully release them
+    // before handing the script to the system player and opening another app.
+    setState(() {
+      _rec = null;
+      _camera = null;
+    });
+    rec!.removeListener(_onRec);
+    rec.dispose();
+    try {
+      await camera.dispose();
+      if (mounted) await showFloatingPrompter(context, _prompter);
+    } on CameraException catch (e) {
+      _snack(_cameraMessage(e));
+    } finally {
+      if (mounted) await _init();
+    }
+  }
+
+  Future<void> _editScript([int? characterOffset]) async {
+    final rec = _rec;
+    if (rec == null || _editingScript || (rec.state != RecState.idle && !rec.isActive)) return;
+    setState(() => _editingScript = true);
+    try {
+      // Pausing before opening the keyboard keeps edits out of the take.
+      // Leave it paused until the speaker explicitly resumes.
+      if (rec.state == RecState.recording) {
+        await rec.pauseAll();
+      } else if (rec.state == RecState.idle && _useLyrics && _player?.value.isPlaying == true) {
+        await rec.toggleSource();
+      }
+      if (!mounted || (rec.state != RecState.idle && rec.state != RecState.paused)) return;
+      final next = await editTeleprompter(
+        context,
+        _prompter,
+        hasLyrics: _source?.isLyrics == true,
+        characterOffset: characterOffset,
+        duringTake: rec.state == RecState.paused,
+      );
+      if (next == null || !mounted) return;
+      setState(() {
+        _prompter = next;
+        _promptHidden = false;
+      });
+      await next.write(ref.read(prefsProvider));
+    } on CameraException catch (e) {
+      _snack(_cameraMessage(e));
+    } finally {
+      if (mounted) setState(() => _editingScript = false);
+    }
   }
 
   @override
@@ -85,19 +146,19 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _aspect = ref.read(settingsProvider).defaultAspect;
-    _spec = LayoutSpec.defaultFor(_aspect);
+    _spec = _solo ? const LayoutSpec(type: LayoutType.cameraOnly) : LayoutSpec.defaultFor(_aspect);
     WakelockPlus.enable();
     _init();
   }
 
   Future<void> _init() async {
     try {
-      final SourceItem source;
+      SourceItem? source;
       VideoPlayerController? player;
       if (_screenMode) {
         source = _screenSource(1920, 1200);
         await _startMirror();
-      } else {
+      } else if (!_solo) {
         final library = await ref.read(libraryProvider.future);
         final found = library.source(widget.sourceId);
         if (found == null) throw StateError('That video or photo is no longer in your library.');
@@ -109,7 +170,7 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
       }
       final paths = ref.read(appPathsProvider);
       // A photo or a screen needs no player.
-      if (!source.isImage && !_screenMode) {
+      if (source != null && !source.isImage && !_screenMode) {
         player = VideoPlayerController.file(
           File(paths.abs(source.file)),
           videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
@@ -136,12 +197,14 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
           mirror: _screenMode ? _mirror : null,
         )..addListener(_onRec);
       });
-      _checkHeadphones();
-      _routeTimer = Timer.periodic(const Duration(seconds: 3), (_) => _checkHeadphones());
+      if (player != null && source?.isLyrics != true) {
+        _checkHeadphones();
+        _routeTimer = Timer.periodic(const Duration(seconds: 3), (_) => _checkHeadphones());
+      }
     } on CameraException catch (e) {
-      setState(() => _error = _cameraMessage(e));
+      if (mounted) setState(() => _error = _cameraMessage(e));
     } catch (e) {
-      setState(() => _error = e is StateError ? e.message : e.toString());
+      if (mounted) setState(() => _error = e is StateError ? e.message : e.toString());
     }
   }
 
@@ -350,9 +413,9 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // iOS stops the camera in the background; save what was recorded.
-    if ((state == AppLifecycleState.inactive || state == AppLifecycleState.paused) &&
-        (_rec?.isActive ?? false)) {
-      _stopAndSave();
+    if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
+      if (_rec?.state == RecState.countdown) _rec?.cancelCountdown();
+      if (_rec?.isActive ?? false) _stopAndSave();
     }
   }
 
@@ -392,13 +455,16 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
 
   Future<void> _record() async {
     final rec = _rec;
-    if (rec == null) return;
+    if (rec == null || rec.state != RecState.idle) return;
     if (_screenMode && !_screenConnected) {
       _snack('Connect your Mac first: run "make mirror" in reaction-studio/mirror on the Mac.');
       return;
     }
     try {
       await rec.start(
+        countdownSeconds: _hasPrompt && ref.read(featureFlagsProvider).on(AppFeature.teleprompter)
+            ? _prompter.countdown
+            : 3,
         screenPath: _screenMode ? p.join(Directory.systemTemp.path, 'screen-${const Uuid().v4()}.mp4') : null,
       );
     } on CameraException catch (e) {
@@ -411,7 +477,9 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
   Future<void> _stopAndSave() async {
     final rec = _rec;
     var source = _source;
-    if (rec == null || source == null || !rec.isActive) return;
+    if (rec == null || !rec.isActive) return;
+    final layout = _spec;
+    final aspect = _aspect;
     try {
       final result = await rec.stop();
       if (result == null) return;
@@ -443,24 +511,15 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
         final t = info.durationSec > 2 ? 1.0 : 0.0;
         thumb = paths.rel(await composer.thumbnail(camPath, t, p.join(dir.path, 'thumb.jpg')));
       } catch (_) {}
-      final project = ReactionProject(
+      final project = studioTake(
         id: id,
-        createdAt: DateTime.now(),
-        sourceId: source.id,
-        sourceFile: source.file,
-        sourceTitle: source.title,
-        sourceDuration: source.duration,
-        sourceWidth: source.width,
-        sourceHeight: source.height,
-        sourceFps: source.fps,
+        source: source,
         cameraFile: paths.rel(camPath),
-        cameraDuration: info.durationSec,
+        camera: info,
         events: calibrate(events, stopwatchSec: result.stopwatchSec, fileSec: info.durationSec),
-        aspect: _aspect,
-        layouts: {_aspect: _spec},
+        aspect: aspect,
+        layout: layout,
         thumbFile: thumb,
-        sourceIsImage: source.isImage,
-        sourceVolume: source.isLyrics ? 0 : 0.8,
         edit: TakeEdit(
           sourceZoom: _takeZoom.track(
             shift: (info.durationSec - result.stopwatchSec).clamp(-1.0, 1.0).toDouble(),
@@ -498,15 +557,16 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
   }
 
   void _setAspect(AspectPreset a) {
+    if (_rec?.state != RecState.idle) return;
     setState(() {
       _aspect = a;
-      _spec = LayoutSpec.defaultFor(a).copyWith(
-        mirrorCamera: _spec.mirrorCamera,
-      );
+      if (_cameraOnly) return;
+      _spec = LayoutSpec.defaultFor(a).copyWith(mirrorCamera: _spec.mirrorCamera);
     });
   }
 
   void _setLayout(LayoutType type) {
+    if (_solo || _rec?.state == RecState.saving) return;
     setState(() {
       if (type == LayoutType.pip && _spec.type != LayoutType.pip) {
         // Bubble defaults: in a tall frame the source sits in the bubble (TikTok style);
@@ -523,6 +583,7 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
         _spec = _spec.copyWith(type: type);
       }
     });
+    if (_source?.isLyrics != true) _player?.setVolume(_cameraOnly || _monitorMuted ? 0 : 1);
   }
 
   void _snack(String message) {
@@ -541,6 +602,8 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
       },
       child: Scaffold(
         backgroundColor: Colors.black,
+        // The script sheet handles its keyboard. Keep the viewfinder fixed behind it.
+        resizeToAvoidBottomInset: false,
         body: SafeArea(
           child: _error != null
               ? _ErrorView(message: _error!, onClose: () => context.pop())
@@ -554,13 +617,14 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
     final rec = _rec!;
     final player = _player;
     final camera = _camera!;
-    final source = _source!;
-    final paths = ref.read(appPathsProvider);
+    final source = _source;
     final recording = rec.isActive || rec.state == RecState.saving;
+    final prompter = ref.watch(featureFlagsProvider).on(AppFeature.teleprompter);
+    final showPrompt = prompter && _hasPrompt;
 
     return Column(
       children: [
-        _topBar(rec),
+        _topBar(rec, prompter: prompter, showPrompt: showPrompt),
         Expanded(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -568,42 +632,47 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
               child: Stack(
                 alignment: Alignment.center,
                 children: [
-                  ReactionCanvas(
-                    spec: _spec,
-                    aspect: _aspect,
-                    sourceAspect: source.aspect,
-                    onSpecChanged: (s) => setState(() => _spec = s),
-                    onSourceTap: rec.toggleSource,
-                    onSourceScaleStart: _zoomStart,
-                    onSourceScaleUpdate: (d, window, fill) => _zoomUpdate(d, window, fill, source.aspect),
-                    onSourceScaleEnd: _zoomEnd,
-                    sourceBuilder: (context, fill) => _screenMode
-                        ? _screenView(fill)
-                        : player == null
-                        ? FitFillView(
-                            contentSize: Size(source.width.toDouble(), source.height.toDouble()),
-                            fill: fill,
-                            zoom: _sourceZoom,
-                            builder: (_) =>
-                                Image.file(File(paths.abs(source.file)), fit: BoxFit.fill),
-                          )
-                        : FitFillView(
-                            contentSize: player.value.size,
-                            fill: fill,
-                            zoom: _sourceZoom,
-                            builder: (_) => VideoPlayer(player),
-                          ),
-                    cameraBuilder: (context, fill, mirror) => _cameraView(camera, fill, mirror),
-                    sourceOverlay: _sourceButtons(player),
+                  // Camera only can use the margins beside the picture for a wider reader.
+                  Align(
+                    widthFactor: _cameraOnly ? null : 1,
+                    heightFactor: 1,
+                    child: ReactionCanvas(
+                      spec: _spec,
+                      aspect: _aspect,
+                      sourceAspect: source?.aspect ?? _aspect.ratio,
+                      onSpecChanged: (s) => setState(() => _spec = s),
+                      onSourceTap: rec.toggleSource,
+                      onSourceScaleStart: _zoomStart,
+                      onSourceScaleUpdate: source == null
+                          ? null
+                          : (d, window, fill) => _zoomUpdate(d, window, fill, source.aspect),
+                      onSourceScaleEnd: _zoomEnd,
+                      sourceBuilder: (_, fill) => _sourceView(fill),
+                      cameraBuilder: (context, fill, mirror) => _cameraView(camera, fill, mirror),
+                      sourceOverlay: _sourceButtons(player),
+                    ),
                   ),
-                  if (_prompter.active && ref.watch(featureFlagsProvider).on(AppFeature.teleprompter))
-                    Positioned(
+                  if (showPrompt)
+                    Positioned.fill(
                       top: 6,
                       left: 6,
-                      right: 6,
-                      child: Teleprompter(settings: _prompter, running: rec.state == RecState.recording),
+                      // Leave the source's fit, volume and swap controls accessible.
+                      right: _cameraOnly ? 6 : 52,
+                      bottom: 6,
+                      child: Teleprompter(
+                        settings: _prompter,
+                        state: rec.state,
+                        hidden: _promptHidden,
+                        editing: _editingScript,
+                        onEdit: _editScript,
+                        onPanelChanged: _savePanel,
+                        lyrics: _useLyrics && player != null
+                            ? LyricPrompt(video: VideoPlayer(player), videoSize: player.value.size)
+                            : null,
+                        onToggleLyrics: rec.toggleSource,
+                      ),
                     ),
-                  if (rec.state == RecState.countdown)
+                  if (rec.state == RecState.countdown && rec.countdown > 0)
                     IgnorePointer(
                       child: Text(
                         '${rec.countdown}',
@@ -620,10 +689,10 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
             ),
           ),
         ),
-        if (player != null)
+        if (player != null && (!_cameraOnly || _useLyrics))
           _SourceScrubber(player: player, onSeek: rec.seekSource, onToggle: rec.toggleSource),
         if (_screenMode) _ScreenStatusLine(status: _mirrorStatus),
-        if (!_headphones && !recording && player != null && !source.isLyrics)
+        if (!_headphones && !_cameraOnly && !recording && player != null && source?.isLyrics != true)
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 2, 16, 4),
             child: Row(
@@ -640,11 +709,49 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
             ),
           ),
         const SizedBox(height: 6),
-        LayoutPicker(value: _spec.type, onChanged: _setLayout),
+        if (!_solo)
+          LayoutPicker(value: _spec.type, onChanged: _setLayout)
+        else if (prompter)
+          // Keep the same line breaks from rehearsal through recording.
+          Visibility.maintain(
+            visible: rec.state == RecState.idle || rec.state == RecState.paused,
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 10,
+              children: [
+                FilledButton.tonalIcon(
+                  onPressed: _editScript,
+                  icon: const Icon(Icons.notes),
+                  label: Text(_prompter.script.trim().isEmpty ? 'Add script' : 'Edit script'),
+                ),
+                if (Platform.isIOS && _prompter.script.trim().isNotEmpty && rec.state == RecState.idle)
+                  OutlinedButton.icon(
+                    onPressed: _flipping ? null : _floatScript,
+                    icon: const Icon(Icons.picture_in_picture_alt),
+                    label: const Text('Float'),
+                  ),
+              ],
+            ),
+          ),
         const SizedBox(height: 14),
-        _controls(rec),
+        ConstrainedBox(constraints: const BoxConstraints(minHeight: 84), child: _controls(rec)),
         const SizedBox(height: 14),
       ],
+    );
+  }
+
+  Widget _sourceView(bool fill) {
+    if (_screenMode) return _screenView(fill);
+    final source = _source;
+    if (source == null) return const SizedBox.shrink();
+    final player = _player;
+    return FitFillView(
+      contentSize: player?.value.size ?? Size(source.width.toDouble(), source.height.toDouble()),
+      fill: fill,
+      zoom: _sourceZoom,
+      builder: (_) => player == null
+          ? Image.file(File(ref.read(appPathsProvider).abs(source.file)), fit: BoxFit.fill)
+          : VideoPlayer(player),
     );
   }
 
@@ -713,7 +820,7 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
     );
   }
 
-  Widget _topBar(RecordingController rec) {
+  Widget _topBar(RecordingController rec, {required bool prompter, required bool showPrompt}) {
     final active = rec.isActive;
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
@@ -726,11 +833,17 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
           else
             AspectPill(value: _aspect, onChanged: _setAspect),
           const Spacer(),
-          if (ref.watch(featureFlagsProvider).on(AppFeature.teleprompter))
+          if (showPrompt)
             IconButton(
-              icon: Icon(_prompter.active ? Icons.subject : Icons.notes),
+              tooltip: _promptHidden ? 'Show teleprompter' : 'Hide teleprompter',
+              icon: Icon(_promptHidden ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+              onPressed: () => setState(() => _promptHidden = !_promptHidden),
+            ),
+          if (prompter && !_solo && (rec.state == RecState.idle || rec.state == RecState.paused))
+            IconButton(
+              icon: Icon(showPrompt ? Icons.subject : Icons.notes),
               tooltip: 'Teleprompter',
-              onPressed: rec.state == RecState.idle ? _editScript : null,
+              onPressed: _editScript,
             ),
           IconButton(
             icon: const Icon(Icons.cameraswitch_outlined),
@@ -763,7 +876,7 @@ class _StudioScreenState extends ConsumerState<StudioScreen> with WidgetsBinding
             ),
             const SizedBox(width: 36),
             _StopButton(onTap: _stopAndSave),
-            if (rec.player != null) ...[
+            if (rec.player != null && (!_cameraOnly || _useLyrics)) ...[
               const SizedBox(width: 36),
               _RoundButton(
                 icon: rec.player!.value.isPlaying

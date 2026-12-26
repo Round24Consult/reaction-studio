@@ -1,140 +1,42 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-/// Your script, its scrolling speed and text size. Kept on the iPhone between takes.
-class TeleprompterSettings {
-  const TeleprompterSettings({this.script = '', this.speed = 0.35, this.size = 22, this.show = true});
+import '../common/format.dart';
+import 'prompt_panel.dart';
+import 'prompter_voice.dart';
+import 'recording_controller.dart';
+import 'script_follower.dart';
+import 'teleprompter_settings.dart';
 
-  final String script;
+export 'teleprompter_settings.dart';
 
-  /// 0..1, slow to fast.
-  final double speed;
-  final double size;
-
-  /// Shown on the recording screen.
-  final bool show;
-
-  bool get active => show && script.trim().isNotEmpty;
-
-  /// Points per second the text moves at [speed].
-  double get pointsPerSecond => 8 + speed * 72;
-
-  TeleprompterSettings copyWith({String? script, double? speed, double? size, bool? show}) => TeleprompterSettings(
-    script: script ?? this.script,
-    speed: speed ?? this.speed,
-    size: size ?? this.size,
-    show: show ?? this.show,
-  );
-
-  static TeleprompterSettings read(SharedPreferences prefs) => TeleprompterSettings(
-    script: prefs.getString('teleprompter.script') ?? '',
-    speed: prefs.getDouble('teleprompter.speed') ?? 0.35,
-    size: prefs.getDouble('teleprompter.size') ?? 22,
-    show: prefs.getBool('teleprompter.show') ?? true,
-  );
-
-  Future<void> write(SharedPreferences prefs) async {
-    await prefs.setString('teleprompter.script', script);
-    await prefs.setDouble('teleprompter.speed', speed);
-    await prefs.setDouble('teleprompter.size', size);
-    await prefs.setBool('teleprompter.show', show);
-  }
-}
-
-/// Edits the script and how it scrolls.
-Future<TeleprompterSettings?> editTeleprompter(BuildContext context, TeleprompterSettings current) =>
-    showModalBottomSheet<TeleprompterSettings>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (_) => _TeleprompterSheet(current: current),
-    );
-
-class _TeleprompterSheet extends StatefulWidget {
-  const _TeleprompterSheet({required this.current});
-
-  final TeleprompterSettings current;
-
-  @override
-  State<_TeleprompterSheet> createState() => _TeleprompterSheetState();
-}
-
-class _TeleprompterSheetState extends State<_TeleprompterSheet> {
-  late final _text = TextEditingController(text: widget.current.script);
-  late var _settings = widget.current;
-
-  @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.fromLTRB(20, 0, 20, 16 + MediaQuery.viewInsetsOf(context).bottom),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text('Teleprompter', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 4),
-          const Text(
-            'Your script scrolls near the camera while you record. It isn\'t in the video.',
-            style: TextStyle(fontSize: 12, color: Colors.white60),
-          ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _text,
-            minLines: 4,
-            maxLines: 10,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(hintText: 'Paste or type your script', border: OutlineInputBorder()),
-          ),
-          Row(
-            children: [
-              const SizedBox(width: 56, child: Text('Speed')),
-              Expanded(
-                child: Slider(value: _settings.speed, onChanged: (v) => setState(() => _settings = _settings.copyWith(speed: v))),
-              ),
-            ],
-          ),
-          Row(
-            children: [
-              const SizedBox(width: 56, child: Text('Size')),
-              Expanded(
-                child: Slider(
-                  value: _settings.size,
-                  min: 16,
-                  max: 36,
-                  onChanged: (v) => setState(() => _settings = _settings.copyWith(size: v)),
-                ),
-              ),
-            ],
-          ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Show while recording'),
-            value: _settings.show,
-            onChanged: (v) => setState(() => _settings = _settings.copyWith(show: v)),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, _settings.copyWith(script: _text.text)),
-            child: const Text('Done'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// The script on screen: scrolls on its own while [running]; drag to move it, tap to pause it.
+/// A private layer over the viewfinder. A lyric movie uses the source player's
+/// clock and scrubber. A typed script has its own rehearsal and recording clock.
 class Teleprompter extends StatefulWidget {
-  const Teleprompter({super.key, required this.settings, required this.running});
+  const Teleprompter({
+    super.key,
+    required this.settings,
+    required this.state,
+    this.hidden = false,
+    this.lyrics,
+    this.onToggleLyrics,
+    this.onEdit,
+    this.onPanelChanged,
+    this.editing = false,
+  });
 
   final TeleprompterSettings settings;
-  final bool running;
+  final RecState state;
+  final bool hidden;
+  final Widget? lyrics;
+  final VoidCallback? onToggleLyrics;
+  final ValueChanged<int?>? onEdit;
+  final ValueChanged<TeleprompterSettings>? onPanelChanged;
+  final bool editing;
 
   @override
   State<Teleprompter> createState() => _TeleprompterState();
@@ -142,76 +44,312 @@ class Teleprompter extends StatefulWidget {
 
 class _TeleprompterState extends State<Teleprompter> with SingleTickerProviderStateMixin {
   final _scroll = ScrollController();
+  final _paragraph = GlobalKey();
+  final _voice = PrompterVoice();
   late final Ticker _ticker = createTicker(_tick);
+  ScriptFollower? _follower;
   Duration _last = Duration.zero;
+  Offset? _doubleTap;
+  int? _resizeAnchor;
+  double _travel = 0;
+  bool _rehearsing = false;
   bool _held = false;
+  bool _fallback = false;
+
+  bool get _idle => widget.state == RecState.idle;
+  bool get _playing =>
+      !_held &&
+      !widget.hidden &&
+      !widget.editing &&
+      widget.lyrics == null &&
+      (widget.state == RecState.recording || (_idle && _rehearsing));
+  bool get _listening => _playing && !_idle && widget.settings.voice && !_fallback;
+  String get _script => widget.settings.script.trim();
 
   @override
   void initState() {
     super.initState();
-    _ticker.start();
+    _sync();
   }
 
   @override
   void didUpdateWidget(Teleprompter old) {
     super.didUpdateWidget(old);
-    // A new take starts from the top.
-    if (widget.running && !old.running && _scroll.hasClients && _scroll.offset >= _scroll.position.maxScrollExtent) {
-      _scroll.jumpTo(0);
+    final start = widget.state == RecState.recording && old.state != RecState.recording && old.state != RecState.paused;
+    final changed = (widget.lyrics == null) != (old.lyrics == null);
+    if (widget.editing) _rehearsing = false;
+    if (!changed &&
+        !start &&
+        (widget.settings.size != old.settings.size ||
+            widget.settings.font != old.settings.font ||
+            widget.settings.script != old.settings.script ||
+            widget.settings.panelWidth != old.settings.panelWidth)) {
+      _restoreLine(_resizeAnchor ?? _currentLine());
+      _resizeAnchor = null;
     }
+    if (start || changed || widget.state == RecState.countdown && old.state == RecState.idle) {
+      _rehearsing = _held = _fallback = false;
+      _follower = null;
+      if (_scroll.hasClients) _scroll.jumpTo(0);
+    }
+    _sync();
+  }
+
+  void _sync() {
+    if (_listening) {
+      if (_follower == null) {
+        _follower = ScriptFollower(_script);
+        final text = _renderText;
+        if (text != null && _scroll.hasClients) {
+          final anchor = text.getPositionForOffset(Offset(0, _scroll.offset + 1));
+          _follower!.reset(anchor.offset);
+        }
+        unawaited(_voice.start(transcript: _follow, unavailable: _useTimer));
+      }
+    } else {
+      _follower = null;
+      unawaited(_voice.stop());
+    }
+    if (_playing && !_listening) {
+      if (!_ticker.isActive) {
+        _last = Duration.zero;
+        _ticker.start();
+      }
+    } else {
+      _ticker.stop();
+    }
+  }
+
+  RenderParagraph? get _renderText => _paragraph.currentContext?.findRenderObject() as RenderParagraph?;
+
+  int? _currentLine() {
+    if (!_scroll.hasClients || _scroll.offset <= 0) return null;
+    return _renderText?.getPositionForOffset(Offset(0, _scroll.offset + 1)).offset;
+  }
+
+  void _restoreLine(int? offset) {
+    if (offset == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final paragraph = _renderText;
+      if (paragraph == null) return;
+      final line = offset >= _script.length
+          ? 0.0
+          : paragraph.getOffsetForCaret(TextPosition(offset: offset), Rect.zero).dy;
+      _scroll.jumpTo(line.clamp(0.0, _scroll.position.maxScrollExtent));
+    });
+  }
+
+  void _follow(String transcript) {
+    final text = _renderText;
+    if (!mounted || !_listening || text == null || !_scroll.hasClients) return;
+    final matched = _follower?.follow(transcript);
+    if (matched == null) return;
+    // The next line may be entirely below a low cue. Reveal it as soon as
+    // the speaker finishes this line, including across paragraph breaks.
+    final offset = _follower!.nextWordOffset ?? matched;
+    final line = text.getOffsetForCaret(TextPosition(offset: offset), Rect.zero).dy;
+    final target = math.min(line, _scroll.position.maxScrollExtent);
+    if (target <= _scroll.offset + 1) return;
+    _scroll.animateTo(target, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+  }
+
+  void _useTimer(String message) {
+    if (!mounted || !_listening) return;
+    setState(() => _fallback = true);
+    _sync();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$message Using timed scrolling.')));
   }
 
   void _tick(Duration elapsed) {
     final dt = (elapsed - _last).inMicroseconds / 1e6;
     _last = elapsed;
-    if (!widget.running || _held || !_scroll.hasClients) return;
+    if (!_scroll.hasClients) return;
     final max = _scroll.position.maxScrollExtent;
-    if (_scroll.offset >= max) return;
-    _scroll.jumpTo((_scroll.offset + widget.settings.pointsPerSecond * dt).clamp(0, max));
+    if (_scroll.offset >= max) {
+      setState(() => _held = true);
+      _sync();
+      return;
+    }
+    _scroll.jumpTo(math.min(max, _scroll.offset + widget.settings.pointsPerSecond * dt));
+  }
+
+  void _toggle() {
+    if (!_idle && widget.state != RecState.recording) return;
+    final play = !_playing;
+    if (play && _scroll.hasClients && _scroll.offset >= _scroll.position.maxScrollExtent) _scroll.jumpTo(0);
+    setState(() {
+      _rehearsing = _idle && play;
+      _held = !play;
+    });
+    _sync();
+  }
+
+  void _rewind() {
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    _follower?.reset(0);
   }
 
   @override
   void dispose() {
+    unawaited(_voice.stop());
     _ticker.dispose();
     _scroll.dispose();
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _reader(double height, double scaledLineHeight) {
     final s = widget.settings;
+    // Text lays out in whole logical pixels. Round down the cap so even a
+    // resized panel still fits one full line at large system text sizes.
+    final line = math.min(height >= 1 ? height.floorToDouble() : height, scaledLineHeight);
+    final available = height - line;
+    final margin = math.min(line, available) * .25;
+    final lead = margin + (available - 2 * margin) * s.startPosition;
+    // Keep the total padding constant. The last line stops at the cue and
+    // moving the cue never changes the play time or voice-following offsets.
+    final tail = available - lead;
+    final fade = line * .65;
     return GestureDetector(
-      onTap: () => setState(() => _held = !_held),
-      child: Container(
-        height: s.size * 1.35 * 3.4,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.62), borderRadius: BorderRadius.circular(12)),
-        child: Stack(
-          children: [
-            NotificationListener<ScrollStartNotification>(
+      behavior: HitTestBehavior.opaque,
+      onTap: _toggle,
+      child: Stack(
+        children: [
+          Positioned(
+            top: lead + (line - 16) / 2,
+            left: 0,
+            child: const Icon(Icons.arrow_right, size: 16, color: Colors.white),
+          ),
+          Positioned.fill(
+            left: 16,
+            right: 16,
+            child: NotificationListener<ScrollMetricsNotification>(
               onNotification: (n) {
-                if (n.dragDetails != null) _held = true;
+                if (_travel != n.metrics.maxScrollExtent) setState(() => _travel = n.metrics.maxScrollExtent);
                 return false;
               },
-              child: ListView(
-                controller: _scroll,
-                padding: EdgeInsets.only(bottom: s.size * 2.5),
-                children: [
-                  Text(
-                    s.script.trim(),
-                    style: TextStyle(fontSize: s.size, height: 1.35, fontWeight: FontWeight.w600, color: Colors.white),
+              child: NotificationListener<ScrollStartNotification>(
+                onNotification: (n) {
+                  if (n.dragDetails != null && _playing) _toggle();
+                  return false;
+                },
+                child: ShaderMask(
+                  blendMode: BlendMode.dstIn,
+                  shaderCallback: (rect) => LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: const [Colors.transparent, Colors.white, Colors.white, Colors.transparent],
+                    stops: [0, math.min(lead, fade) / height, 1 - math.min(tail, fade) / height, 1],
+                  ).createShader(rect),
+                  child: SingleChildScrollView(
+                    controller: _scroll,
+                    physics: const ClampingScrollPhysics(),
+                    padding: EdgeInsets.only(top: lead, bottom: tail),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: Text(
+                        _script,
+                        key: _paragraph,
+                        style: s.style,
+                        textAlign: s.alignment,
+                        textScaler: line < scaledLineHeight
+                            ? TextScaler.linear(line / (s.size * TeleprompterSettings.lineSpacing))
+                            : null,
+                      ),
+                    ),
                   ),
-                ],
+                ),
               ),
             ),
-            if (_held)
-              const Positioned(
-                right: 0,
-                top: 0,
-                child: Icon(Icons.pause_circle_filled, size: 18, color: Colors.white70),
+          ),
+        ],
+      ),
+    );
+  }
+
+  bool get _canEdit =>
+      widget.onEdit != null &&
+      !widget.editing &&
+      (_idle || widget.state == RecState.recording || widget.state == RecState.paused);
+
+  void _editAtTap() {
+    final tap = _doubleTap;
+    final paragraph = _renderText;
+    final offset = paragraph == null || tap == null
+        ? null
+        : paragraph.getPositionForOffset(paragraph.globalToLocal(tap)).offset;
+    widget.onEdit?.call(offset);
+  }
+
+  Widget _controls(double width, Widget move, Widget resize) {
+    final script = widget.lyrics == null;
+    Widget button(String tooltip, IconData icon, VoidCallback? action) => SizedBox(
+      width: 44,
+      child: IconButton(tooltip: tooltip, onPressed: action, icon: Icon(icon, size: 20)),
+    );
+    return Row(
+      children: [
+        if (widget.onEdit != null && width >= 136)
+          button('Edit teleprompter', Icons.edit_outlined, _canEdit ? () => widget.onEdit!(null) : null),
+        if (script && _idle && width >= 286)
+          Text(
+            '~${formatDuration(_travel / widget.settings.pointsPerSecond)}',
+            style: const TextStyle(color: Colors.white70, fontSize: 12),
+          ),
+        if (_listening && width >= 208) const Icon(Icons.graphic_eq, size: 18, color: Colors.white),
+        Expanded(child: move),
+        if (script && _idle && width >= 224) button('Rewind script', Icons.replay, _rewind),
+        if (script && width >= 176)
+          button(
+            _playing ? 'Pause script' : 'Play script',
+            _playing ? Icons.pause : Icons.play_arrow,
+            _idle || widget.state == RecState.recording ? _toggle : null,
+          ),
+        resize,
+      ],
+    );
+  }
+
+  Widget _readingArea(double height, double line) {
+    final lyrics = widget.lyrics;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onDoubleTapDown: _canEdit ? (d) => _doubleTap = d.globalPosition : null,
+      onDoubleTap: _canEdit ? _editAtTap : null,
+      child: lyrics == null
+          ? _reader(height, line)
+          : GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.onToggleLyrics,
+              child: ShaderMask(
+                blendMode: BlendMode.dstIn,
+                shaderCallback: (rect) => const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.transparent, Colors.white, Colors.white, Colors.transparent],
+                  stops: [0, .16, .84, 1],
+                ).createShader(rect),
+                child: lyrics,
               ),
-          ],
-        ),
+            ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final line = MediaQuery.textScalerOf(context).scale(widget.settings.size) * TeleprompterSettings.lineSpacing;
+    return Offstage(
+      offstage: widget.hidden,
+      child: PromptPanel(
+        settings: widget.settings,
+        autoHeight: (width) => widget.lyrics == null ? line * 3.95 : width * .4,
+        controls: _controls,
+        reader: (height) => _readingArea(height, line),
+        onBegin: () => _resizeAnchor = _currentLine(),
+        onChanged: (settings) {
+          widget.onPanelChanged?.call(settings);
+          if (settings.panelWidth == widget.settings.panelWidth) _resizeAnchor = null;
+        },
       ),
     );
   }

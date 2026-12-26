@@ -103,23 +103,23 @@ class RecordingController extends ChangeNotifier {
     }
   }
 
-  /// 3-2-1, then records and starts the source. In screen mode the screen is written to
+  /// Counts down, then records and starts the source. In screen mode the screen is written to
   /// [screenPath].
-  Future<void> start({String? screenPath}) async {
+  Future<void> start({String? screenPath, int countdownSeconds = 3}) async {
     if (_state != RecState.idle) return;
     _cancelRequested = false;
+    _countdown = countdownSeconds;
     _set(RecState.countdown);
-    for (var i = 3; i > 0; i--) {
-      _countdown = i;
-      _notify();
+    while (_countdown > 0) {
       await Future<void>.delayed(const Duration(seconds: 1));
       if (_cancelRequested || _disposed) {
         _countdown = 0;
         _set(RecState.idle);
         return;
       }
+      _countdown--;
+      _notify();
     }
-    _countdown = 0;
     try {
       await composer.configureRecordingAudioSession();
     } catch (e) {
@@ -132,6 +132,10 @@ class RecordingController extends ChangeNotifier {
         await player.seekTo(Duration.zero);
       }
       if (player.value.isPlaying) await player.pause();
+    }
+    if (_cancelRequested || _disposed) {
+      _set(RecState.idle);
+      return;
     }
     try {
       await camera.startVideoRecording();
