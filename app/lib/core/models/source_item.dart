@@ -2,6 +2,9 @@
 /// the take is saved).
 const String kLiveScreenSourceId = 'screen';
 
+/// Opens the mobile studio without importing a second clip.
+const String kCameraSourceId = 'camera';
+
 /// A video you can react to, stored in the app's documents folder.
 class SourceItem {
   const SourceItem({

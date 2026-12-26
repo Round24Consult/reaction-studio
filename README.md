@@ -37,12 +37,35 @@ Export the result for TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook
 
 - **Record while you watch.** The video plays in one window while the front (or back) camera
   records you in the other, with a 3-2-1 countdown.
+- **Read a script to camera.** On iPhone, choose **New reaction → Camera only → Add script**.
+  Paste your text, set the type, pace and countdown, then tap **Done**. Tap the words to
+  rehearse or pause. Double-tap a word to edit it, or tap the pencil for settings.
+  Editing during a take pauses recording until you tap **Resume**. Pinch or drag the
+  bottom-right corner to resize the panel. Drag the centre handle to move it. The app
+  remembers the position and size. **Reset panel** restores the default. Use the eye
+  button to check your framing. **Start line** sets where the first line appears when
+  you rewind or record. Move it right to start lower and give yourself more reading time.
+  Only the camera and microphone go into the video. You can add captions and graphics in the editor.
+  **Follow my voice** uses on-device speech recognition during recording when available.
+  If recognition stops, the script continues at the chosen speed. Drag the text and tap
+  to resume if you skip ahead.
+- **Read over iPhone Camera.** Choose **New reaction → Floating script**, set your
+  pace, **Start line** and countdown, then tap **Float**. You can also tap **Float**
+  beside **Edit script** in Camera only before recording. Switch to Camera, select
+  **Video** and tap the floating window to reveal **Play**. The countdown starts
+  when you press Play. Start recording separately in Camera. Drag the window to
+  move it or pinch to resize. iOS controls the available sizes and positions.
+  The window uses timed scrolling so Camera has the microphone. Close it to edit
+  the script in Reaction Studio.
 - **Scroll lyrics while you perform.** Choose **New reaction → Write something → Scroll lyrics**.
   Paste up to 12,000 characters, tap Play and adjust the text size and total duration.
   **Auto** estimates 2.5 seconds per displayed line. Choose **Use scrolling lyrics** to save
-  a silent video and open the camera. Tap the words to pause and resume. Your viewers see
-  the same scroll and pauses in the export. Leave the toggle off for a static status.
-- **Four layouts:** camera only, left and right, top and bottom, and a picture-in-picture bubble.
+  a silent video and open the camera. Tap the words to pause and resume. Select **Camera only**
+  to float those words over your preview for private reading. The split and bubble layouts
+  include the lyrics in the export. Leave **Scroll lyrics** off for a static status.
+- **Four layouts.** Choose camera only, left and right, top and bottom, or a
+  picture-in-picture bubble. Camera only starts with the source sound muted. For reactions
+  you can still change the mix and layout in the editor.
 - **Resize anything.** Drag the divider between the windows; drag and pinch the bubble to move and
   resize it. It snaps to the edges.
 - **Frame the video or photo.** Pinch and drag inside its window to zoom and move it, before or while
@@ -103,7 +126,8 @@ Export the result for TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook
   say) and suggests the best 15, 30 or 60 seconds; one tap makes it the video.
 - **Translate captions** on the iPhone (iOS 26, with the language downloaded), or with a Claude
   key for other languages.
-- **Teleprompter.** Your script scrolls near the camera while you record; it isn't in the video.
+- **Teleprompter for reactions.** Tap the notes icon beside the camera switch to edit your
+  private script. With a lyrics video, choose **My script** to read separate notes.
 - **Carousel.** Saves frames spread across the finished video to Photos for a carousel post.
 - **AI avatar (HeyGen key).** Media → AI avatar: pick a HeyGen avatar, type the script, and the
   video appears on the timeline when HeyGen has made it.

@@ -57,6 +57,7 @@ dependencies:
   url_launcher: ^6.3.3
 
 dev_dependencies:
+  camera_platform_interface: ^2.15.1
   flutter_test:
     sdk: flutter
 
