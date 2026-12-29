@@ -54,6 +54,7 @@ class PublishingQueue extends ChangeNotifier {
     this.queueEnabled,
     this.scheduleEnabled,
     this.archiveEnabled,
+    this.coversEnabled,
     this.refreshFlags,
     DateTime Function()? clock,
     this.awake,
@@ -65,6 +66,8 @@ class PublishingQueue extends ChangeNotifier {
   final Future<VideoFacts> Function(String path) probe;
   final bool Function(SocialPlatform) enabled;
   final bool Function()? queueEnabled, scheduleEnabled, archiveEnabled;
+  final bool Function()? coversEnabled;
+  bool get useCovers => coversEnabled?.call() ?? true;
   final Future<void> Function()? refreshFlags;
   final DateTime Function() clock;
   final Future<void> Function(bool)? awake;
@@ -285,8 +288,9 @@ class PublishingQueue extends ChangeNotifier {
           .where((d) => !blocked.contains(d.platform))
           .toList();
       if (targets.isEmpty) continue;
-      if (targets.any((d) => d.platform == SocialPlatform.youtube) &&
-          video.coverSha256 != input.coverSha256) {
+      final includeCover =
+          useCovers && targets.any((d) => d.platform.supportsCover);
+      if (includeCover && video.coverSha256 != input.coverSha256) {
         throw StateError(
           'The cover for ${video.number} changed. Refresh and review it again.',
         );
@@ -324,7 +328,7 @@ class PublishingQueue extends ChangeNotifier {
         targets: targets,
         request: (d) => PublishRequest(
           path: video.path,
-          coverPath: d.platform == SocialPlatform.youtube
+          coverPath: includeCover && d.platform.supportsCover
               ? video.coverPath
               : null,
           facts: facts,
@@ -463,10 +467,11 @@ class PublishingQueue extends ChangeNotifier {
     );
     if (!d.canApplyCover ||
         d.coverSent != false ||
-        !enabled(SocialPlatform.youtube)) {
-      throw StateError('This upload has no YouTube cover awaiting retry.');
+        !useCovers ||
+        !enabled(d.platform)) {
+      throw StateError('This upload has no cover available for retry.');
     }
-    await batch.applyYouTubeCover(hub(), d);
+    await batch.applyCover(hub(), d);
   });
 
   /// Only re-enable an ambiguous attempt after the user checked the account.
@@ -512,13 +517,19 @@ class PublishingQueue extends ChangeNotifier {
           b.deliveries.any(
             (d) =>
                 _pending(d) &&
-                d.platform == SocialPlatform.youtube &&
+                d.hasCover &&
                 (d.request.coverPath != t.video.coverPath ||
-                    (d.request.coverPath != null &&
-                        video.coverSha256 != t.video.coverSha256)),
+                    video.coverSha256 != t.video.coverSha256),
           )) {
         throw StateError(
           'The reviewed cover for ${video.number} is missing or changed. Restore it or reschedule.',
+        );
+      }
+      if (reel == null &&
+          !useCovers &&
+          b.deliveries.any((d) => _pending(d) && d.hasCover)) {
+        throw StateError(
+          'Custom video covers are disabled. Enable them or review the schedule again.',
         );
       }
       final denied = _blocked(video, except: b.id);

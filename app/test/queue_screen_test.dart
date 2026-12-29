@@ -184,9 +184,7 @@ class _Queue extends PublishingQueue {
                       captions[video.sourceId]!,
                   youtubePrivacy: privacy,
                   path: video.path,
-                  coverPath: d.platform == SocialPlatform.youtube
-                      ? video.coverPath
-                      : null,
+                  coverPath: d.platform.supportsCover ? video.coverPath : null,
                   facts: const VideoFacts(
                     width: 720,
                     height: 1280,
@@ -362,22 +360,56 @@ void main() {
   );
 
   testWidgets(
+    'review lists selected cover destinations and Instagram link lifetime',
+    (tester) async {
+      await open(tester, onlyVideo: _Covered([]));
+      await selectAll(tester);
+      await press(tester, 'Schedule…');
+      await press(tester, 'Instagram · Studio page');
+      expect(find.text('Custom cover · Instagram'), findsOneWidget);
+      expect(find.textContaining('temporary public link'), findsOneWidget);
+      await press(tester, 'Facebook · Studio page');
+      await press(tester, 'X · @studio');
+      await press(tester, 'YouTube · Studio channel');
+      expect(
+        find.text('Custom cover · Instagram, Facebook, YouTube, X'),
+        findsOneWidget,
+      );
+      await press(tester, 'Instagram · Studio page');
+      expect(find.text('Custom cover · Facebook, YouTube, X'), findsOneWidget);
+      expect(find.textContaining('temporary public link'), findsNothing);
+    },
+  );
+
+  testWidgets('disabled covers remain visible as previews only', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      onlyVideo: _Covered([]),
+      flags: const FeatureFlags({'post.covers': false}),
+    );
+    await selectAll(tester);
+    await press(tester, 'Schedule…');
+    await press(tester, 'Instagram · Studio page');
+    expect(find.text('Preview only · Custom covers disabled'), findsOneWidget);
+    expect(find.textContaining('temporary public link'), findsNothing);
+  });
+
+  testWidgets(
     'review shows the cover and retries only its upload after archiving',
     (tester) async {
       final reads = <String>[];
       await open(tester, onlyVideo: _Covered(reads));
       await selectAll(tester);
       await press(tester, 'Schedule…');
-      expect(find.text('Cover preview · YouTube only'), findsOneWidget);
+      expect(find.text('Cover preview · Select destinations'), findsOneWidget);
       await tester.tap(find.byTooltip('View cover'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Close cover'));
       await tester.pumpAndSettle();
       await press(tester, 'YouTube · Studio channel');
-      expect(
-        find.textContaining('set this cover on YouTube only'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('Custom cover · YouTube'), findsOneWidget);
       await press(tester, 'Archive after posting');
       await press(tester, 'Schedule');
       final batch = queue.jobs.single;

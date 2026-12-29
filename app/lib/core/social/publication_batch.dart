@@ -7,6 +7,8 @@ import 'dart:typed_data';
 
 import 'package:uuid/uuid.dart';
 
+import 'cover_image.dart';
+import 'cover_upload.dart';
 import 'meta_client.dart';
 import 'queue_ticket.dart';
 import 'social_client.dart';
@@ -47,12 +49,15 @@ class Delivery {
   String? error, remoteId, remoteKind, url, note;
   // Null for older publications where only the video status was tracked.
   bool? coverSent;
-  bool get hasYouTubeCover =>
-      platform == SocialPlatform.youtube &&
-      (request.coverPath?.isNotEmpty ?? false) &&
+  bool get hasCover =>
+      platform.supportsCover && (request.coverPath?.isNotEmpty ?? false);
+  bool get hasCoverTarget =>
+      hasCover &&
+      (platform == SocialPlatform.youtube ||
+          platform == SocialPlatform.facebook) &&
       remoteKind == 'published' &&
       (remoteId?.isNotEmpty ?? false);
-  bool get canApplyCover => hasYouTubeCover && state == DeliveryState.published;
+  bool get canApplyCover => hasCoverTarget && state == DeliveryState.published;
   double progress = 0;
   bool get hasInstagramContainer =>
       platform == SocialPlatform.instagram &&
@@ -83,6 +88,7 @@ class Delivery {
       'title': request.title,
       'privacy': request.youtubePrivacy,
       'cover': request.coverPath,
+      if (hasCover) 'customCover': true,
       'coverAtMs': request.coverAtMs,
       'width': request.facts.width,
       'height': request.facts.height,
@@ -92,6 +98,11 @@ class Delivery {
   };
   factory Delivery.fromJson(Map<String, dynamic> j) {
     final r = j['request'] as Map;
+    final platform = SocialPlatform.values.byName(j['platform']);
+    // Older export sheets recorded one path for every destination, even
+    // though only YouTube was reviewed for a custom image.
+    final reviewed =
+        platform == SocialPlatform.youtube || r['customCover'] == true;
     var state = DeliveryState.values.byName(j['state']);
     if (state == DeliveryState.uploading || state == DeliveryState.processing) {
       state = _confirmsPublication(j['remoteKind'])
@@ -101,7 +112,7 @@ class Delivery {
     return Delivery(
       destinationId: j['destinationId'],
       connectionId: j['connectionId'],
-      platform: SocialPlatform.values.byName(j['platform']),
+      platform: platform,
       label: j['label'],
       state: state,
       error: j['error'],
@@ -121,7 +132,7 @@ class Delivery {
         caption: r['caption'],
         title: r['title'],
         youtubePrivacy: r['privacy'],
-        coverPath: r['cover'],
+        coverPath: reviewed ? r['cover'] : null,
         coverAtMs: r['coverAtMs'],
       ),
     );
@@ -302,25 +313,27 @@ class PublicationBatch {
   Future<void> run(SocialHub hub, void Function() changed) =>
       _run(hub, changed);
 
-  // Read once before sending. The file can move or change while YouTube processes
+  // Read once before sending. The file can move or change while a platform processes
   // the video. Only the JPEG that was reviewed is eligible for this request.
   Future<Uint8List?> _queueCover(Delivery d) async {
     final t = ticket;
-    if (t == null || d.platform != SocialPlatform.youtube || d.request.coverPath == null) {
+    if (t == null || !d.hasCover) {
       return null;
     }
     final bytes = await t.video.readCover(videoPath: t.videoPath);
     if (bytes == null) {
-      throw SocialException('Restore the reviewed video_cover.jpg for video ${t.video.number}.');
+      throw SocialException(
+        'Restore the reviewed video_cover.jpg for video ${t.video.number}.',
+      );
     }
     return bytes;
   }
 
   /// Use the original channel and video ID. Never enqueue a new video upload.
-  Future<void> applyYouTubeCover(SocialHub hub, Delivery d) async {
+  Future<void> applyCover(SocialHub hub, Delivery d) async {
     if (running || !deliveries.contains(d) || !d.canApplyCover) {
       throw SocialException(
-        'Select a published YouTube video with a saved cover.',
+        'Select a published YouTube or Facebook video with a saved cover.',
       );
     }
     running = true;
@@ -330,27 +343,41 @@ class PublicationBatch {
       final stored = accounts
           .where(
             (a) =>
-                a.service == SocialService.youtube &&
+                a.service == d.platform.service &&
                 a.connectionId == d.connectionId,
           )
           .firstOrNull;
       if (stored == null) {
         throw SocialException(
-          'Reconnect the original YouTube channel in Settings.',
+          'Reconnect the original ${d.platform.label} account in Settings.',
         );
       }
       final account = await hub.fresh(stored);
-      final client = hub.clients[SocialService.youtube] as YouTubeClient;
-      final warning = await client.applyThumbnail(
-        account,
-        d.remoteId!,
-        d.request,
-        reviewedBytes: cover,
-      );
+      final client = hub.clients[d.platform.service]!;
+      final String? warning;
+      if (d.platform == SocialPlatform.facebook) {
+        final bytes = cover ?? await readCoverJpeg(d.request.coverPath!);
+        if (bytes == null) {
+          throw SocialException('Restore the original JPEG cover.');
+        }
+        warning = await (client as MetaClient).applyFacebookCover(
+          account,
+          d.remoteId!,
+          bytes,
+        );
+      } else {
+        warning = await (client as YouTubeClient).applyThumbnail(
+          account,
+          d.remoteId!,
+          d.request,
+          reviewedBytes: cover,
+        );
+      }
       d.coverSent = warning == null;
       d.error = null;
       final notes = [
-        if (d.request.youtubePrivacy != 'public')
+        if (d.platform == SocialPlatform.youtube &&
+            d.request.youtubePrivacy != 'public')
           'Uploaded as ${d.request.youtubePrivacy}.',
         ?warning,
       ];
@@ -406,7 +433,7 @@ class PublicationBatch {
         final d = pending[cursor++];
         bool submitted = false;
         try {
-          final cover = await _queueCover(d);
+          final cover = existingReel == null ? await _queueCover(d) : null;
           if (existingReel == null) {
             if (!await File(d.request.path).exists() ||
                 await File(d.request.path).length() != d.request.facts.bytes) {
@@ -438,6 +465,7 @@ class PublicationBatch {
           d.note = null;
           d.progress = 0;
           if (existingReel == null) {
+            d.coverSent = null;
             d.remoteKind = null;
             d.remoteId = null;
           }
@@ -457,13 +485,13 @@ class PublicationBatch {
             checkpoint: (kind, id) async {
               d.remoteKind = kind;
               d.remoteId = id;
-              if (d.hasYouTubeCover) {
+              if (d.hasCoverTarget) {
                 // Recover the published video even if the app quits mid-cover.
                 d.state = DeliveryState.processing;
                 d.coverSent = false;
               }
               await save();
-              if (d.hasYouTubeCover) changed();
+              if (d.hasCoverTarget) changed();
             },
           );
           final client = hub.clients[account.service]!;
@@ -473,7 +501,9 @@ class PublicationBatch {
                   d.remoteId!,
                   request,
                 )
-              : await client.publish(d.platform, account, request, (p) {
+              : await client.publishWithCover(d.platform, account, request, (
+                  p,
+                ) {
                   d.progress = p;
                   d.state = p >= .999
                       ? DeliveryState.processing
@@ -483,7 +513,9 @@ class PublicationBatch {
           d.remoteId = outcome.id ?? d.remoteId;
           d.url = outcome.url;
           d.note = outcome.note;
-          if (d.hasYouTubeCover) d.coverSent = outcome.coverWarning == null;
+          if (existingReel == null && d.hasCover) {
+            d.coverSent = outcome.coverWarning == null;
+          }
           d.state = !outcome.confirmed
               ? DeliveryState.unknown
               : outcome.draft

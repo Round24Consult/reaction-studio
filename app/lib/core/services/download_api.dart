@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 
 class DownloadApiException implements Exception {
@@ -187,6 +189,51 @@ class DownloadApi {
         return DownloadApiException(e.message ?? 'Network error.');
     }
   }
+
+  /// Instagram fetches this image without the server token. Build the link
+  /// from our configured HTTPS origin, never a URL supplied by the response.
+  Future<String> stageCover(Uint8List jpeg) => _call(() async {
+    final uri = Uri.tryParse(_baseUrl);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        uri.host == 'localhost' ||
+        uri.host == '::1' ||
+        uri.host.startsWith('127.')) {
+      throw DownloadApiException('Instagram covers need a public HTTPS server.');
+    }
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/v1/social/covers',
+      data: Stream.value(jpeg),
+      options: Options(
+        contentType: 'image/jpeg',
+        headers: {Headers.contentLengthHeader: jpeg.length},
+        followRedirects: false,
+        receiveTimeout: const Duration(seconds: 30),
+        sendTimeout: const Duration(seconds: 30),
+      ),
+    );
+    final id = response.data?['id'];
+    if (id is! String || !RegExp(r'^[a-f0-9]{32}$').hasMatch(id)) {
+      throw DownloadApiException('Invalid cover response.');
+    }
+    return '$_baseUrl/v1/social/covers/$id.jpg';
+  });
+
+  /// Expiry on the server also handles an interrupted app or lost response.
+  Future<void> removeCover(String link) => _call(() async {
+    final id = Uri.parse(link).pathSegments.last.split('.').first;
+    if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(id) || link != '$_baseUrl/v1/social/covers/$id.jpg') {
+      throw DownloadApiException('Invalid cover link.');
+    }
+    await _dio.delete<void>(
+      '/v1/social/covers/$id',
+      options: Options(followRedirects: false, receiveTimeout: const Duration(seconds: 5)),
+    );
+  });
 
   Future<ServerHealth> health() => _call(() async {
     final r = await _dio.get<Map<String, dynamic>>('/v1/health');

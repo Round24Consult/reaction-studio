@@ -33,6 +33,8 @@ final publishingQueueProvider = Provider<PublishingQueue>((ref) {
         ref.read(featureFlagsProvider).on(AppFeature.queueEnabled),
     scheduleEnabled: () =>
         ref.read(featureFlagsProvider).on(AppFeature.queueSchedule),
+    coversEnabled: () =>
+        ref.read(featureFlagsProvider).on(AppFeature.postCovers),
     archiveEnabled: () =>
         ref.read(featureFlagsProvider).on(AppFeature.queueArchive),
     refreshFlags: () => ref.read(featureFlagsProvider.notifier).refresh(),

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../services/download_api.dart';
+import 'cover_upload.dart';
 import 'oauth.dart';
 import 'social_client.dart';
 import 'social_config.dart';
@@ -113,7 +114,7 @@ class SocialHub {
           try {
             final account = await freshAccount(platform.service);
             report(const PublishStatus(PublishState.uploading));
-            final outcome = await clients[platform.service]!.publish(platform, account, request, (progress) {
+            final outcome = await clients[platform.service]!.publishWithCover(platform, account, request, (progress) {
               report(
                 progress >= 0.999
                     ? const PublishStatus(PublishState.processing, progress: 1)

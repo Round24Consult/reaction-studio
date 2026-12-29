@@ -23,12 +23,12 @@ String _deliveryStatus(Delivery d) => switch (d.state) {
     d.instagramReady ? 'Ready to publish' : 'Unconfirmed',
   DeliveryState.waiting => 'Waiting',
   DeliveryState.uploading => 'Uploading',
-  DeliveryState.processing when d.hasYouTubeCover =>
-    'Video uploaded. Preparing YouTube cover…',
+  DeliveryState.processing when d.hasCoverTarget =>
+    'Video uploaded. Preparing ${d.platform.label} cover…',
   DeliveryState.processing => 'Processing',
-  DeliveryState.published when d.hasYouTubeCover && d.coverSent == false =>
+  DeliveryState.published when d.hasCover && d.coverSent == false =>
     'Published · Cover unconfirmed',
-  DeliveryState.published when d.hasYouTubeCover && d.coverSent == true =>
+  DeliveryState.published when d.hasCover && d.coverSent == true =>
     'Published · Cover sent',
   DeliveryState.published => 'Published',
   DeliveryState.draft => 'Draft',
@@ -194,7 +194,7 @@ class _DestinationPublishSheetState
     if (_busy) return;
     setState(() {
       _activity = switch ((coverOnly, finishInstagram)) {
-        (Delivery(), _) => 'Updating the YouTube cover…',
+        (Delivery(), _) => 'Updating the ${coverOnly!.platform.label} cover…',
         (_, Delivery()) => 'Finishing your Instagram Reel…',
         _ => 'Keep Reaction Studio open until uploads finish.',
       };
@@ -221,8 +221,15 @@ class _DestinationPublishSheetState
         await const MethodChannel('reaction_studio/desktop_capture')
             .invokeMethod('publishing', {'active': true});
       }
+      final flags = ref.read(featureFlagsProvider);
+      final useCovers = flags.on(AppFeature.postCovers);
       if (coverOnly != null) {
-        await _batch!.applyYouTubeCover(ref.read(socialHubProvider), coverOnly);
+        if (!useCovers || !flags.posts(coverOnly.platform)) {
+          throw StateError(
+            'Cover updates are disabled for ${coverOnly.platform.label}.',
+          );
+        }
+        await _batch!.applyCover(ref.read(socialHubProvider), coverOnly);
         return;
       }
       if (_batch == null) {
@@ -245,7 +252,9 @@ class _DestinationPublishSheetState
           caption: _overrides[d.id]?['caption'] ?? _caption.text,
           title: _overrides[d.id]?['title'] ?? _title.text,
           youtubePrivacy: _overrides[d.id]?['privacy'] ?? _privacy,
-          coverPath: widget.coverPath,
+          coverPath: useCovers && d.platform.supportsCover
+              ? widget.coverPath
+              : null,
           coverAtMs: widget.coverAtMs,
         ),
         projectId: widget.projectId,
@@ -254,6 +263,12 @@ class _DestinationPublishSheetState
       if (finishInstagram != null) {
         await _batch!.finishInstagram(hub, finishInstagram);
       } else {
+        if (!useCovers &&
+            _batch!.deliveries.any((d) => !d.complete && d.hasCover)) {
+          throw StateError(
+            'Custom video covers are disabled. Enable them before retrying.',
+          );
+        }
         await _batch!.run(hub, () {
           if (mounted) setState(() {});
         });
@@ -422,7 +437,7 @@ class _DestinationPublishSheetState
     );
   }
 
-  String _destinationHint(PublishDestination destination) {
+  String _destinationHint(PublishDestination destination, bool useCovers) {
     final facts = _facts;
     if (facts == null) return 'Reading video…';
     final plan = planFor(destination.platform, facts);
@@ -430,6 +445,17 @@ class _DestinationPublishSheetState
         switch (destination.platform) {
           SocialPlatform.tiktok =>
             'Draft in your TikTok inbox. Finish posting in TikTok.',
+          _
+              when destination.platform.supportsCover &&
+                  widget.coverPath != null &&
+                  !useCovers =>
+            'Custom covers are disabled.',
+          SocialPlatform.instagram when widget.coverPath != null =>
+            'Instagram fetches the cover from a temporary public link.',
+          SocialPlatform.facebook when widget.coverPath != null =>
+            'Cover sent after Facebook processes the video.',
+          SocialPlatform.x when widget.coverPath != null =>
+            'Requests a custom preview using extra X media calls.',
           SocialPlatform.youtube when widget.coverPath != null =>
             plan.kind == 'Short'
                 ? 'Cover will be sent after YouTube processes the Short.'
@@ -518,7 +544,14 @@ class _DestinationPublishSheetState
                       child: CheckboxListTile(
                         value: _selected.contains(d.id),
                         title: Text(d.label),
-                        subtitle: Text(_destinationHint(d)),
+                        subtitle: Text(
+                          _destinationHint(
+                            d,
+                            ref
+                                .watch(featureFlagsProvider)
+                                .on(AppFeature.postCovers),
+                          ),
+                        ),
                         onChanged:
                             _busy ||
                                 _facts == null ||
@@ -553,6 +586,10 @@ class _DestinationPublishSheetState
                       if (d.error != null) Text(d.error!),
                       if (d.note != null) Text(d.note!),
                       if (d.canApplyCover &&
+                          ref
+                              .watch(featureFlagsProvider)
+                              .on(AppFeature.postCovers) &&
+                          ref.watch(featureFlagsProvider).posts(d.platform) &&
                           (widget.resume != null || d.coverSent != true))
                         TextButton.icon(
                           onPressed: _busy ? null : () => _applyCover(d),

@@ -17,12 +17,17 @@ identifies packages with a readable image. Click the cover during review to enla
 it. Older videos keep a frame preview. The queue flags unreadable JPEGs and uses a
 frame for those too.
 
-Only the YouTube upload attempts to set that JPEG. The queue checks the reviewed
-image before sending. If it changes, restore the original or cancel the unsent entry
-and review it again. If the video posts but the thumbnail fails, open **Published**,
-expand the post and choose **Retry cover**. This sends only the reviewed JPEG to
-the original YouTube video ID, even after archiving. The other destinations keep
-their existing cover behaviour.
+Review shows which selected destinations will receive each JPEG. Instagram fetches
+it from a temporary public link. Facebook and YouTube receive it after the video
+upload. X receives a preview request before posting, which can use extra API credits.
+TikTok stays manual. [Cover delivery](social-publishing.md#custom-video-covers)
+explains the platform limits and the **Custom video covers** dashboard switch.
+
+The queue checks the reviewed image before sending. If it changes, restore the
+original or cancel the unsent entry and review it again. Older schedules keep their
+original attachments. For a failed Facebook or YouTube cover, open **Published**,
+expand the post and choose **Retry cover**. This sends the verified JPEG to the
+original video ID, even after archiving. It leaves the video and its views in place.
 
 1. Preview a video from its thumbnail. Select one or more videos or use **Select all**.
 2. Choose **Review & publish** for immediate posting or **Schedule** for timed posting.

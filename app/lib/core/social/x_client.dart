@@ -172,6 +172,9 @@ class XClient extends SocialClient {
         what: 'X',
       );
     }
+    // Link the preview to the processed video before posting. Only the video goes in media_ids.
+    final cover = request.coverBytes;
+    final warning = cover == null ? null : await _preview(auth, mediaId, cover);
     // 4. The post. Sent once only: if the connection drops after X made the post, sending it again
     // would post twice. The one exception is X refusing the text as too long: then no post was
     // made, and a shorter text is sent once.
@@ -196,8 +199,57 @@ class XClient extends SocialClient {
     }
     final postId = '${tweet.data!['data']['id']}';
     await request.checkpoint?.call('published', postId);
-    return PublishOutcome(url: 'https://x.com/i/web/status/$postId', id: postId);
+    return PublishOutcome(url: 'https://x.com/i/web/status/$postId', id: postId, note: warning, coverWarning: warning);
   });
+
+  /// X accepts a JPEG upload followed by preview_image metadata on the video.
+  /// Each request can consume API credits. Try once, then let the video post independently.
+  Future<String?> _preview(Options auth, String videoId, List<int> cover) async {
+    const warning = 'X did not confirm the custom cover. It may show a video frame.';
+    const timeout = Duration(seconds: 30);
+    final options = auth.copyWith(sendTimeout: timeout, receiveTimeout: timeout);
+    try {
+      final upload = await http.post<Map<String, dynamic>>(
+        '$api/media/upload',
+        data: FormData.fromMap({
+          'media_category': 'tweet_image',
+          'media': MultipartFile.fromBytes(cover, filename: 'cover.jpg', contentType: DioMediaType('image', 'jpeg')),
+        }),
+        options: options,
+      );
+      // X's metadata example uses a numeric media ID inside a structured media_key.
+      final imageId = int.tryParse(_confirmedId(upload.data) ?? '', radix: 10);
+      if (imageId == null || imageId <= 0) return warning;
+      final response = await http.post<Map<String, dynamic>>(
+        '$api/media/metadata',
+        data: {
+          'id': videoId,
+          'metadata': {
+            'preview_image': {
+              'media_key': {'media': imageId, 'media_category': 'PreviewImage'},
+            },
+          },
+        },
+        options: options,
+      );
+      if (_confirmedId(response.data) != videoId) return warning;
+      final applied = response.data?['data']?['associated_metadata'];
+      if (applied != null && applied['preview_image']?['media_key']?['media']?.toString() != imageId.toString()) {
+        return warning;
+      }
+      return null;
+    } catch (_) {
+      return warning;
+    }
+  }
+
+  /// X can include errors alongside data in successful HTTP responses.
+  static String? _confirmedId(Map<String, dynamic>? result) {
+    final errors = result?['errors'];
+    if (errors != null && (errors is! List || errors.isNotEmpty)) return null;
+    final data = result?['data'];
+    return data is Map ? data['id']?.toString() : null;
+  }
 
   /// Whether X refused a post because its text is too long for the account.
   static bool tooLong(DioException e) {

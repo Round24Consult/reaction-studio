@@ -6,29 +6,8 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/services.dart';
 
 import '../models/reaction_project.dart';
+import 'cover_image.dart';
 import 'social_models.dart';
-
-// A cover is optional. Never follow links or substitute a path from metadata.
-Future<Uint8List?> _jpeg(String path) async {
-  const limit = 2000000;
-  if (await FileSystemEntity.type(path, followLinks: false) !=
-      FileSystemEntityType.file) {
-    return null;
-  }
-  final file = File(path);
-  if (await file.length() > limit) return null;
-  final bytes = await file.readAsBytes();
-  if (bytes.length < 4 ||
-      bytes.length > limit ||
-      bytes[0] != 0xff ||
-      bytes[1] != 0xd8 ||
-      bytes[2] != 0xff ||
-      bytes[bytes.length - 2] != 0xff ||
-      bytes.last != 0xd9) {
-    return null;
-  }
-  return bytes;
-}
 
 /// Snapshot of one numbered package. Re-read the package immediately before use.
 class ReadyVideo {
@@ -64,7 +43,9 @@ class ReadyVideo {
   Future<Uint8List?> readCover({String? videoPath}) async {
     if (coverSha256 == null) return null;
     try {
-      final bytes = await _jpeg(ExportRecord.coverPathFor(videoPath ?? path));
+      final bytes = await readCoverJpeg(
+        ExportRecord.coverPathFor(videoPath ?? path),
+      );
       if (bytes != null &&
           crypto.sha256.convert(bytes).toString() == coverSha256) {
         return bytes;
@@ -132,7 +113,7 @@ class QueueCatalog {
           FileSystemEntityType.notFound) {
         return ReadyVideo.fromJson(row);
       }
-      final bytes = await _jpeg(path);
+      final bytes = await readCoverJpeg(path);
       if (bytes != null) {
         final codec = await ui.instantiateImageCodec(
           bytes,

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-UPDATED = "16 December 2026"
+UPDATED = "29 December 2026"
 REPO = "https://github.com/Round24Consult/reaction-studio"
 
 _STYLE = """
@@ -30,18 +30,18 @@ def _page(title: str, body: str) -> str:
 
 
 PRIVACY = _page("Privacy Policy", f"""
-<p>RV24 is an iPhone app for recording reaction videos and tutorials and posting them to your own
+<p>RV24 is an iPhone and Mac app for recording reaction videos and tutorials and posting them to your own
 social media accounts. It is open source: <a href="{REPO}">{REPO}</a>. This policy explains what
 data it handles and where that data goes.</p>
 
-<h2>Data that stays on your iPhone</h2>
+<h2>Data stored on your device</h2>
 <ul>
 <li>Your recordings, imported videos and photos, mirrored screen recordings and exported videos.</li>
 <li>Your app settings and library.</li>
 <li>The access tokens for the social accounts you connect (Instagram, Facebook, YouTube, X, TikTok),
-stored in the iPhone's Keychain.</li>
+stored in your device’s Keychain.</li>
 </ul>
-<p>We do not have access to any of this.</p>
+<p>When you post a video, the app sends the video and any selected cover as described below.</p>
 
 <h2>The download server</h2>
 <p>When the iPhone cannot download a video link by itself, it sends the link to the download server,
@@ -78,15 +78,18 @@ it uses the <code>user.info.basic</code>, <code>user.info.stats</code>, <code>vi
 <code>video.list</code> scopes: it reads your display name and follower counts, sends the video to
 your TikTok inbox as a draft, which you finish and post in TikTok, and reads your public videos'
 view, like, comment and share counts.</li>
-<li>Videos upload directly from your iPhone to the platforms you select. They do not pass through
-our server.</li>
+<li>Videos upload directly from your device to the platforms you select.</li>
+<li>When you use a custom Instagram cover, the app sends the JPEG to the download server.
+The server keeps it in memory for up to 20 minutes so Instagram can fetch it. Anyone with the
+random link can view the image until it expires or the app removes it. The link may appear
+in the hosting provider's request logs.</li>
 <li>You can disconnect an account at any time in RV24's Settings, and revoke RV24's access in the
 platform's own settings (for example TikTok: Settings and privacy, Security, Manage app permissions).</li>
 </ul>
 
 <h2>Sharing</h2>
-<p>We do not sell, rent or share your data, and RV24 shows no ads. Data goes only to the platforms you
-choose to post to, under their own privacy policies.</p>
+<p>We do not sell or rent your data, and RV24 shows no ads. The app shares data with the
+server as described above and with the platforms you select under their own privacy policies.</p>
 
 <h2>Children</h2>
 <p>RV24 is not directed at children under 13, and social platforms set their own minimum ages.</p>

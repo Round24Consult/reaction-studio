@@ -110,7 +110,7 @@ void main() {
     var preparing = false;
     await batch.run(hub, () {
       final d = batch.deliveries.single;
-      if (d.hasYouTubeCover && d.state == DeliveryState.processing) {
+      if (d.hasCoverTarget && d.state == DeliveryState.processing) {
         preparing = true;
       }
     });
@@ -126,7 +126,7 @@ void main() {
     await saved.run(hub, () {});
     expect(api.sent.length, 3);
     processing = 'succeeded';
-    await saved.applyYouTubeCover(hub, d);
+    await saved.applyCover(hub, d);
     final result = (await PublicationBatch.load(batch.file)).deliveries.single;
     expect(result.coverSent, isTrue);
     expect(result.state, DeliveryState.published);
@@ -155,12 +155,12 @@ void main() {
     batch.deliveries[0] = old;
     processing = 'succeeded';
     rejected = true;
-    await batch.applyYouTubeCover(hub, old);
+    await batch.applyCover(hub, old);
     expect(old.state, DeliveryState.published);
     expect(old.coverSent, isFalse);
     expect(old.note, contains('declined'));
     rejected = false;
-    await batch.applyYouTubeCover(hub, old);
+    await batch.applyCover(hub, old);
     expect(old.coverSent, isTrue);
     expect(old.note, isNot(contains('declined')));
     expect(api.sent.where((s) => s.method == 'PUT'), isEmpty);
@@ -170,7 +170,7 @@ void main() {
   test('thumbnail recovery rejects wrong batch, unpublished video and disconnected channel', () async {
     final d = batch.deliveries.single;
     await expectLater(
-      batch.applyYouTubeCover(hub, d),
+      batch.applyCover(hub, d),
       throwsA(isA<SocialException>()),
     );
     d
@@ -178,13 +178,13 @@ void main() {
       ..remoteKind = 'published'
       ..remoteId = 'existing';
     await expectLater(
-      batch.applyYouTubeCover(hub, Delivery.fromJson(d.toJson())),
+      batch.applyCover(hub, Delivery.fromJson(d.toJson())),
       throwsA(isA<SocialException>()),
     );
     await hub.store.removeConnection(channel.connectionId);
     await hub.store.save(channel.copyWith(data: {'channelId': 'other'}));
     await expectLater(
-      batch.applyYouTubeCover(hub, d),
+      batch.applyCover(hub, d),
       throwsA(isA<SocialException>()),
     );
     expect(api.sent, isEmpty);
