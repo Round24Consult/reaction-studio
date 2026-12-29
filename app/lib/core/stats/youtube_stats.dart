@@ -203,6 +203,7 @@ class YouTubeStats implements StatsReader {
     final short = seconds != null && seconds <= 180;
     return PostStats(
       id: id,
+      durationSec: seconds,
       url: short ? 'https://youtube.com/shorts/$id' : 'https://youtu.be/$id',
       thumb: thumb?['url'] as String?,
       title: firstLine(snippet['title'] as String?),

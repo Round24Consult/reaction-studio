@@ -150,6 +150,7 @@ void main() {
       expect(planFor(SocialPlatform.facebook, v(1080, 1920, 120)).kind, 'Video');
       expect(planFor(SocialPlatform.facebook, v(1920, 1080, 45)).kind, 'Video');
       expect(planFor(SocialPlatform.youtube, v(1080, 1920, 170)).kind, 'Short');
+      expect(planFor(SocialPlatform.youtube, v(1080, 1080, 180)).kind, 'Short');
       expect(planFor(SocialPlatform.youtube, v(1080, 1920, 200)).kind, 'Video');
       expect(planFor(SocialPlatform.instagram, v(1920, 1080, 60)).ok, isTrue);
     });
@@ -598,6 +599,69 @@ void main() {
       expect(XClient.failedForNow(failed(400)), isFalse);
       expect(XClient.failedForNow(failed(402)), isFalse);
       expect(XClient.failedForNow(failed(429)), isFalse);
+    });
+  });
+
+  group('TikTok login', () {
+    final login = FakeWebAuth();
+    final platforms = FakePlatforms([
+      ('GET', '/user/info/', (o) => json(200, {
+        'data': {'user': {'display_name': 'Test creator'}},
+      })),
+    ]);
+
+    TikTokClient client({String? grant}) {
+      final server = DownloadApi(
+        baseUrl: 'https://rv24.example.com',
+        token: 'test',
+        dio: Dio()..httpClientAdapter = FakePlatforms([
+          ('GET', '/v1/social/config', (o) => json(200, {
+            'redirect_uri': config.redirectUri, 'tiktok': true, 'tiktok_client_key': 'tk',
+          })),
+          ('POST', '/v1/social/tiktok/token', (o) => json(200, {
+            'access_token': 'tt', 'refresh_token': 'tr', 'open_id': 'oid', 'scope': grant, 'expires_in': 86400,
+          })),
+          ('POST', '/v1/social/tiktok/refresh', (o) => json(200, {
+            'access_token': 'tt2', 'expires_in': 86400,
+          })),
+        ]),
+      );
+      return TikTokClient(http: Dio()..httpClientAdapter = platforms, webAuth: login, server: server);
+    }
+
+    test('default login requests only profile and draft upload and preserves both on refresh', () async {
+      final tk = client();
+      final account = await tk.connect(config);
+      final request = login.opened!;
+      expect(request.host, 'www.tiktok.com');
+      expect(request.queryParameters['scope'], 'user.info.basic,video.upload');
+      expect(request.queryParameters['redirect_uri'], config.redirectUri);
+      expect(request.queryParameters['state'], startsWith('tiktok-'));
+      expect(account.str('scope'), 'user.info.basic,video.upload');
+      final expired = account.copyWith(data: {...account.data, 'expiresAt': 0});
+      final refreshed = await tk.fresh(expired, config);
+      expect(refreshed.connectionId, account.connectionId);
+      expect(refreshed.str('scope'), account.str('scope'));
+      expect(refreshed.str('accessToken'), 'tt2');
+      expect(refreshed.str('refreshToken'), 'tr');
+    });
+
+    test('analytics requires opt-in and only granted scopes are saved', () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      const granted = 'user.info.basic,video.upload,user.info.stats';
+      final tk = client(grant: granted);
+      final hub = SocialHub(clients: {SocialService.tiktok: tk}, store: SocialTokenStore(), server: tk.server);
+      await hub.connect(SocialService.tiktok, tiktokStats: true);
+      expect(login.opened!.queryParameters['scope'], 'user.info.basic,video.upload,user.info.stats,video.list');
+      expect((await hub.accounts())[SocialService.tiktok]!.str('scope'), granted);
+    });
+
+    test('a basic-only grant is not saved as a posting connection', () async {
+      final tk = client(grant: 'user.info.basic');
+      await expectLater(
+        tk.connect(config),
+        throwsA(isA<SocialException>().having((e) => e.message, 'message', contains('video uploads'))),
+      );
     });
   });
 

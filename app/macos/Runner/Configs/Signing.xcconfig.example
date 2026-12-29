@@ -1,0 +1,3 @@
+// Copy to Signing.xcconfig and select the same team for each local Mac release.
+DEVELOPMENT_TEAM[config=Release] = YOUR_TEAM_ID
+CODE_SIGN_IDENTITY[config=Release] = Apple Development

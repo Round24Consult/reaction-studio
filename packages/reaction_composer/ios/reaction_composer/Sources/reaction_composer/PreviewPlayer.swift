@@ -4,7 +4,11 @@
 
 import AVFoundation
 import CoreVideo
+#if os(macOS)
+import FlutterMacOS
+#else
 import Flutter
+#endif
 import QuartzCore
 
 final class PreviewPlayer: NSObject, FlutterTexture {
@@ -16,7 +20,11 @@ final class PreviewPlayer: NSObject, FlutterTexture {
   private var built: ReactionComposer.Built?
   private var output: AVPlayerItemVideoOutput?
   private var renderSize = CGSize.zero
+  #if os(macOS)
+  private var displayLink: Timer?
+  #else
   private var displayLink: CADisplayLink?
+  #endif
   private var timeObserver: Any?
   private var endObserver: NSObjectProtocol?
   private var loadGeneration = 0
@@ -40,9 +48,15 @@ final class PreviewPlayer: NSObject, FlutterTexture {
     super.init()
     player.actionAtItemEnd = .pause
     textureId = registry.register(self)
+    #if os(macOS)
+    let link = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.tick() }
+    RunLoop.main.add(link, forMode: .common)
+    displayLink = link
+    #else
     let link = CADisplayLink(target: DisplayLinkProxy(self), selector: #selector(DisplayLinkProxy.tick))
     link.add(to: .main, forMode: .common)
     displayLink = link
+    #endif
     timeObserver = player.addPeriodicTimeObserver(
       forInterval: CMTime(value: 1, timescale: 30), queue: .main
     ) { [weak self] _ in self?.report() }
@@ -257,11 +271,13 @@ final class PreviewPlayer: NSObject, FlutterTexture {
   /// Makes sure the preview is heard: keeps a recording session as it is, otherwise plays
   /// alongside other apps.
   private static func allowPlayback() {
+    #if os(iOS)
     let session = AVAudioSession.sharedInstance()
     if session.category != .playback && session.category != .playAndRecord {
       try? session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
     }
     try? session.setActive(true)
+    #endif
   }
 }
 

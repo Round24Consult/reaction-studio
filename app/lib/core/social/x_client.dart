@@ -71,6 +71,7 @@ class XClient extends SocialClient {
         name: username == null ? 'X account' : '@$username',
         data: {
           'clientId': clientId,
+          'userId': me.data?['data']?['id'],
           'accessToken': token['access_token'],
           'refreshToken': token['refresh_token'],
           'expiresAt': SocialClient.expiry(token['expires_in']),
@@ -120,6 +121,7 @@ class XClient extends SocialClient {
       ),
     );
     final mediaId = init.data!['data']['id'] as String;
+    await request.checkpoint?.call('media', mediaId);
     // 2. Send it in pieces. X keeps a piece by its index, so a piece whose connection dropped is
     // sent again.
     var segment = 0;
@@ -193,6 +195,7 @@ class XClient extends SocialClient {
       tweet = await post(shorter);
     }
     final postId = '${tweet.data!['data']['id']}';
+    await request.checkpoint?.call('published', postId);
     return PublishOutcome(url: 'https://x.com/i/web/status/$postId', id: postId);
   });
 

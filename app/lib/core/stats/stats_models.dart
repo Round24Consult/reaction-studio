@@ -4,6 +4,7 @@ import '../social/social_models.dart';
 class PostStats {
   const PostStats({
     required this.id,
+    this.durationSec,
     this.url,
     this.thumb,
     this.title,
@@ -20,6 +21,8 @@ class PostStats {
   });
 
   final String id;
+  /// Local-only duration for comparing similarly sized videos. Not part of the dashboard payload.
+  final int? durationSec;
   final String? url;
   final String? thumb;
   final String? title;
@@ -51,6 +54,7 @@ class PostStats {
     double? minutes,
   }) => PostStats(
     id: id,
+    durationSec: durationSec,
     url: url,
     thumb: thumb,
     title: title,

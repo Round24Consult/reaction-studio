@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 
@@ -16,7 +17,9 @@ class PublishRequest {
     this.title = '',
     this.youtubePrivacy = 'public',
     this.coverPath,
+    this.coverBytes,
     this.coverAtMs,
+    this.checkpoint,
   });
 
   final String path;
@@ -34,8 +37,13 @@ class PublishRequest {
   /// A cover picture (JPEG) for platforms that take one (YouTube's custom thumbnail).
   final String? coverPath;
 
+  /// Verified queue image held only for this upload. Never serialize its bytes.
+  final Uint8List? coverBytes;
+
   /// Where the cover frame is in the video, for platforms that pick a frame (Instagram).
   final int? coverAtMs;
+
+  final Future<void> Function(String kind, String id)? checkpoint;
 }
 
 /// Lets the user pick one of several Facebook Pages; returns its index.

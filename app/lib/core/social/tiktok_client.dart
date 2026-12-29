@@ -14,8 +14,9 @@ class TikTokClient extends SocialClient {
   TikTokClient({required super.http, required super.webAuth, required super.server, this.pollEvery, this.waitAtMost});
 
   static const api = 'https://open.tiktokapis.com/v2';
-  /// user.info.stats and video.list are for the dashboard: follower counts and your videos' numbers.
-  static const scopes = ['user.info.basic', 'user.info.stats', 'video.upload', 'video.list'];
+  // TikTok can reject the entire login on its own page before redirecting back to the app.
+  static const scopes = ['user.info.basic', 'video.upload'];
+  static const dashboardScopes = ['user.info.stats', 'video.list'];
 
   /// One piece when the file is up to 64 MB; otherwise 10 MB pieces, the last one taking the rest
   /// (TikTok accepts 5-64 MB pieces and a last piece of up to 128 MB).
@@ -34,24 +35,34 @@ class TikTokClient extends SocialClient {
   SocialService get service => SocialService.tiktok;
 
   @override
-  Future<SocialAccount> connect(SocialConfig config, {ChoosePage? choosePage}) async {
+  Future<SocialAccount> connect(SocialConfig config, {ChoosePage? choosePage, bool includeStats = false}) async {
     final key = config.tiktokClientKey;
     if (!config.tiktok || key == null) {
       throw SocialException('TikTok is not set up on your server yet. See docs/social-publishing.md.');
     }
+    final requested = [...scopes, if (includeStats) ...dashboardScopes].join(',');
     final state = newState('tiktok');
     final callback = await webAuth.authenticate(
       Uri.https('www.tiktok.com', '/v2/auth/authorize/', {
         'client_key': key,
-        'scope': scopes.join(','),
+        'scope': requested,
         'response_type': 'code',
         'redirect_uri': config.redirectUri,
         'state': state,
       }),
       callbackScheme: SocialConfig.appScheme,
     );
+    if (callback.queryParameters['error'] == 'invalid_scope') {
+      throw SocialException(
+        includeStats
+            ? 'TikTok rejected a permission. Turn off TikTok analytics and connect again.'
+            : 'TikTok rejected the login permissions. Check user.info.basic and video.upload in TikTok for Developers.',
+      );
+    }
     final code = codeFrom(callback, state);
     final token = await server.tiktokToken(code, config.redirectUri);
+    final granted = token['scope'] as String? ?? callback.queryParameters['scopes'] ?? requested;
+    _requirePosting(granted);
     final name = await platformCall('TikTok', () async {
       final r = await http.get<Map<String, dynamic>>(
         '$api/user/info/',
@@ -60,13 +71,29 @@ class TikTokClient extends SocialClient {
       );
       return r.data?['data']?['user']?['display_name'] as String?;
     });
-    return SocialAccount(service: service, name: name ?? 'TikTok account', data: _tokens(token));
+    return SocialAccount(
+      service: service,
+      name: name ?? 'TikTok account',
+      data: {..._tokens(token), 'scope': granted},
+    );
+  }
+
+  static void _requirePosting(String? scope) {
+    if (scope == null) return; // Older connections predate stored grants.
+    final granted = scope.split(RegExp(r'[,\s]+')).toSet();
+    if (!granted.containsAll(scopes)) {
+      throw SocialException(
+        'Reconnect TikTok and allow basic profile access and video uploads to send drafts.',
+        needsReconnect: true,
+      );
+    }
   }
 
   Map<String, dynamic> _tokens(Map<String, dynamic> token) => {
     'accessToken': token['access_token'],
-    'refreshToken': token['refresh_token'],
-    'openId': token['open_id'],
+    'refreshToken': ?token['refresh_token'],
+    'openId': ?token['open_id'],
+    'scope': ?token['scope'],
     'expiresAt': SocialClient.expiry(token['expires_in']),
   };
 
@@ -92,6 +119,7 @@ class TikTokClient extends SocialClient {
     PublishRequest request,
     void Function(double) onProgress,
   ) => platformCall('TikTok', () async {
+    _requirePosting(account.str('scope'));
     final auth = {'Authorization': 'Bearer ${account.str('accessToken')}'};
     final bytes = request.facts.bytes;
     final (size, count) = pieces(bytes);
@@ -111,6 +139,7 @@ class TikTokClient extends SocialClient {
     if (error != null && error['code'] != 'ok') {
       throw SocialException('TikTok: ${error['message'] ?? error['code']}');
     }
+    if (init.data?['data']?['publish_id'] is String) await request.checkpoint?.call('tiktok-upload', init.data!['data']['publish_id'] as String);
     final uploadUrl = init.data!['data']['upload_url'] as String;
     for (var i = 0; i < count; i++) {
       final start = i * size;
@@ -129,7 +158,7 @@ class TikTokClient extends SocialClient {
       );
     }
     final publishId = init.data!['data']['publish_id'] as String?;
-    if (publishId == null) return const PublishOutcome(note: 'Sent to TikTok. Check your TikTok inbox.');
+    if (publishId == null) return const PublishOutcome(confirmed: false, note: 'Sent to TikTok. Check your TikTok inbox.');
     return _arrival(publishId, auth);
   });
 
@@ -155,14 +184,15 @@ class TikTokClient extends SocialClient {
       final data = reply?['data'] as Map?;
       switch (data?['status']) {
         case 'SEND_TO_USER_INBOX':
-          return const PublishOutcome(note: inInbox);
+          return PublishOutcome(id: publishId, draft: true, note: inInbox);
         case 'PUBLISH_COMPLETE':
-          return const PublishOutcome(note: 'Posted on TikTok.');
+          return PublishOutcome(id: publishId, note: 'Posted on TikTok.');
         case 'FAILED':
           throw refused(data?['fail_reason'] as String?);
       }
       if (DateTime.now().isAfter(end)) {
         return const PublishOutcome(
+          confirmed: false,
           note: 'Uploaded. TikTok is still processing it, then it goes to your TikTok inbox. Open TikTok to finish posting.',
         );
       }
@@ -171,6 +201,7 @@ class TikTokClient extends SocialClient {
   }
 
   static PublishOutcome _unconfirmed(String why) => PublishOutcome(
+    confirmed: false,
     note: "Uploaded, but TikTok didn't say whether it reached your inbox ($why). Check your TikTok inbox.",
   );
 

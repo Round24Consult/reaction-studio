@@ -1,0 +1,1 @@
+../../ios/reaction_composer/Sources/reaction_composer/Messages.g.swift

@@ -1,3 +1,4 @@
+import 'destination_publish_sheet.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -39,15 +40,7 @@ Future<void> showPublishSheet(
   isScrollControlled: true,
   showDragHandle: true,
   useSafeArea: true,
-  builder: (_) =>
-      PublishSheet(
-        path: path,
-        title: title,
-        transcript: transcript,
-        coverPath: coverPath,
-        coverAtMs: coverAtMs,
-        projectId: projectId,
-      ),
+  builder: (_) => DestinationPublishSheet(path: path, title: title, coverPath: coverPath, coverAtMs: coverAtMs, projectId: projectId),
 );
 
 class PublishSheet extends ConsumerStatefulWidget {
