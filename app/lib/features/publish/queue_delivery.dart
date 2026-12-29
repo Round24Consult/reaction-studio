@@ -127,7 +127,9 @@ class QueueDeliveryCard extends StatelessWidget {
         .toList();
     final canCancel =
         pending.length == list.length && list.every((d) => d.remoteId == null);
-    final needsCover = list.any((d) => d.canApplyCover && d.coverSent == false);
+    final needsCover = list
+        .where((d) => d.complete && d.hasCover && d.coverSent == false)
+        .map((d) => d.platform.label);
     final theme = Theme.of(context);
     final status = switch (t.stage) {
       QueueStage.waiting => t.scheduled ? '$date at $time' : 'Waiting',
@@ -170,7 +172,7 @@ class QueueDeliveryCard extends StatelessWidget {
         ),
         subtitle: Text(
           '$status    ·    $done of ${list.length} confirmed    ·    ${list.map((d) => d.platform.label).join(', ')}'
-          '${needsCover ? '    ·    Check YouTube cover' : ''}',
+          '${needsCover.isNotEmpty ? '    ·    Check ${needsCover.join(', ')} cover' : ''}',
         ),
         children: [
           if (t.problem != null)
@@ -297,6 +299,9 @@ class QueueDeliveryCard extends StatelessWidget {
     final details = [
       label,
       if (d.platform == SocialPlatform.youtube) d.request.youtubePrivacy,
+      if (d.hasCover && d.state == DeliveryState.waiting) 'Custom cover',
+      if (d.hasCover && d.complete && d.coverSent != null)
+        d.coverSent! ? 'Cover sent' : 'Cover unconfirmed',
       if (d.note != null) d.note!,
       if (d.error != null) d.error!,
     ];
@@ -356,14 +361,18 @@ class QueueDeliveryCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(details.join(' · ')),
-          if (d.canApplyCover && d.coverSent == false)
+          if (d.canApplyCover &&
+              d.coverSent == false &&
+              queue.useCovers &&
+              queue.enabled(d.platform))
             TextButton.icon(
               onPressed: queue.busy || paused
                   ? null
                   : () => _act(
                       context,
                       () => queue.retryCover(batch.id, d.destinationId),
-                      prompt: 'Apply the saved cover to the existing YouTube post? The video will stay online.',
+                      prompt:
+                          'Apply the saved cover to the existing ${d.platform.label} post? The video will stay online.',
                       button: 'Apply cover',
                     ),
               icon: const Icon(Icons.image_outlined, size: 18),

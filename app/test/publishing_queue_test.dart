@@ -165,7 +165,7 @@ void main() {
   late PublishingQueue queue;
   late List<bool> locks;
   late Set<SocialPlatform> disabled;
-  late bool queueOn, scheduleOn, archiveOn;
+  late bool queueOn, scheduleOn, archiveOn, coversOn;
   late int refreshes;
   void Function()? onRefresh;
 
@@ -178,6 +178,7 @@ void main() {
       queueEnabled: () => queueOn,
       scheduleEnabled: () => scheduleOn,
       archiveEnabled: () => archiveOn,
+      coversEnabled: () => coversOn,
       refreshFlags: () async {
         refreshes++;
         onRefresh?.call();
@@ -229,7 +230,7 @@ void main() {
     now = DateTime(2027, 2, 1, 9);
     locks = [];
     disabled = {};
-    queueOn = scheduleOn = archiveOn = true;
+    queueOn = scheduleOn = archiveOn = coversOn = true;
     refreshes = 0;
     onRefresh = null;
     await restart();
@@ -357,7 +358,7 @@ void main() {
   );
 
   test(
-    'a scheduled cover follows only the selected YouTube delivery',
+    'scheduled YouTube and Facebook deliveries share the reviewed JPEG',
     () async {
       final jpeg = queueJpeg();
       final covered = ReadyVideo.fromJson({
@@ -387,8 +388,72 @@ void main() {
       expect(youtubeRequest.coverPath, covered.coverPath);
       expect(youtubeRequest.coverBytes, jpeg);
       final other = hub.client.requests[hub.client.sent.indexOf(facebook)];
-      expect(other.coverPath, isNull);
-      expect(other.coverBytes, isNull);
+      expect(other.coverPath, covered.coverPath);
+      expect(other.coverBytes, jpeg);
+      expect(
+        queue.jobs.single.deliveries.every((d) => d.coverSent == true),
+        isTrue,
+      );
+    },
+  );
+
+  Future<ReadyVideo> withImage() async {
+    final jpeg = queueJpeg();
+    final video = ReadyVideo.fromJson({
+      ...first.toJson(),
+      'coverSha256': sha256.convert(jpeg).toString(),
+    });
+    catalog.packages[0] = video;
+    await File(video.coverPath!).writeAsBytes(jpeg);
+    return video;
+  }
+
+  test(
+    'Facebook alone requires the exact reviewed bytes at enqueue and send',
+    () async {
+      final video = await withImage();
+      await expectLater(enqueue(targets: [facebook]), throwsStateError);
+      await enqueue(videos: [video], targets: [facebook]);
+      catalog.packages[0] = first;
+      await queue.tick();
+      expect(hub.client.sent, isEmpty);
+      expect(queue.jobs.single.ticket!.stage, QueueStage.review);
+      expect(queue.jobs.single.ticket!.problem, contains('reviewed cover'));
+    },
+  );
+
+  test(
+    'switching off covers preserves a review made without an attachment',
+    () async {
+      final video = await withImage();
+      coversOn = false;
+      await enqueue(videos: [video], targets: [facebook, youtube]);
+      coversOn = true;
+      await restart();
+      await queue.tick();
+      expect(hub.client.sent, hasLength(2));
+      for (final r in hub.client.requests) {
+        expect(r.coverPath, isNull);
+        expect(r.coverBytes, isNull);
+      }
+    },
+  );
+
+  test(
+    'a new restriction pauses scheduled custom covers before any upload',
+    () async {
+      final video = await withImage();
+      final at = now.add(const Duration(minutes: 20));
+      await enqueue(videos: [video], targets: [facebook], times: [at]);
+      now = at;
+      onRefresh = () => coversOn = false;
+      await queue.tick();
+      expect(hub.client.sent, isEmpty);
+      expect(queue.jobs.single.ticket!.stage, QueueStage.review);
+      expect(
+        queue.jobs.single.ticket!.problem,
+        contains('covers are disabled'),
+      );
     },
   );
 

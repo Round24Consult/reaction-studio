@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 
 import 'http_errors.dart';
@@ -6,13 +8,21 @@ import 'social_client.dart';
 import 'social_config.dart';
 import 'social_models.dart';
 
-/// A terminal processing failure. A fresh upload is safe only after Instagram confirms this.
+/// A fresh upload is safe before sending the video or after a terminal processing failure.
 class InstagramContainerFailure extends SocialException {
   InstagramContainerFailure(String status)
     : super(
         status == 'EXPIRED'
             ? 'The Instagram upload expired. Retry to send the video again.'
             : 'Instagram could not process this Reel. Check the video before retrying.',
+      );
+
+  InstagramContainerFailure.cover({bool reconnect = false})
+    : super(
+        reconnect
+            ? 'Reconnect Instagram in Settings.'
+            : 'Instagram could not prepare the Reel with its cover. Check the cover and try again.',
+        needsReconnect: reconnect,
       );
 }
 
@@ -147,18 +157,34 @@ class MetaClient extends SocialClient {
       throw SocialException('Link an Instagram professional account to your Facebook Page, then connect again.');
     }
     // 1. A Reel container with a resumable upload.
-    final container = await http.post<Map<String, dynamic>>(
-      '$graph/$igId/media',
-      queryParameters: {
-        'media_type': 'REELS',
-        'upload_type': 'resumable',
-        'caption': request.caption,
-        'share_to_feed': 'true',
-        'thumb_offset': ?request.coverAtMs?.toString(),
-        'access_token': token,
-      },
-    );
-    final containerId = container.data!['id'] as String;
+    final coverUrl = request.coverUrl;
+    final params = {
+      'media_type': 'REELS',
+      'upload_type': 'resumable',
+      'caption': request.caption,
+      'share_to_feed': 'true',
+      if (coverUrl != null) 'cover_url': coverUrl else 'thumb_offset': ?request.coverAtMs?.toString(),
+      'access_token': token,
+    };
+    final Response<Map<String, dynamic>> container;
+    try {
+      // Keep temporary cover links out of request URLs and persisted diagnostics.
+      container = await http.post<Map<String, dynamic>>(
+        '$graph/$igId/media',
+        queryParameters: coverUrl == null ? params : null,
+        data: coverUrl == null ? null : params,
+        options: coverUrl == null ? null : Options(contentType: Headers.formUrlEncodedContentType),
+      );
+    } on DioException catch (e) {
+      if (coverUrl == null) rethrow;
+      // A Graph error can echo the submitted URL. No video has been sent yet.
+      throw InstagramContainerFailure.cover(reconnect: _pageAccessDenied(e));
+    }
+    final containerId = container.data?['id'];
+    if (containerId is! String || containerId.isEmpty) {
+      if (coverUrl != null) throw InstagramContainerFailure.cover();
+      throw SocialException('Instagram did not provide a Reel upload ID.');
+    }
     await request.checkpoint?.call('container', containerId);
     final uploadUri =
         container.data!['uri'] as String? ?? 'https://rupload.facebook.com/ig-api-upload/v23.0/$containerId';
@@ -246,6 +272,14 @@ class MetaClient extends SocialClient {
     void Function(double) onProgress,
   ) => platformCall('Facebook', () async {
     final pageId = account.str('pageId')!;
+    Future<PublishOutcome> published(String videoId, String url) async {
+      // Save the video ID before any optional work. A cover retry never needs the video.
+      await request.checkpoint?.call('published', videoId);
+      final bytes = request.coverBytes;
+      final warning = bytes == null ? null : await applyFacebookCover(account, videoId, bytes);
+      return PublishOutcome(url: url, id: videoId, note: warning, coverWarning: warning);
+    }
+
     final plan = planFor(SocialPlatform.facebook, request.facts);
     if (plan.kind == 'Reel') {
       final start = await http.post<Map<String, dynamic>>(
@@ -266,8 +300,7 @@ class MetaClient extends SocialClient {
           'access_token': token,
         },
       );
-      await request.checkpoint?.call('published', videoId);
-      return PublishOutcome(url: 'https://www.facebook.com/reel/$videoId', id: videoId);
+      return published(videoId, 'https://www.facebook.com/reel/$videoId');
     }
     // Longer or wide: a Page video. Meta refuses a big file sent in one request (413), so the file
     // goes through a resumable upload session first and the video is made from it.
@@ -283,9 +316,59 @@ class MetaClient extends SocialClient {
       options: Options(contentType: Headers.formUrlEncodedContentType),
     );
     final videoId = '${r.data!['id']}';
-    await request.checkpoint?.call('published', videoId);
-    return PublishOutcome(url: 'https://www.facebook.com/$pageId/videos/$videoId', id: videoId);
+    return published(videoId, 'https://www.facebook.com/$pageId/videos/$videoId');
   });
+
+  /// Sets the preferred thumbnail on an existing Page video, including Page Reels.
+  /// A warning only concerns the cover. The video has already been submitted.
+  Future<String?> applyFacebookCover(SocialAccount account, String videoId, Uint8List bytes) async {
+    const reconnect = 'Reconnect Facebook in Settings and check Page permissions before retrying the cover.';
+    const unconfirmed = 'Facebook did not confirm the cover. Check the video on your Page before retrying the cover.';
+    final token = account.str('pageToken');
+    if (token == null) return reconnect;
+    final auth = {'Authorization': 'Bearer $token'};
+    final url = '$graph/${Uri.encodeComponent(videoId)}';
+    try {
+      // Facebook extracts its own thumbnails during processing. Wait for that to finish.
+      for (var attempt = 0; ; attempt++) {
+        final status = await http.get<Map<String, dynamic>>(
+          url,
+          queryParameters: {'fields': 'status'},
+          options: Options(headers: auth, receiveTimeout: const Duration(seconds: 10)),
+        );
+        final state = status.data?['status']?['video_status'];
+        if (state == 'ready') break;
+        if (state == 'error') return 'Facebook could not process the video. Check the video on your Page.';
+        if (state != 'processing' && state != 'uploading') return unconfirmed;
+        if (attempt == 8) return 'Facebook is still processing the video. Retry the cover in a few minutes.';
+        await Future<void>.delayed(pollEvery ?? const Duration(seconds: 5));
+      }
+      final result = await http.post<Map<String, dynamic>>(
+        '$url/thumbnails',
+        data: FormData.fromMap({
+          'is_preferred': 'true',
+          'source': MultipartFile.fromBytes(bytes, filename: 'cover.jpg', contentType: DioMediaType('image', 'jpeg')),
+        }),
+        options: Options(
+          headers: auth,
+          sendTimeout: const Duration(seconds: 30),
+          receiveTimeout: const Duration(seconds: 30),
+        ),
+      );
+      return result.data?['success'] == true ? null : unconfirmed;
+    } on DioException catch (e) {
+      return _pageAccessDenied(e) ? reconnect : unconfirmed;
+    } catch (_) {
+      // Do not expose raw Graph responses or turn a confirmed post into a retry.
+      return unconfirmed;
+    }
+  }
+
+  static bool _pageAccessDenied(DioException e) {
+    if (e.response?.statusCode == 401 || e.response?.statusCode == 403) return true;
+    if (e.response?.data case {'error': {'code': 10 || 190 || 200 || 283}}) return true;
+    return false;
+  }
 
   /// Sends the video through Meta's resumable upload and returns the handle a Page video is made
   /// from. The session takes the user's login, not the Page's. When the connection drops or Meta

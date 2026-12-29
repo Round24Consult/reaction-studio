@@ -9,6 +9,12 @@ enum SocialPlatform {
   const SocialPlatform(this.label);
   final String label;
 
+  /// TikTok inbox drafts leave the cover choice to the TikTok app.
+  bool get supportsCover => switch (this) {
+    instagram || facebook || youtube || x => true,
+    tiktok => false,
+  };
+
   /// The login that posts here.
   SocialService get service => switch (this) {
     SocialPlatform.instagram || SocialPlatform.facebook => SocialService.meta,

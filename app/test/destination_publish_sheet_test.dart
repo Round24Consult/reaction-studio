@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:reaction_studio/core/features.dart';
 import 'package:reaction_studio/core/providers.dart';
 import 'package:reaction_studio/core/social/publication_batch.dart';
 import 'package:reaction_studio/core/social/posting_lease.dart';
@@ -84,7 +85,7 @@ class _Batch extends PublicationBatch {
   final ready = Completer<bool>();
 
   @override
-  Future<void> applyYouTubeCover(SocialHub hub, Delivery d) async {
+  Future<void> applyCover(SocialHub hub, Delivery d) async {
     covers.add(d);
     d.coverSent = true;
   }
@@ -126,6 +127,9 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          featureFlagsProvider.overrideWithBuild(
+            (_, _) => const FeatureFlags(),
+          ),
           socialHubProvider.overrideWithValue(_Hub()),
           manualPostingLeaseProvider.overrideWithValue(() async => _Lease()),
           statsSyncProvider.overrideWithValue(stats),

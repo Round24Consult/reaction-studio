@@ -41,6 +41,7 @@ FEATURES: tuple[Feature, ...] = (
     Feature("post.youtube", "YouTube", "Posting"),
     Feature("post.x", "X", "Posting"),
     Feature("post.tiktok", "TikTok", "Posting"),
+    Feature("post.covers", "Custom video covers", "Posting"),
     Feature("queue.enabled", "Publishing queue", "Mac publishing queue"),
     Feature("queue.schedule", "Scheduled publishing", "Mac publishing queue"),
     Feature("queue.calendar", "Calendar view", "Mac publishing queue"),

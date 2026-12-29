@@ -550,6 +550,29 @@ class _ReviewDialogState extends ConsumerState<_ReviewDialog> {
           style: hint,
         ),
         for (final d in widget.destinations) _destination(d),
+        if (ref.watch(featureFlagsProvider).on(AppFeature.postCovers) &&
+            widget.videos.any(
+              (v) =>
+                  v.coverPath != null && _postsTo(v, SocialPlatform.instagram),
+            ))
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              'Instagram fetches each cover from a temporary public link that expires within 20 minutes.',
+              style: hint,
+            ),
+          ),
+        if (ref.watch(featureFlagsProvider).on(AppFeature.postCovers) &&
+            widget.videos.any(
+              (v) => v.coverPath != null && _postsTo(v, SocialPlatform.x),
+            ))
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              'Custom previews use extra X media calls and may use credits.',
+              style: hint,
+            ),
+          ),
         if (_selected.containsKey(SocialPlatform.youtube))
           Padding(
             padding: const EdgeInsets.only(top: 10),
@@ -702,6 +725,21 @@ class _ReviewDialogState extends ConsumerState<_ReviewDialog> {
     );
   }
 
+  String _coverLabel(ReadyVideo video) {
+    if (!ref.watch(featureFlagsProvider).on(AppFeature.postCovers)) {
+      return 'Preview only · Custom covers disabled';
+    }
+    final targets = SocialPlatform.values
+        .where((p) => p.supportsCover && _postsTo(video, p))
+        .map((p) => p.label);
+    if (targets.isEmpty) {
+      return _selected.isEmpty
+          ? 'Cover preview · Select destinations'
+          : 'Cover preview only';
+    }
+    return 'Custom cover · ${targets.join(', ')}';
+  }
+
   Widget _video(ReadyVideo video, DateTime? time, ScheduleCheck check) {
     final id = video.sourceId;
     final theme = Theme.of(context);
@@ -750,9 +788,7 @@ class _ReviewDialogState extends ConsumerState<_ReviewDialog> {
                       children: [
                         heading,
                         Text(
-                          _postsTo(video, SocialPlatform.youtube)
-                              ? 'Will try to set this cover on YouTube only.'
-                              : 'Cover preview · YouTube only',
+                          _coverLabel(video),
                           style: theme.textTheme.bodySmall,
                         ),
                       ],

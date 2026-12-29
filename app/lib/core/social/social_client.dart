@@ -18,6 +18,7 @@ class PublishRequest {
     this.youtubePrivacy = 'public',
     this.coverPath,
     this.coverBytes,
+    this.coverUrl,
     this.coverAtMs,
     this.checkpoint,
   });
@@ -34,11 +35,14 @@ class PublishRequest {
   /// 'public', 'unlisted' or 'private'.
   final String youtubePrivacy;
 
-  /// A cover picture (JPEG) for platforms that take one (YouTube's custom thumbnail).
+  /// The local JPEG selected for this destination.
   final String? coverPath;
 
   /// Verified queue image held only for this upload. Never serialize its bytes.
   final Uint8List? coverBytes;
+
+  /// Short-lived HTTPS link for Instagram. Never persist or log this value.
+  final String? coverUrl;
 
   /// Where the cover frame is in the video, for platforms that pick a frame (Instagram).
   final int? coverAtMs;

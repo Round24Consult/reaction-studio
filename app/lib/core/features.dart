@@ -44,6 +44,7 @@ enum AppFeature {
   postYouTube('post.youtube'),
   postX('post.x'),
   postTikTok('post.tiktok'),
+  postCovers('post.covers'),
   queueEnabled('queue.enabled'),
   queueSchedule('queue.schedule'),
   queueCalendar('queue.calendar'),

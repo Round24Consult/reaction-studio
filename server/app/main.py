@@ -21,6 +21,7 @@ from . import features as feature_list
 from .admin import AdminAuth, ServerFacts, build_router
 from .cleanup import CleanupThread, wipe_orphans
 from .config import Settings, ensure_tool_path, load_settings
+from .covers import Covers
 from .jobs import DownloadFn, JobManager
 from .legal import HOME, PRIVACY, TERMS
 from .media import have_ffmpeg
@@ -233,6 +234,28 @@ def create_app(settings: Settings | None = None, *, resolver: Resolver | None = 
     @private.get("/social/config")
     def social_config() -> dict:
         return social.public_config()
+
+    covers = Covers()
+
+    @private.post("/social/covers", status_code=status.HTTP_201_CREATED)
+    async def upload_cover(request: Request, response: Response, flags: dict = Depends(get_features)) -> dict:
+        if not flags["features"]["post.covers"] or not flags["features"]["post.instagram"]:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Instagram covers are disabled")
+        response.headers["Cache-Control"] = "no-store"
+        return {"id": await covers.upload(request)}
+
+    @public.get("/social/covers/{key}.jpg")
+    @public.head("/social/covers/{key}.jpg")
+    async def read_cover(key: str, request: Request) -> Response:
+        jpeg = covers.get(key)
+        return Response(content=jpeg if request.method == "GET" else b"", media_type="image/jpeg",
+                        headers={"Content-Length": str(len(jpeg)), "Cache-Control": "no-store",
+                                 "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex"})
+
+    @private.delete("/social/covers/{key}", status_code=status.HTTP_204_NO_CONTENT)
+    async def delete_cover(key: str) -> Response:
+        covers.delete(key)
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @private.post("/social/google-desktop/token")
     def google_desktop_login(body: CodeRequest) -> dict:

@@ -173,7 +173,7 @@ class _PublishSheetState extends ConsumerState<PublishSheet> {
       caption: _caption.text.trim(),
       title: _ytTitle.text.trim(),
       youtubePrivacy: _privacy,
-      coverPath: widget.coverPath,
+      coverPath: ref.read(featureFlagsProvider).on(AppFeature.postCovers) ? widget.coverPath : null,
       coverAtMs: widget.coverAtMs,
     );
     final order = SocialPlatform.values.where(_selected.contains).toList();

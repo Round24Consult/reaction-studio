@@ -14,11 +14,33 @@ After an export, **Publish** posts the video to the accounts you pick, at the sa
 
 - You connect each account once in **Settings > Accounts for posting**. The platform's own login
   page opens; the app never sees your password. The resulting tokens stay in the iPhone's Keychain.
-- Videos upload **straight from the phone** to each platform. Nothing goes through your server.
-- Your server (the download server, for example on Render) only does the login steps that need an
-  app secret: it finishes Meta's and TikTok's logins and renews TikTok tokens. It also forwards the
-  platforms' login redirect, which must be an https address, back into the app:
-  **`https://<your-server>/oauth/callback`**.
+- Videos upload **straight from the device** to the platforms you choose.
+- Your server handles login steps that need an app secret, forwards the login redirect at
+  **`https://<your-server>/oauth/callback`** and temporarily hosts Instagram cover images.
+
+## Custom video covers
+
+The publish sheet uses the export's JPEG. The Mac queue reads `video_cover.jpg` beside
+`video.mp4`. Keep the JPEG at or below 2,000,000 bytes. The dashboard switch
+**Posting → Custom video covers** is on by default. Turning it off keeps previews local
+for new reviews and pauses queued uploads with a previously selected cover for review.
+
+- **Instagram** receives [a cover URL with the Reel](https://github.com/fbsamples/reels_publishing_apis/blob/main/insta_reels_publishing_api_sample/README.md).
+  Use a publicly reachable HTTPS server. Anyone with the random link can fetch the JPEG
+  until the app deletes it after confirmation or it expires after 20 minutes. If hosting
+  fails, the app sends the video with a frame instead and reports the issue.
+- **Facebook** receives the [preferred thumbnail](https://developers.facebook.com/docs/graph-api/reference/video/thumbnails/)
+  for the Page video or Reel once processing finishes. Page permissions and eligibility apply.
+- **YouTube** receives the [cover after processing](https://developers.google.com/youtube/v3/docs/thumbnails/set).
+  Shorts may still show a video frame.
+- **X** receives an extra image upload and a [preview metadata request](https://docs.x.com/x-api/media/create-media-metadata).
+  These can use API credits. X may decline the preview or display a frame.
+- **TikTok** stays manual in the queue. If you send a draft from the export sheet,
+  finish the post and choose its cover in TikTok.
+
+**Cover sent** records the platform response. The final crop and image shown can vary
+across feeds. Use **Retry cover** for a failed Facebook or YouTube cover. That button
+targets the existing video. Instagram and X previews are submitted during publishing.
 
 ## One-time setup
 
