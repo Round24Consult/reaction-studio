@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -83,17 +84,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           const Text('Downloads', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Download on this iPhone first'),
+            title: Text(Platform.isMacOS ? 'Download on this Mac first' : 'Download on this iPhone first'),
             subtitle: const Text(
-              "Uses your phone's own connection, which works for YouTube and Instagram. "
-              'If the phone cannot download a link, the server below is used.',
+              'Downloads locally first, with the configured backend as a fallback.',
               style: TextStyle(fontSize: 12),
             ),
             value: s.downloadOnDevice,
             onChanged: (v) => notifier.update(s.copyWith(downloadOnDevice: v)),
           ),
           const SizedBox(height: 8),
-          const Text('Download server (backup)', style: TextStyle(fontWeight: FontWeight.w600)),
+          const Text('Backend connection', style: TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 4),
           const Text(
             'Your own server, for example https://react.yourdomain.com, or your Mac running "make run" in the server folder. Enter its address and token.',

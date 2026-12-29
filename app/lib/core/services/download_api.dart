@@ -256,6 +256,11 @@ class DownloadApi {
     return r.data!;
   });
 
+  Future<Map<String, dynamic>> googleDesktopToken(Map<String, String> values, {bool refresh = false}) => _call(() async {
+    final r = await _dio.post<Map<String, dynamic>>('/v1/social/google-desktop/${refresh ? "refresh" : "token"}', data: values);
+    return r.data!;
+  });
+
   /// Turns a Meta login code into a long-lived user token.
   Future<Map<String, dynamic>> metaToken(String code, String redirectUri) => _call(() async {
     final r = await _dio.post<Map<String, dynamic>>(

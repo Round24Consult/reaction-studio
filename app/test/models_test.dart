@@ -66,6 +66,41 @@ void main() {
     expect(p.events, sampleProject().events);
   });
 
+  test('each export keeps its own cover and video frame time across library reloads', () {
+    final project = sampleProject();
+    final records = [
+      for (final (name, time) in [('photo', null), ('frame', 3750), ('start', 0)])
+        ExportRecord(
+          file: 'projects/p1/exports/$name.mp4',
+          aspect: project.aspect,
+          createdAt: project.createdAt,
+          coverFile: 'projects/p1/exports/${name}_cover.jpg',
+          coverAtMs: time,
+        ),
+    ];
+    final saved = project.copyWith(exports: records).toJson();
+    final reopened = ReactionProject.fromJson(saved).exports;
+    final files = records.map((r) => r.coverFile).toSet();
+    expect(reopened.map((r) => r.existingCoverFile(files.contains)), records.map((r) => r.coverFile));
+    expect(reopened.map((r) => r.coverAtMs), [null, 3750, 0]);
+    files.remove(records.first.coverFile);
+    expect(reopened.first.existingCoverFile(files.contains), isNull);
+  });
+
+  test('older exports recover only their matching adjacent JPEG and never guess a frame', () {
+    final record = ExportRecord.fromJson({
+      'file': 'projects/p1/exports/a.9x16.mp4',
+      'createdAt': '2026-12-02T11:00:00Z',
+      'aspect': 'portrait916',
+    });
+    final files = {'projects/p1/exports/b_cover.jpg', 'projects/p1/cover.jpg'};
+    expect(record.existingCoverFile(files.contains), isNull);
+    const matching = 'projects/p1/exports/a.9x16_cover.jpg';
+    files.add(matching);
+    expect(record.existingCoverFile(files.contains), matching);
+    expect(record.coverAtMs, isNull);
+  });
+
   test('export request matches the layout, size, fps and timeline', () {
     final project = sampleProject();
     final req = buildExportRequest(

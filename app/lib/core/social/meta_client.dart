@@ -6,6 +6,16 @@ import 'social_client.dart';
 import 'social_config.dart';
 import 'social_models.dart';
 
+/// A terminal processing failure. A fresh upload is safe only after Instagram confirms this.
+class InstagramContainerFailure extends SocialException {
+  InstagramContainerFailure(String status)
+    : super(
+        status == 'EXPIRED'
+            ? 'The Instagram upload expired. Retry to send the video again.'
+            : 'Instagram could not process this Reel. Check the video before retrying.',
+      );
+}
+
 /// Instagram Reels and Facebook Page videos through one Facebook login.
 ///
 /// The Page's access token (it does not expire when made from a long-lived user token) posts to
@@ -57,8 +67,11 @@ class MetaClient extends SocialClient {
         'state': state,
         'response_type': 'code',
         // Facebook Login for Business takes the permissions from a saved configuration.
-        if (configId != null) ...{'config_id': configId, 'override_default_response_type': 'true'}
-        else 'scope': scopes.join(','),
+        if (configId != null) ...{
+          'config_id': configId,
+          'override_default_response_type': 'true',
+        } else
+          'scope': scopes.join(','),
       }),
       callbackScheme: SocialConfig.appScheme,
     );
@@ -146,39 +159,84 @@ class MetaClient extends SocialClient {
       },
     );
     final containerId = container.data!['id'] as String;
-    final uploadUri = container.data!['uri'] as String? ?? 'https://rupload.facebook.com/ig-api-upload/v23.0/$containerId';
-    // 2. The video bytes. Named, so a refused upload says it was the upload.
-    await _upload('Instagram upload', uploadUri, token, request, onProgress);
-    // 3. Instagram processes the video.
-    await SocialClient.poll(
-      () async {
-        final r = await http.get<Map<String, dynamic>>(
-          '$graph/$containerId',
-          queryParameters: {'fields': 'status_code,status', 'access_token': token},
-        );
-        final status = r.data?['status_code'] as String?;
-        if (status == 'ERROR' || status == 'EXPIRED') {
-          throw SocialException('Instagram could not process the video (${r.data?['status'] ?? status}).');
-        }
-        return status == 'FINISHED' || status == 'PUBLISHED' ? status : null;
-      },
-      every: pollEvery ?? const Duration(seconds: 4),
-      what: 'Instagram',
+    await request.checkpoint?.call('container', containerId);
+    final uploadUri =
+        container.data!['uri'] as String? ?? 'https://rupload.facebook.com/ig-api-upload/v23.0/$containerId';
+    await _upload('Instagram upload', uploadUri, token, request, onProgress, instagram: true);
+    onProgress(1);
+    return finishInstagram(account, containerId, request, waitForProcessing: true);
+  });
+
+  /// A GET never submits the Reel. A finished container still needs media_publish.
+  Future<String> instagramStatus(SocialAccount account, String containerId) => platformCall('Instagram', () async {
+    final token = account.str('pageToken');
+    if (token == null) throw SocialException('Reconnect Instagram in Settings.', needsReconnect: true);
+    final r = await http.get<Map<String, dynamic>>(
+      '$graph/$containerId',
+      queryParameters: {'fields': 'status_code', 'access_token': token},
     );
-    // 4. Publish it.
-    final published = await platformCall(
-      'Instagram publish',
-      () => http.post<Map<String, dynamic>>(
+    final status = r.data?['status_code'];
+    if (status == 'ERROR' || status == 'EXPIRED') throw InstagramContainerFailure(status as String);
+    if (status == 'FINISHED' || status == 'PUBLISHED' || status == 'IN_PROGRESS') return status as String;
+    throw SocialException('Instagram did not return a recognizable status. Check again in Publishing history.');
+  });
+
+  /// Recheck the original container immediately before publishing, including after a restart.
+  /// Never re-send the video or blindly retry a publish whose response was lost.
+  Future<PublishOutcome> finishInstagram(
+    SocialAccount account,
+    String containerId,
+    PublishRequest request, {
+    bool waitForProcessing = false,
+  }) => platformCall('Instagram', () async {
+    final token = account.str('pageToken');
+    final igId = account.str('igId');
+    if (token == null || igId == null) throw SocialException('Reconnect Instagram in Settings.', needsReconnect: true);
+
+    Future<PublishOutcome> alreadyPublished() async {
+      // A container ID is not a media ID and cannot be used for insights or a permalink.
+      await request.checkpoint?.call('container-published', containerId);
+      return const PublishOutcome(note: 'Instagram confirmed publication.');
+    }
+
+    var status = await instagramStatus(account, containerId);
+    for (var i = 0; waitForProcessing && status == 'IN_PROGRESS' && i < 5; i++) {
+      await Future<void>.delayed(pollEvery ?? const Duration(minutes: 1));
+      status = await instagramStatus(account, containerId);
+    }
+    if (status == 'PUBLISHED') return alreadyPublished();
+    if (status != 'FINISHED') {
+      return const PublishOutcome(
+        confirmed: false,
+        note: 'Instagram is still processing. Check status again in a minute.',
+      );
+    }
+
+    final Response<Map<String, dynamic>> published;
+    try {
+      published = await http.post<Map<String, dynamic>>(
         '$graph/$igId/media_publish',
         queryParameters: {'creation_id': containerId, 'access_token': token},
-      ),
-    );
-    final mediaId = published.data!['id'] as String;
-    final link = await http.get<Map<String, dynamic>>(
-      '$graph/$mediaId',
-      queryParameters: {'fields': 'permalink', 'access_token': token},
-    );
-    return PublishOutcome(url: link.data?['permalink'] as String?, id: mediaId);
+      );
+    } on DioException {
+      if (await instagramStatus(account, containerId) == 'PUBLISHED') return alreadyPublished();
+      rethrow;
+    }
+    final mediaId = published.data?['id'];
+    if (mediaId is! String || mediaId.isEmpty) {
+      if (await instagramStatus(account, containerId) == 'PUBLISHED') return alreadyPublished();
+      throw SocialException('Instagram did not confirm publication. Check status again before retrying.');
+    }
+    await request.checkpoint?.call('published', mediaId);
+    try {
+      final link = await http.get<Map<String, dynamic>>(
+        '$graph/$mediaId',
+        queryParameters: {'fields': 'permalink', 'access_token': token},
+      );
+      return PublishOutcome(url: link.data?['permalink'] as String?, id: mediaId);
+    } on DioException {
+      return PublishOutcome(id: mediaId, note: 'Published. The link is temporarily unavailable.');
+    }
   });
 
   Future<PublishOutcome> _facebook(
@@ -195,7 +253,8 @@ class MetaClient extends SocialClient {
         queryParameters: {'upload_phase': 'start', 'access_token': token},
       );
       final videoId = start.data!['video_id'] as String;
-      final uploadUrl = start.data!['upload_url'] as String? ?? 'https://rupload.facebook.com/video-upload/v23.0/$videoId';
+      final uploadUrl =
+          start.data!['upload_url'] as String? ?? 'https://rupload.facebook.com/video-upload/v23.0/$videoId';
       await _upload('Facebook upload', uploadUrl, token, request, onProgress);
       await http.post<Map<String, dynamic>>(
         '$graph/$pageId/video_reels',
@@ -207,6 +266,7 @@ class MetaClient extends SocialClient {
           'access_token': token,
         },
       );
+      await request.checkpoint?.call('published', videoId);
       return PublishOutcome(url: 'https://www.facebook.com/reel/$videoId', id: videoId);
     }
     // Longer or wide: a Page video. Meta refuses a big file sent in one request (413), so the file
@@ -223,6 +283,7 @@ class MetaClient extends SocialClient {
       options: Options(contentType: Headers.formUrlEncodedContentType),
     );
     final videoId = '${r.data!['id']}';
+    await request.checkpoint?.call('published', videoId);
     return PublishOutcome(url: 'https://www.facebook.com/$pageId/videos/$videoId', id: videoId);
   });
 
@@ -299,14 +360,19 @@ class MetaClient extends SocialClient {
     String url,
     String token,
     PublishRequest request,
-    void Function(double) onProgress,
-  ) async {
+    void Function(double) onProgress, {
+    bool instagram = false,
+  }) async {
     final refused = await platformCall(what, () async {
       for (var attempt = 1; ; attempt++) {
         try {
           await _rupload(url, token, request, onProgress);
           return null;
         } on DioException catch (e) {
+          // The host may reject a second write because the first one already arrived.
+          // Its debug_info.message can itself be a JSON string. Only Graph can confirm
+          // whether it is safe to proceed, including after a lost upload response.
+          if (instagram && _checkContainerInstead(e)) return null;
           if (!refusedForNow(e)) rethrow;
           if (attempt == uploadAttempts) return e;
           onProgress(0);
@@ -320,6 +386,15 @@ class MetaClient extends SocialClient {
         "$what: Meta's server refused the video $uploadAttempts times ($reason). Try again in a few minutes.",
       );
     }
+  }
+
+  static bool _checkContainerInstead(DioException e) {
+    if (connectionFailed(e)) return true;
+    final code = e.response?.statusCode;
+    if (code == 408 || (code != null && code >= 500)) return true;
+    final message = (platformMessage(e.response?.data) ?? '').toLowerCase();
+    return message.contains('container is not in the status to upload') ||
+        message.contains('container is not in a state to upload');
   }
 
   /// Whether the upload host refused for a passing reason, so the same upload may go through
@@ -338,7 +413,7 @@ class MetaClient extends SocialClient {
 
   /// Meta's upload host: the whole file in one request, from offset 0.
   Future<void> _rupload(String url, String token, PublishRequest request, void Function(double) onProgress) async {
-    await http.post<dynamic>(
+    final response = await http.post<dynamic>(
       url,
       data: SocialClient.body(request.path),
       options: Options(
@@ -352,5 +427,13 @@ class MetaClient extends SocialClient {
       ),
       onSendProgress: (sent, total) => onProgress(request.facts.bytes > 0 ? sent / request.facts.bytes : 0),
     );
+    final body = response.data;
+    if (body is Map && (body['success'] == false || body['error'] != null)) {
+      throw DioException.badResponse(
+        statusCode: response.statusCode ?? 200,
+        requestOptions: response.requestOptions,
+        response: response,
+      );
+    }
   }
 }

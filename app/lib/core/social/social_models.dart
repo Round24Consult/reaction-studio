@@ -40,6 +40,9 @@ class SocialAccount {
   final String name;
   final Map<String, dynamic> data;
 
+  String get connectionId => '${service.name}:${str('pageId') ?? str('channelId') ?? str('userId') ?? str('openId') ?? name}';
+
+
   String? str(String key) => data[key] as String?;
 
   /// When the access token stops working, if it does.
@@ -108,7 +111,7 @@ PublishPlan planFor(SocialPlatform platform, VideoFacts v) {
       if (v.vertical && d >= 3 && d <= 90) return PublishPlan(platform, kind: 'Reel');
       return PublishPlan(platform, kind: 'Video', problem: outside(1, 20 * 60, 'Page videos'));
     case SocialPlatform.youtube:
-      return PublishPlan(platform, kind: v.vertical && d <= 180 ? 'Short' : 'Video');
+      return PublishPlan(platform, kind: v.height >= v.width && d <= 180 ? 'Short' : 'Video');
     case SocialPlatform.x:
       return PublishPlan(
         platform,
@@ -129,7 +132,10 @@ String _len(double s) {
 
 /// What happened when posting to one platform.
 class PublishOutcome {
-  const PublishOutcome({this.url, this.note, this.id});
+  const PublishOutcome({this.url, this.note, this.id, this.confirmed = true, this.draft = false, this.coverWarning});
+
+  final bool confirmed;
+  final bool draft;
 
   /// Link to the post, when the platform gives one.
   final String? url;
@@ -140,6 +146,9 @@ class PublishOutcome {
 
   /// For example "Open TikTok to finish posting".
   final String? note;
+
+  /// A separate cover request can fail after the video is already published.
+  final String? coverWarning;
 }
 
 class SocialException implements Exception {
@@ -152,4 +161,13 @@ class SocialException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// A particular page/channel, rather than a platform-wide checkbox.
+class PublishDestination {
+  const PublishDestination({required this.account, required this.platform});
+  final SocialAccount account;
+  final SocialPlatform platform;
+  String get id => '${platform.name}:${account.connectionId}';
+  String get label => '${platform.label} · ${account.name}';
 }

@@ -1,3 +1,4 @@
+import '../services/secure_store.dart';
 import 'dart:convert';
 import 'dart:math';
 
@@ -64,7 +65,7 @@ class WebAuth {
 
 /// Connected logins in the Keychain (one entry per service).
 class SocialTokenStore {
-  SocialTokenStore([FlutterSecureStorage? storage]) : _storage = storage ?? const FlutterSecureStorage();
+  SocialTokenStore([FlutterSecureStorage? storage]) : _storage = storage ?? appSecureStorage;
 
   final FlutterSecureStorage _storage;
   static String _key(SocialService s) => 'social.${s.name}';
@@ -83,8 +84,49 @@ class SocialTokenStore {
     return out;
   }
 
-  Future<void> save(SocialAccount account) =>
-      _storage.write(key: _key(account.service), value: jsonEncode(account.toJson()));
+  static Future<void> _writes = Future.value();
+  static const _connectionsKey = 'social.connections.v2';
 
-  Future<void> delete(SocialService service) => _storage.delete(key: _key(service));
+  Future<List<SocialAccount>> connections() async {
+    final raw = await _storage.read(key: _connectionsKey);
+    if (raw != null) {
+      return [for (final j in jsonDecode(raw) as List) SocialAccount.fromJson(Map<String,dynamic>.from(j))];
+    }
+    return (await readAll()).values.toList();
+  }
+
+  Future<void> _change(Future<void> Function() work) {
+    final next = _writes.then((_)=>work());
+    _writes = next.catchError((_) {});
+    return next;
+  }
+
+  Future<void> save(SocialAccount account) => _change(() async {
+    final accounts = await connections();
+    accounts.removeWhere((a)=>a.connectionId == account.connectionId ||
+      (a.service == account.service && a.name == account.name && a.str('channelId') == null && account.str('channelId') != null));
+    accounts.add(account);
+    await _storage.write(key: _connectionsKey, value: jsonEncode(accounts.map((a)=>a.toJson()).toList()));
+    // Keep the legacy service selection readable by older app versions and dashboard code.
+    await _storage.write(key: _key(account.service), value: jsonEncode(account.toJson()));
+  });
+
+  Future<void> removeConnection(String id) => _change(() async {
+    final accounts = await connections();
+    final removed = accounts.where((a)=>a.connectionId == id).firstOrNull;
+    accounts.removeWhere((a)=>a.connectionId == id);
+    await _storage.write(key: _connectionsKey, value: jsonEncode(accounts.map((a)=>a.toJson()).toList()));
+    if (removed != null) {
+      final replacement = accounts.where((a)=>a.service == removed.service).lastOrNull;
+      if (replacement == null) { await _storage.delete(key: _key(removed.service)); }
+      else { await _storage.write(key: _key(removed.service), value: jsonEncode(replacement.toJson())); }
+    }
+  });
+
+  Future<void> delete(SocialService service) => _change(() async {
+    final accounts = await connections();
+    accounts.removeWhere((a)=>a.service == service);
+    await _storage.write(key: _connectionsKey, value: jsonEncode(accounts.map((a)=>a.toJson()).toList()));
+    await _storage.delete(key: _key(service));
+  });
 }

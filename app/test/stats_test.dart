@@ -575,6 +575,51 @@ void main() {
   });
 
   group('TikTok', () {
+    for (final (extra, profile, videos) in [
+      ('', false, false),
+      (', user.info.stats', true, false),
+      (' video.list', false, true),
+      (',user.info.stats,video.list', true, true),
+    ]) {
+      test('only requests granted stats for a draft login$extra', () async {
+        final fake = FakePlatforms([
+          (
+            'GET',
+            '/user/info/',
+            (o) => json(200, {
+              'data': {
+                'user': {'display_name': 'Current', 'follower_count': 77},
+              },
+            }),
+          ),
+          (
+            'POST',
+            '/video/list/',
+            (o) => json(200, {
+              'data': {
+                'videos': [
+                  {'id': 'tt1'},
+                ],
+              },
+            }),
+          ),
+        ]);
+        final account = SocialAccount(
+          service: SocialService.tiktok,
+          name: 'Saved',
+          data: {'accessToken': 't', 'scope': 'user.info.basic,video.upload$extra'},
+        );
+        final tt = (await TikTokStats(dioWith(fake), clock: clock).read(account))[SocialPlatform.tiktok]!;
+        expect(fake.sent.map((o) => o.uri.path), [if (profile) '/v2/user/info/', if (videos) '/v2/video/list/']);
+        expect(tt.account!.name, profile ? 'Current' : 'Saved');
+        expect(tt.account!.followers, profile ? 77 : null);
+        expect(tt.posts.map((p) => p.id), [if (videos) 'tt1']);
+        expect(tt.needsReconnect, isFalse);
+        expect(tt.error, isNull);
+        expect(tt.notes, isEmpty);
+      });
+    }
+
     test('stats and pages of videos', () async {
       var page = 0;
       final fake = FakePlatforms([

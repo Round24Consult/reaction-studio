@@ -187,6 +187,27 @@ def test_switching_features_off_and_on(admin_client):
     assert all(admin_client.get("/v1/features").json()["features"].values())
 
 
+def test_mac_publishing_switches_are_independent_of_each_other_and_platforms(admin_client):
+    csrf = sign_in(admin_client)
+    switches = {
+        "queue.enabled": "Publishing queue",
+        "queue.schedule": "Scheduled publishing",
+        "queue.calendar": "Calendar view",
+        "queue.archive": "Archive after posting",
+    }
+    page = admin_client.get("/admin").text
+    assert "<h3>Mac publishing queue</h3>" in page
+    for key, label in switches.items():
+        assert f'value="{key}" checked onchange="this.form.submit()">{label}</label>' in page
+
+    for off in [*switches, "post.youtube"]:
+        data = {"csrf": csrf, "on": list(feature_list.KEYS - {off})}
+        saved = admin_client.post("/admin/features", data=data)
+        assert f'value="{off}" onchange' in saved.text
+        flags = admin_client.get("/v1/features").json()["features"]
+        assert {key for key, enabled in flags.items() if not enabled} == {off}
+
+
 def test_changes_need_the_sign_in_and_the_form_token(admin_client):
     assert admin_client.post("/admin/features", data={"on": []}).status_code == 401
     sign_in(admin_client)

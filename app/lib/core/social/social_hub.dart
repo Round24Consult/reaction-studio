@@ -5,6 +5,7 @@ import 'oauth.dart';
 import 'social_client.dart';
 import 'social_config.dart';
 import 'social_models.dart';
+import 'tiktok_client.dart';
 
 enum PublishState { waiting, uploading, processing, done, failed }
 
@@ -51,10 +52,14 @@ class SocialHub {
 
   Future<Map<SocialService, SocialAccount>> accounts() => store.readAll();
 
-  Future<SocialAccount> connect(SocialService service, {ChoosePage? choosePage}) async {
+  Future<SocialAccount> connect(SocialService service, {ChoosePage? choosePage, bool tiktokStats = false}) async {
     final keepAwake = Timer.periodic(keepAwakeEvery, (_) => server.health().ignore());
     try {
-      final account = await clients[service]!.connect(await config(reload: true), choosePage: choosePage);
+      final client = clients[service]!;
+      final settings = await config(reload: true);
+      final account = client is TikTokClient
+          ? await client.connect(settings, includeStats: tiktokStats)
+          : await client.connect(settings, choosePage: choosePage);
       await store.save(account);
       return account;
     } on SocialException {

@@ -1,3 +1,5 @@
+import 'secure_store.dart';
+import 'dart:io';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/export_preset.dart';
@@ -5,6 +7,19 @@ import '../models/export_preset.dart';
 enum CameraQuality { hd1080, uhd4k }
 
 class AppSettings {
+  static String? _macToken;
+  static Future<void> initializeSecrets(SharedPreferences prefs) async {
+    if (!Platform.isMacOS) return;
+    const secure = appSecureStorage;
+    var token = await secure.read(key: 'backend.token');
+    if (token == null && prefs.containsKey('token')) {
+      token = prefs.getString('token') ?? '';
+      await secure.write(key: 'backend.token', value: token);
+    }
+    _macToken = token ?? '';
+    await prefs.remove('token');
+  }
+
   const AppSettings({
     this.serverUrl = '',
     this.token = '',
@@ -40,7 +55,7 @@ class AppSettings {
 
   static AppSettings read(SharedPreferences prefs) => AppSettings(
     serverUrl: prefs.getString('serverUrl') ?? '',
-    token: prefs.getString('token') ?? '',
+    token: Platform.isMacOS ? (_macToken ?? '') : (prefs.getString('token') ?? ''),
     defaultAspect: AspectPreset.fromName(prefs.getString('defaultAspect')),
     cameraQuality: CameraQuality.values.firstWhere(
       (q) => q.name == prefs.getString('cameraQuality'),
@@ -51,7 +66,13 @@ class AppSettings {
 
   Future<void> write(SharedPreferences prefs) async {
     await prefs.setString('serverUrl', serverUrl.trim());
-    await prefs.setString('token', token.trim());
+    if (Platform.isMacOS) {
+      await appSecureStorage.write(key: 'backend.token', value: token.trim());
+      _macToken = token.trim();
+      await prefs.remove('token');
+    } else {
+      await prefs.setString('token', token.trim());
+    }
     await prefs.setString('defaultAspect', defaultAspect.name);
     await prefs.setString('cameraQuality', cameraQuality.name);
     await prefs.setBool('downloadOnDevice', downloadOnDevice);

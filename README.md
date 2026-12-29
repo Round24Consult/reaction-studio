@@ -153,6 +153,9 @@ Export the result for TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook
 - **Publish everywhere at once.** Connect Instagram, your Facebook Page, YouTube, X and TikTok
   once, then post a finished video to any of them with one caption. See
   [docs/social-publishing.md](docs/social-publishing.md).
+- **[Schedule videos on Mac](docs/macos.md).** Review numbered video packages, choose
+  posting times for individual videos and check the calendar for overlaps. Administrators
+  can control the queue, scheduling, calendar and archiving from **App features**.
 - **See how your posts do.** Your server's `/admin` page shows every post's views, likes, comments
   and shares, followers over time, your top reactions across all platforms, your audience, the
   latest comments and what's left on your AI keys. The app reads them with your own logins. See

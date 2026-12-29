@@ -60,8 +60,8 @@ class SettingsNotifier extends Notifier<AppSettings> {
   AppSettings build() => AppSettings.read(ref.read(prefsProvider));
 
   Future<void> update(AppSettings next) async {
-    state = next;
     await next.write(ref.read(prefsProvider));
+    state = next;
   }
 }
 
@@ -185,3 +185,5 @@ class LibraryNotifier extends AsyncNotifier<LibraryData> {
     }
   }
 }
+
+final socialConnectionsProvider = FutureProvider<List<SocialAccount>>((ref) => ref.watch(socialHubProvider).store.connections());

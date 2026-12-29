@@ -1981,38 +1981,30 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     });
     try {
       final file = await _composer.exportVideo(jobId, request);
-      String? coverPath;
+      String? coverFile;
       int? coverAtMs;
       if (project.edit.cover != null) {
         try {
-          final cover = file.replaceFirst(RegExp(r'\.mp4$'), '_cover.jpg');
+          final cover = ExportRecord.coverPathFor(file);
           final at = await _renderCover(project, cover);
           if (project.edit.cover!.photoFile == null) coverAtMs = (at * 1000).round();
-          coverPath = cover;
+          coverFile = paths.rel(cover);
         } on PlatformException {
-          // The video is fine without a cover picture.
+          _snack('Video exported without a cover. Check your cover and export again to include it.');
         }
       }
       ref.read(usageReporterProvider).report('export', detail: _aspect.label);
-      final record = ExportRecord(file: paths.rel(file), aspect: _aspect, createdAt: DateTime.now());
+      final record = ExportRecord(
+        file: paths.rel(file),
+        aspect: project.aspect,
+        createdAt: DateTime.now(),
+        coverFile: coverFile,
+        coverAtMs: coverAtMs,
+      );
       final next = _p.copyWith(exports: [record, ..._p.exports]);
       setState(() => _project = next);
       await _library.upsertProject(next);
-      if (mounted) {
-        unawaited(
-          context.push(
-            '/player',
-            extra: PlayerArgs(
-              path: file,
-              title: '${project.sourceTitle} (${_aspect.label})',
-              transcript: _spokenText(project),
-              coverPath: coverPath,
-              coverAtMs: coverAtMs,
-              projectId: project.id,
-            ),
-          ),
-        );
-      }
+      if (mounted) _openExport(record);
     } on PlatformException catch (e) {
       if (e.code != 'cancelled') _snack(e.message ?? 'Export failed.');
     } finally {
@@ -2035,6 +2027,27 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     ].join(' ');
   }
 
+  void _openExport(ExportRecord record) {
+    final paths = ref.read(appPathsProvider);
+    final cover = record.existingCoverFile((file) => File(paths.abs(file)).existsSync());
+    if (cover == null && record.coverFile != null) {
+      _snack('The saved cover is missing. Export the video again to include a cover.');
+    }
+    unawaited(
+      context.push(
+        '/player',
+        extra: PlayerArgs(
+          path: paths.abs(record.file),
+          title: '${_p.sourceTitle} (${record.aspect.label})',
+          transcript: _spokenText(_p),
+          coverPath: cover == null ? null : paths.abs(cover),
+          coverAtMs: record.coverAtMs,
+          projectId: _p.id,
+        ),
+      ),
+    );
+  }
+
   Future<void> _showExportSheet() async {
     final go = await showModalBottomSheet<bool>(
       context: context,
@@ -2044,15 +2057,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         project: _p,
         onReview: _p.standalone ? null : _review,
         // The sheet is closed by now, so navigate from the editor.
-        onOpen: (record) => context.push(
-          '/player',
-          extra: PlayerArgs(
-            path: ref.read(appPathsProvider).abs(record.file),
-            title: '${_p.sourceTitle} (${record.aspect.label})',
-            transcript: _spokenText(_p),
-            projectId: _p.id,
-          ),
-        ),
+        onOpen: _openExport,
       ),
     );
     if (go == true) await _export();

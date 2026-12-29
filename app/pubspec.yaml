@@ -85,6 +85,7 @@ flutter:
   # Built-in sound effects and music beds, made by tools/make_sounds.py.
   assets:
     - assets/sounds/
+    - assets/queue_catalog.py
 
   # To add assets to your application, add an assets section, like this:
   # assets:

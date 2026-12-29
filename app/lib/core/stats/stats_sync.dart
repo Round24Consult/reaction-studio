@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -11,6 +12,7 @@ import '../features.dart';
 import '../models/reaction_project.dart';
 import '../providers.dart';
 import '../social/http_errors.dart';
+import '../social/queue_catalog.dart';
 import '../social/social_models.dart';
 import 'ai_balances.dart';
 import 'meta_stats.dart';
@@ -224,6 +226,35 @@ class StatsSync {
         keys: keys,
         projects: library.projects,
       );
+      // Keep a private, filtered history for future briefs. A missing local
+      // catalog or a disk failure must never break the regular dashboard sync.
+      final home = Platform.environment['HOME'];
+      if (Platform.isMacOS && home != null) {
+        final ready = '$home/Documents/Ejeh Daily branding/04 Ready to Post';
+        if (await Directory(ready).exists()) {
+          try {
+            await QueueCatalog(ready).cacheMetrics([
+              for (final entry in snapshot.platforms.entries)
+                if (entry.value.error == null && entry.key != SocialPlatform.tiktok)
+                  for (final post in entry.value.posts)
+                    {
+                      'platform': entry.key.name,
+                      'fetched': seconds(entry.value.fetchedAt ?? snapshot.takenAt),
+                      'id': post.id,
+                      'url': post.url,
+                      'published': seconds(post.at),
+                      'views': post.views,
+                      'likes': post.likes,
+                      'comments': post.comments,
+                      'watch_sec': post.watchSec,
+                      'duration_sec': post.durationSec,
+                    },
+            ]);
+          } catch (_) {
+            debugPrint('Could not update the local video performance history.');
+          }
+        }
+      }
       await _ref.read(downloadApiProvider).sendStats(snapshot.toJson());
       final now = DateTime.now();
       await _prefs.setInt(_sentKey, now.millisecondsSinceEpoch);

@@ -11,7 +11,9 @@ class AppPaths {
   final String documents;
 
   static Future<AppPaths> load() async {
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = Platform.isMacOS
+        ? await getApplicationSupportDirectory()
+        : await getApplicationDocumentsDirectory();
     final paths = AppPaths(dir.path);
     await Directory(paths.sourcesDir).create(recursive: true);
     await Directory(paths.projectsDir).create(recursive: true);

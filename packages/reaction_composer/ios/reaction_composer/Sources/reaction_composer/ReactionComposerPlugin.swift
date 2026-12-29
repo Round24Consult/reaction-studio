@@ -1,6 +1,11 @@
 import AVFoundation
+#if os(macOS)
+import FlutterMacOS
+import AppKit
+#else
 import Flutter
 import UIKit
+#endif
 
 public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
   private let composer = ReactionComposer()
@@ -15,8 +20,14 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
   }
 
   public static func register(with registrar: FlutterPluginRegistrar) {
+    #if os(macOS)
+    DesktopCapture.register(registrar)
+    let instance = ReactionComposerPlugin(messenger: registrar.messenger, textures: registrar.textures)
+    ComposerHostApiSetup.setUp(binaryMessenger: registrar.messenger, api: instance)
+    #else
     let instance = ReactionComposerPlugin(messenger: registrar.messenger(), textures: registrar.textures())
     ComposerHostApiSetup.setUp(binaryMessenger: registrar.messenger(), api: instance)
+    #endif
   }
 
   /// The engine's request for a request from Dart.
@@ -327,6 +338,9 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
 
   func startVoiceRecording(outputPath: String) async throws {
     let allowed: Bool
+    #if os(macOS)
+    allowed = await AVCaptureDevice.requestAccess(for: .audio)
+    #else
     if #available(iOS 17.0, *) {
       allowed = await AVAudioApplication.requestRecordPermission()
     } else {
@@ -334,6 +348,7 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
         AVAudioSession.sharedInstance().requestRecordPermission { cont.resume(returning: $0) }
       }
     }
+    #endif
     guard allowed else {
       throw PigeonError(code: "not_allowed", message: "Reaction Studio can't use the microphone.", details: nil)
     }
@@ -479,6 +494,7 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
   // MARK: Audio session
 
   func configureRecordingAudioSession() throws {
+    #if os(iOS)
     let session = AVAudioSession.sharedInstance()
     do {
       try session.setCategory(
@@ -488,14 +504,19 @@ public class ReactionComposerPlugin: NSObject, FlutterPlugin, ComposerHostApi {
     } catch {
       throw PigeonError(code: "audio_session", message: error.localizedDescription, details: nil)
     }
+    #endif
   }
 
   func isHeadphonesConnected() throws -> Bool {
+    #if os(macOS)
+    return false // macOS audio routing is controlled in System Settings.
+    #else
     let headphoneTypes: Set<AVAudioSession.Port> = [
       .headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .usbAudio,
     ]
     return AVAudioSession.sharedInstance().currentRoute.outputs.contains {
       headphoneTypes.contains($0.portType)
     }
+    #endif
   }
 }

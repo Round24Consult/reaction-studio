@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:gal/gal.dart';
+import 'package:file_selector/file_selector.dart' as files;
+import 'package:go_router/go_router.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 
@@ -70,6 +72,15 @@ class _ResultScreenState extends State<ResultScreen> {
 
   Future<void> _save() async {
     try {
+      if (Platform.isMacOS) {
+        final target = await files.getSaveLocation(suggestedName: 'Reaction Studio.mp4');
+        if (target == null) return;
+        if (target.path != widget.args.path) await File(widget.args.path).copy(target.path);
+        if (!mounted) return;
+        setState(() => _saved = true);
+        _snack('Video saved.');
+        return;
+      }
       if (!await Gal.hasPermission()) {
         if (!await Gal.requestPermission()) {
           _snack('Allow adding to Photos in Settings > Reaction Studio > Photos.');
@@ -77,10 +88,13 @@ class _ResultScreenState extends State<ResultScreen> {
         }
       }
       await Gal.putVideo(widget.args.path);
+      if (!mounted) return;
       setState(() => _saved = true);
       _snack('Saved to Photos.');
     } on GalException catch (e) {
       _snack(e.type.message);
+    } catch (e) {
+      _snack('Could not save video: $e');
     }
   }
 
@@ -106,6 +120,19 @@ class _ResultScreenState extends State<ResultScreen> {
       appBar: AppBar(
         backgroundColor: Colors.black,
         title: Text(widget.args.title, overflow: TextOverflow.ellipsis),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: FilledButton.tonalIcon(
+              onPressed: () {
+                if (_ready) _player.pause();
+                context.go('/');
+              },
+              icon: const Icon(Icons.home_outlined, size: 20),
+              label: const Text('Home'),
+            ),
+          ),
+        ],
       ),
       body: SafeArea(
         child: Column(
@@ -156,7 +183,7 @@ class _ResultScreenState extends State<ResultScreen> {
                     child: FilledButton.tonalIcon(
                       onPressed: _saved ? null : _save,
                       icon: Icon(_saved ? Icons.check : Icons.download),
-                      label: Text(_saved ? 'Saved' : 'Save to Photos'),
+                      label: Text(_saved ? 'Saved' : Platform.isMacOS ? 'Save video' : 'Save to Photos'),
                       style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
                     ),
                   ),

@@ -1,3 +1,4 @@
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -56,6 +57,7 @@ Future<ProviderContainer> container({
 }
 
 void main() {
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
   test('the app knows the same features as the server', () {
     final server = File('../server/app/features.py').readAsStringSync();
     final keys = RegExp(r'Feature\("([a-z.]+)"').allMatches(server).map((m) => m.group(1)).toSet();

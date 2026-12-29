@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -19,6 +20,7 @@ class _SocialAccountsSectionState extends ConsumerState<SocialAccountsSection> {
   SocialConfig? _config;
   String? _configError;
   SocialService? _busy;
+  bool _tiktokStats = false;
 
   @override
   void initState() {
@@ -38,7 +40,7 @@ class _SocialAccountsSectionState extends ConsumerState<SocialAccountsSection> {
 
   bool _ready(SocialService s) => switch (s) {
     SocialService.meta => _config?.meta ?? false,
-    SocialService.youtube => _config?.youtube ?? false,
+    SocialService.youtube => Platform.isMacOS ? (_config?.youtubeDesktop ?? false) : (_config?.youtube ?? false),
     SocialService.x => _config?.x ?? false,
     SocialService.tiktok => _config?.tiktok ?? false,
   };
@@ -46,19 +48,19 @@ class _SocialAccountsSectionState extends ConsumerState<SocialAccountsSection> {
   Future<void> _connect(SocialService service) async {
     setState(() => _busy = service);
     try {
-      final account = await ref.read(socialHubProvider).connect(service, choosePage: _choosePage);
+      final account = await ref.read(socialHubProvider).connect(
+        service,
+        choosePage: _choosePage,
+        tiktokStats: _tiktokStats && ref.read(featureFlagsProvider).on(AppFeature.statsSync),
+      );
       _snack('Connected ${account.name}.');
     } on SocialException catch (e) {
       _snack(e.message);
     } finally {
       ref.invalidate(socialAccountsProvider);
+      ref.invalidate(socialConnectionsProvider);
       if (mounted) setState(() => _busy = null);
     }
-  }
-
-  Future<void> _disconnect(SocialService service) async {
-    await ref.read(socialHubProvider).disconnect(service);
-    ref.invalidate(socialAccountsProvider);
   }
 
   Future<void> _sendNow() async {
@@ -94,6 +96,7 @@ class _SocialAccountsSectionState extends ConsumerState<SocialAccountsSection> {
   Widget build(BuildContext context) {
     final hasServer = ref.watch(settingsProvider).hasServer;
     final accounts = ref.watch(socialAccountsProvider).value ?? const {};
+    final connections = ref.watch(socialConnectionsProvider).value ?? const <SocialAccount>[];
     final features = ref.watch(featureFlagsProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -112,6 +115,15 @@ class _SocialAccountsSectionState extends ConsumerState<SocialAccountsSection> {
             child: Text(_configError!, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 12)),
           ),
         const SizedBox(height: 6),
+        for (final account in connections)
+          ListTile(
+            title: Text(account.name), subtitle: Text(account.service.label),
+            trailing: IconButton(tooltip: 'Disconnect this account', icon: const Icon(Icons.link_off),
+              onPressed: () async {
+                await ref.read(socialHubProvider).store.removeConnection(account.connectionId);
+                ref.invalidate(socialAccountsProvider); ref.invalidate(socialConnectionsProvider);
+              }),
+          ),
         // A login is offered while any platform it posts to is switched on in the dashboard.
         for (final service in SocialService.values.where(
           (s) => SocialPlatform.values.any((p) => p.service == s && features.posts(p)),
@@ -131,26 +143,20 @@ class _SocialAccountsSectionState extends ConsumerState<SocialAccountsSection> {
             ),
             trailing: _busy == service
                 ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
-                : accounts[service] != null
-                ? Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Connecting again picks up permissions added since (the dashboard's numbers).
-                      TextButton(
-                        onPressed: hasServer && _ready(service) && _busy == null ? () => _connect(service) : null,
-                        child: const Text('Reconnect'),
-                      ),
-                      IconButton(
-                        tooltip: 'Disconnect',
-                        icon: const Icon(Icons.link_off, size: 20),
-                        onPressed: () => _disconnect(service),
-                      ),
-                    ],
-                  )
                 : FilledButton.tonal(
                     onPressed: hasServer && _ready(service) && _busy == null ? () => _connect(service) : null,
-                    child: const Text('Connect'),
+                    child: Text(connections.any((a)=>a.service == service) ? 'Add / reconnect account' : 'Connect'),
                   ),
+          ),
+        if (features.posts(SocialPlatform.tiktok) && _ready(SocialService.tiktok) && features.on(AppFeature.statsSync))
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('Request TikTok analytics when connecting'),
+            subtitle: const Text('Optional. Leave off for draft uploads. If TikTok shows a scope error, retry with this off.'),
+            value: _tiktokStats,
+            onChanged: _busy == null ? (value) => setState(() => _tiktokStats = value ?? false) : null,
           ),
         if (features.posts(SocialPlatform.tiktok) && (accounts[SocialService.tiktok] != null || _ready(SocialService.tiktok)))
           const Text(

@@ -1,3 +1,5 @@
+import 'package:path/path.dart' as path;
+
 import 'export_preset.dart';
 import 'layout_spec.dart';
 import 'take_edit.dart';
@@ -8,6 +10,8 @@ class ExportRecord {
     required this.file,
     required this.aspect,
     required this.createdAt,
+    this.coverFile,
+    this.coverAtMs,
   });
 
   /// Relative to the documents folder.
@@ -15,16 +19,35 @@ class ExportRecord {
   final AspectPreset aspect;
   final DateTime createdAt;
 
+  /// The rendered JPEG for this export, relative to the documents folder.
+  final String? coverFile;
+
+  /// Frame on the exported timeline. Photo covers have no matching frame.
+  final int? coverAtMs;
+
+  static String coverPathFor(String video) => '${path.withoutExtension(video)}_cover.jpg';
+
+  /// Older exports wrote a JPEG alongside the MP4. Look for that specific file
+  /// because the project's current cover can change after export.
+  String? existingCoverFile(bool Function(String) exists) {
+    final candidate = coverFile ?? coverPathFor(file);
+    return exists(candidate) ? candidate : null;
+  }
+
   Map<String, dynamic> toJson() => {
     'file': file,
     'aspect': aspect.name,
     'createdAt': createdAt.toIso8601String(),
+    if (coverFile != null) 'coverFile': coverFile,
+    if (coverAtMs != null) 'coverAtMs': coverAtMs,
   };
 
   factory ExportRecord.fromJson(Map<String, dynamic> j) => ExportRecord(
     file: j['file'] as String,
     aspect: AspectPreset.fromName(j['aspect'] as String?),
     createdAt: DateTime.parse(j['createdAt'] as String),
+    coverFile: j['coverFile'] as String?,
+    coverAtMs: (j['coverAtMs'] as num?)?.toInt(),
   );
 }
 

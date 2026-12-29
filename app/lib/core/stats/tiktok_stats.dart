@@ -18,14 +18,17 @@ class TikTokStats implements StatsReader {
   @override
   Future<Map<SocialPlatform, PlatformReport>> read(SocialAccount account) async {
     try {
-      return {SocialPlatform.tiktok: await videos(account.str('accessToken') ?? '')};
+      return {SocialPlatform.tiktok: await _report(account)};
     } catch (e) {
       return {SocialPlatform.tiktok: failedReport('TikTok', e)};
     }
   }
 
-  Future<PlatformReport> videos(String token) async {
-    final auth = {'Authorization': 'Bearer $token'};
+  Future<PlatformReport> _report(SocialAccount account) async {
+    final auth = {'Authorization': 'Bearer ${account.str('accessToken') ?? ''}'};
+    // Older logins did not store scopes. Keep trying their existing permissions.
+    final scopes = account.str('scope')?.split(RegExp(r'[,\s]+')).toSet();
+    bool granted(String scope) => scopes == null || scopes.contains(scope);
     final notes = ReportNotes('TikTok');
     Future<Map<String, dynamic>?> who(String fields) async {
       final data = _checked(await getJson(http, '$api/user/info/', query: {'fields': fields}, headers: auth));
@@ -34,20 +37,25 @@ class TikTokStats implements StatsReader {
     }
 
     Map<String, dynamic>? user;
-    try {
-      user = await who('open_id,display_name,follower_count,following_count,likes_count,video_count');
-    } on DioException catch (e) {
-      if (!missingPermission(e)) rethrow;
-      notes.missing('followers and likes');
-      user = await who('open_id,display_name');
-    } on StatsException catch (e) {
-      if (!e.needsReconnect) rethrow;
-      notes.missing('followers and likes');
-      user = await who('open_id,display_name');
+    if (granted('user.info.stats')) {
+      const stats = 'follower_count,following_count,likes_count,video_count';
+      final basic = granted('user.info.basic');
+      try {
+        user = await who(basic ? 'open_id,display_name,$stats' : stats);
+      } on DioException catch (e) {
+        if (!missingPermission(e)) rethrow;
+        notes.missing('followers and likes');
+        if (basic) user = await who('open_id,display_name');
+      } on StatsException catch (e) {
+        if (!e.needsReconnect) rethrow;
+        notes.missing('followers and likes');
+        if (basic) user = await who('open_id,display_name');
+      }
     }
 
     final posts = await notes.part('your videos', () async {
       final out = <PostStats>[];
+      if (!granted('video.list')) return out;
       int? cursor;
       for (var page = 0; page < pages; page++) {
         final r = await http.post<dynamic>(
@@ -89,7 +97,7 @@ class TikTokStats implements StatsReader {
 
     return PlatformReport(
       account: ChannelStats(
-        name: user?['display_name'] as String?,
+        name: user?['display_name'] as String? ?? account.name,
         followers: asInt(user?['follower_count']),
         following: asInt(user?['following_count']),
         likes: asInt(user?['likes_count']),

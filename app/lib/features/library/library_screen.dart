@@ -26,6 +26,7 @@ class LibraryScreen extends ConsumerWidget {
       appBar: AppBar(
         title: const Text('Reaction Studio'),
         actions: [
+          IconButton(tooltip: 'Publishing history', icon: const Icon(Icons.history), onPressed: () => context.push('/publishing-history')),
           IconButton(
             icon: const Icon(Icons.settings_outlined),
             tooltip: 'Settings',
@@ -93,6 +94,20 @@ class LibraryScreen extends ConsumerWidget {
                 ),
               ),
             ),
+            if (Platform.isMacOS && flags.on(AppFeature.queueEnabled))
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                sliver: SliverToBoxAdapter(
+                  child: FilledButton.tonalIcon(
+                    icon: const Icon(Icons.schedule_send_outlined),
+                    label: const Padding(
+                      padding: EdgeInsets.all(14),
+                      child: Text('Publishing queue'),
+                    ),
+                    onPressed: () => context.push('/publishing-queue'),
+                  ),
+                ),
+              ),
             _header('Your projects', data.projects.isEmpty ? null : '${data.projects.length}'),
             if (data.projects.isEmpty)
               const _Empty(text: 'Your recordings and video edits will appear here.')

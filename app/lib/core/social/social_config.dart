@@ -6,6 +6,8 @@ class SocialConfig {
     this.metaConfigId,
     this.xClientId,
     this.googleIosClientId,
+    this.googleDesktopClientId,
+    this.youtubeDesktop = false,
     this.tiktokClientKey,
     this.meta = false,
     this.youtube = false,
@@ -21,6 +23,8 @@ class SocialConfig {
   final String? metaConfigId;
   final String? xClientId;
   final String? googleIosClientId;
+  final String? googleDesktopClientId;
+  final bool youtubeDesktop;
   final String? tiktokClientKey;
   final bool meta;
   final bool youtube;
@@ -35,6 +39,8 @@ class SocialConfig {
     metaConfigId: j['meta_config_id'] as String?,
     xClientId: j['x_client_id'] as String?,
     googleIosClientId: j['google_ios_client_id'] as String?,
+    googleDesktopClientId: j['google_desktop_client_id'] as String?,
+    youtubeDesktop: j['youtube_desktop'] as bool? ?? false,
     tiktokClientKey: j['tiktok_client_key'] as String?,
     meta: j['meta'] as bool? ?? false,
     youtube: j['youtube'] as bool? ?? false,

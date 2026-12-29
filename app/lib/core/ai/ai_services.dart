@@ -1,3 +1,4 @@
+import '../services/secure_store.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -50,7 +51,7 @@ enum AiService {
 
 /// The keys you've added, in the Keychain (one entry per service).
 class AiKeyStore {
-  AiKeyStore([FlutterSecureStorage? storage]) : _storage = storage ?? const FlutterSecureStorage();
+  AiKeyStore([FlutterSecureStorage? storage]) : _storage = storage ?? appSecureStorage;
 
   final FlutterSecureStorage _storage;
   static String _key(AiService s) => 'ai.${s.name}';
